@@ -34,7 +34,8 @@ def exercise(folder, core, openssl, doq):
             udp.bind(tcp.getsockname())
             port = tcp.getsockname()[1]
             data = json.loads((ROOT / "examples/policy.json").read_bytes())
-            data.update(listen_port=port, client_tls=tls, remote_path={"socks5": f"{HOST}:{proxy.addr[1]}"})
+            data.update(listen_port=port, client_tls=tls, query_log=True,
+                        remote_path={"socks5": f"{HOST}:{proxy.addr[1]}"})
             for tag, service in (("local", local), ("remote", remote)):
                 data[tag] = dict(server_name=tag + ".test", transport=service.transport,
                                  port=service.addr[1], dial_ip=HOST)
@@ -88,7 +89,8 @@ def exercise(folder, core, openssl, doq):
             assert (upstream["path"], upstream["transport"]) == (
                 ("socks5", "doh") if old_active else ("direct", "dot"))
             before = len(local.peers), len(remote.peers), len(proxy.targets)
-            with tempfile.TemporaryFile(dir=folder) as log:
+            log_path = folder / f"core-{index}.log"
+            with log_path.open("x+b") as log:
                 with running(core, *pair, env, log) as proc:
                     ready(proc, port)
                     report = subprocess.check_output([CLI, "doctor", pair[0]], timeout=10)
@@ -117,6 +119,13 @@ def exercise(folder, core, openssl, doq):
                     assert any(label in line and b"x509:" in line and
                                (b"unknown authority" in line or b"certificate is not trusted" in line)
                                for line in messages.splitlines()), "missing upstream TLS rejection"
+            aggregate = subprocess.check_output(
+                [sys.executable, "-B", ROOT / "tools/query_metrics.py", log_path], timeout=5)
+            stats = json.loads(aggregate)
+            assert stats["blocked"] == 2 and stats["failed"] == 2, stats
+            assert stats["total"] == 14 + int(doq), stats
+            assert stats["rcode"]["NXDOMAIN" if old_active else "REFUSED"] == 2, stats
+            assert all(term not in aggregate for term in (b".arpa", b".test", b"127.0.0.1", b"x509"))
             if old_active:
                 assert len(local.peers) == before[0] and len(remote.peers) >= before[1] + 2
                 assert len(proxy.targets) >= before[2] + 2
