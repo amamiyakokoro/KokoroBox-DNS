@@ -195,7 +195,16 @@ def exercise(folder, args, local, remote):
         port = tcp.getsockname()[1]
         udp.bind((HOST, port))
         data["listen_port"] = port
+        if args.client_tls:
+            from client_tls import listeners, exercise_clients
+            tls = stack.enter_context(listeners(folder, args.openssl))
+            data["client_tls"] = tls
         policy.write_text(json.dumps(data))
+        if args.client_tls:
+            key = Path(tls["key"])
+            key.chmod(0o644)
+            expect_failure("check", policy)
+            key.chmod(0o600)
         subprocess.run([CLI, "check", policy], check=True)
         subprocess.run([CLI, "render", policy, config], check=True)
         assert config.stat().st_mode & 0o077 == 0
@@ -244,6 +253,8 @@ def exercise(folder, args, local, remote):
                 with running(args.core, policy, config, env, log) as proc:
                     ready(proc)
                     check_untrusted(port, attempts, default)
+                    if args.client_tls and default == "remote":
+                        exercise_clients(args.openssl, tls, True, attempts)
                     assert proc.poll() is None
                 log.seek(0)
                 messages = log.read()
@@ -253,6 +264,8 @@ def exercise(folder, args, local, remote):
 
     with running(args.core or mock, policy, config, env) as proc:
         ready(proc)
+        if args.client_tls:
+            exercise_clients(args.openssl, tls, False, attempts)
         for tcp in [False, True]:
             if args.core:
                 check_local_answers(lambda name, kind: query(port, tcp, name, kind), attempts)
@@ -290,7 +303,11 @@ if __name__ == "__main__":
     parser.add_argument("--openssl", type=Path)
     parser.add_argument("--untrusted-ca", action="store_true",
                         help="test TLS rejection and SNI routing separately from trusted answers")
+    parser.add_argument("--client-tls", action="store_true",
+                        help="add local DoT, DoH and DoQ (OpenSSL s_client -quic required)")
     args = parser.parse_args()
+    if args.client_tls and not args.core:
+        parser.error("--client-tls requires a real core")
     if args.untrusted_ca and not args.core:
         parser.error("--untrusted-ca requires a real core")
     if bool(args.core) != bool(args.openssl) or any(

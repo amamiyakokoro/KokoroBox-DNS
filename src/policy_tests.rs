@@ -196,3 +196,66 @@ fn deny_unknown_duplicate_and_missing_fields() {
     let duplicate = EXAMPLE.replacen('{', r#"{"listen_port":5353,"#, 1);
     assert!(serde_json::from_str::<Policy>(&duplicate).is_err());
 }
+
+#[test]
+fn encrypted_listeners_are_loopback_only_and_reuse_dispatch() {
+    let mut input = policy();
+    input["client_tls"] = json!({
+        "cert":"/private/cert.pem", "key":"/private/key.pem",
+        "dot_port":18530, "doh_port":18443, "doq_port":18530
+    });
+    let cfg = compile(input).unwrap();
+    for (tag, kind, port) in [
+        ("dot", "tcp_server", 18530),
+        ("doh", "http_server", 18443),
+        ("doq", "quic_server", 18530),
+    ] {
+        let listener = plugin(&cfg, tag);
+        assert_eq!(listener["type"], kind);
+        let args = &listener["args"];
+        assert_eq!(args["cert"], "/private/cert.pem");
+        assert_eq!(args["key"], "/private/key.pem");
+        assert_eq!(args["listen"], format!("127.0.0.1:{port}"));
+        if tag == "doh" {
+            assert_eq!(
+                args["entries"],
+                json!([{"path":"/dns-query","exec":"dispatch"}])
+            );
+        } else {
+            assert_eq!(args["entry"], "dispatch");
+        }
+    }
+    for (key, tag) in [
+        ("dot_port", "dot"),
+        ("doh_port", "doh"),
+        ("doq_port", "doq"),
+    ] {
+        let mut input = policy();
+        input["client_tls"] = json!({"cert":"/cert","key":"/key",key:18530});
+        let cfg = compile(input).unwrap();
+        assert_eq!(cfg["plugins"].as_array().unwrap().len(), 12);
+        assert_eq!(plugin(&cfg, tag)["args"]["listen"], "127.0.0.1:18530");
+    }
+}
+
+#[test]
+fn reject_invalid_or_conflicting_client_tls() {
+    for tls in [
+        json!({"cert":"/c","key":"/k"}),
+        json!({"cert":"/c","dot_port":18530}),
+        json!({"cert":"/c","key":"/c","doh_port":18443}),
+        json!({"cert":"c","key":"/k","dot_port":18530}),
+        json!({"cert":"/c","key":"/k","dot_port":853}),
+        json!({"cert":"/c","key":"/k","doq_port":15353}),
+        json!({"cert":"/c","key":"/k","doh_port":7890}),
+        json!({"cert":"/c","key":"/k","dot_port":10001}),
+        json!({"cert":"/c","key":"/k","dot_port":18443,"doh_port":18443}),
+        json!({"cert":"/c","key":"/k","doq_port":18530,"listen":"0.0.0.0"}),
+    ] {
+        let mut input = policy();
+        input["local"]["dial_ip"] = json!("127.0.0.1");
+        input["local"]["port"] = json!(10001);
+        input["client_tls"] = tls;
+        assert!(compile(input).is_err());
+    }
+}

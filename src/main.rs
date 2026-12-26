@@ -1,3 +1,4 @@
+mod client_tls;
 mod policy;
 
 use policy::Policy;
@@ -22,6 +23,9 @@ fn compile(policy: &str) -> Result<Vec<u8>, String> {
     let bytes = fs::read(policy).map_err(|e| format!("read policy: {e}"))?;
     let policy: Policy = serde_json::from_slice(&bytes).map_err(|e| format!("policy: {e}"))?;
     let output = policy.compile()?;
+    if let Some(tls) = &policy.client_tls {
+        tls.check_files()?;
+    }
     let mut config = serde_json::to_vec_pretty(&output).map_err(|e| e.to_string())?;
     config.push(b'\n');
     Ok(config)

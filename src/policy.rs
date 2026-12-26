@@ -7,6 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     listen_port: u16,
+    pub client_tls: Option<crate::client_tls::ClientTls>,
     default: Route,
     local_domains: Vec<String>,
     remote_domains: Vec<String>,
@@ -192,6 +193,14 @@ impl Policy {
         for kind in ["udp_server", "tcp_server"] {
             plugins.push(json!({"tag":kind, "type":kind,
                 "args":{"listen":listen.to_string(),"entry":"dispatch"}}));
+        }
+        if let Some(tls) = &self.client_tls {
+            let mut reserved = vec![
+                SocketAddr::new(self.local.dial_ip, self.local.port),
+                SocketAddr::new(self.remote.dial_ip, self.remote.port),
+            ];
+            reserved.extend(proxy);
+            tls.append(&mut plugins, self.listen_port, &reserved)?;
         }
         Ok(json!({"plugins":plugins}))
     }

@@ -1,14 +1,15 @@
 # KokoroBox DNS
 
-Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、分流及加密上游。無需代理訂閱即可獨立使用。
+Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。無需代理訂閱即可獨立使用。
 
-**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地查詢及上游憑證不受信任時的拒絕行為。受信任 DoT 上游的端到端成功轉發與 Linux 整合仍待驗證。請先在隔離環境驗證，不要直接取代現有 DNS。
+**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。受信任 DoT 上游的端到端成功轉發與 Linux 整合仍待驗證。請先在隔離環境驗證，不要直接取代現有 DNS。
 
 ## 元件邊界
 
 ```text
 測試客戶端或 AdGuard Home
         │ UDP / TCP，127.0.0.1:15353（示例）
+        │ 可選 DoT / DoH / DoQ，127.0.0.1 的其他埠
         ▼
   MosDNS v5
         ├─ local  ──────────────► DoH 或 DoT
@@ -46,7 +47,35 @@ mkdir -m 700 runtime
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
 | `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。代理必須是回環 IP 和高埠，不接受帳密。local 永遠不指定 SOCKS5。 |
 
-同一清單或兩份清單間有重複、父子網域重疊時會拒絕產生。例如已有 `cn` 時，不能再加入 `example.cn`。避免隱含的覆蓋順序。第一版對所有 PTR，以及 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa` 名稱回覆 REFUSED，這些後綴保留給前端處理。這沒有涵蓋所有內部名稱，除了 localhost 及其子網域，其他內網區域及單標籤名稱須在前端先分流。
+同一清單或兩份清單間有重複、父子網域重疊時會拒絕產生。例如已有 `cn` 時，不能再加入 `example.cn`。避免隱含的覆蓋順序。第一版對所有 PTR，以及 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa` 名稱回覆 REFUSED，這些後綴保留給前端處理。這沒有涵蓋所有內部名稱，除下述 localhost 規則外，其他內網區域及單標籤名稱須在前端先分流。
+
+### 本地客戶端的加密入口
+
+在政策最外層加入下列 `client_tls` 欄位即可個別開啟需要的協定。省略整個欄位時只監聽原有 UDP／TCP，啟用後原有回環埠仍保留。名稱及埠僅供示例。
+
+```json
+{
+  "client_tls": {
+    "cert": "/private/path/server-chain.pem",
+    "key": "/private/path/server-key.pem",
+    "dot_port": 18530,
+    "doh_port": 18443,
+    "doq_port": 18530
+  }
+}
+```
+
+| 客戶端入口 | 連線目的地 | 協定及核心插件 |
+|---|---|---|
+| DoT | `127.0.0.1:18530` TCP | [tcp_server](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/server/tcp_server/tcp_server.go#L76-L101) 加 TLS |
+| DoH | `127.0.0.1:18443` TCP | [http_server](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/server/http_server/http_server.go#L74-L128) 加 HTTPS，固定 `/dns-query`，支援 GET、POST |
+| DoQ | `127.0.0.1:18530` UDP | [quic_server](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/server/quic_server/quic_server.go#L77-L125)，ALPN 為 `doq` |
+
+- 至少指定一個高埠，省略不需要的埠。DoT 和 DoH 必須使用不同 TCP 埠。DoQ 可共用其埠號，使用 UDP。三者均不能與 `listen_port` 相同。
+- 共用一組 PEM 伺服器憑證鏈及對應私鑰。兩個檔案都要是可讀、非空、非符號連結的絕對路徑。憑證不可由群組或其他使用者寫入，私鑰只允許檔案擁有者存取，建議 0600。使用私有目錄，勿將私鑰加入 Git。設定只保存路徑。離線檢查不解析 PEM、不比對金鑰或檢查到期日。核心載入憑證後仍需用客戶端驗證。
+- 例如憑證 SAN 為 `dns.example`，客戶端應指定連線 IP `127.0.0.1`，保留驗證主機名與 SNI `dns.example`，DoH URL 使用 `https://dns.example:18443/dns-query`。只在客戶端指定可信 CA，勿停用憑證驗證。避免讓此主機名依賴同一解析服務做 bootstrap。
+- 所有入口共用同一政策。依 [RFC 6761 §6.3](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.3)，`localhost` 和其子網域保留給本地解析，A 回應 `127.0.0.1`，AAAA 回應 `::1`，不送往上游。政策清單不接受覆蓋這個後綴。
+- 直接連入這些入口會繞過 AdGuard Home 的過濾和客戶端統計。需要這些功能時，仍由 AGH 接收用戶端查詢。加密入口不會改變 `local`、`remote`、`remote_path` 的上游選擇。沒有用戶端憑證認證、憑證申請或自動續期。DoQ 只支援客戶端入口，上游仍限 DoH／DoT。
 
 ## 啟動自己核實的核心
 
@@ -89,7 +118,7 @@ Rust 測試檢查產生的插件、路由與拒絕條件。預設 Python 測試�
 以已核實的 MosDNS v5.3.4 和 OpenSSL 執行隔離測試。下列命令檢查不受信任的回環 DoT 上游被拒絕，未驗證正常轉發。
 
 ```sh
-python3 -B tests/loopback.py --core /absolute/path/to/mosdns --openssl /absolute/path/to/openssl --untrusted-ca
+python3 -B tests/loopback.py --core /absolute/path/to/mosdns --openssl /absolute/path/to/openssl --untrusted-ca --client-tls
 ```
 
 ## 授權
