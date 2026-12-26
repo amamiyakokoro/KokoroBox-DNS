@@ -221,6 +221,49 @@ class OfflineComparison(unittest.TestCase):
                 self.planned("A", expected, [], 2)
         self.planned("A", [address], [], 2, rcode=3)
 
+    def check_case(self, case, rows, status):
+        """Compare matching samples against expectations for both transports."""
+        plan = self.old.with_name("plan.json")
+        target = dict(case_id="c1", qtype="A", rcode=0, routes={"udp":"hidden-local", "tcp":"hidden-local"})
+        target.update(case)
+        plan.write_text(json.dumps(dict(host_id="hidden-site", cases=[target])))
+        data = json.dumps(sample(*(row(transport=t, qtype=target["qtype"], rcode=target["rcode"], **rows)
+                                   for t in ("udp", "tcp"))))
+        self.old.write_text(data)
+        self.new.write_text(data)
+        return self.cli(status, "--plan", plan, self.old, self.new)
+
+    def test_dynamic_positive_requires_terminal_of_query_type(self):
+        case = {"require_answer": True}
+        link = dict(rr("CNAME", "edge.private.test"), owner="alias.private.test")
+        end = dict(rr("A", "192.0.2.8"), owner="edge.private.test")
+        self.check_case(case, {"answers": [end, link]}, 0)
+        self.check_case(case, {"answers": [end, dict(end, value="192.0.2.9")]}, 0)
+        for kind, answer in [("CNAME", link), ("AAAA", rr("AAAA", "2001:db8::1")),
+                             ("PTR", rr("PTR", "private.test"))]:
+            self.check_case(dict(case, qtype=kind), {"answers":[answer]}, 0)
+        for answers in ([], [link], [rr("AAAA", "2001:db8::1")],
+                        [link, dict(end, owner="other.test")],
+                        [link, dict(link, owner="edge.private.test", value="alias.private.test"), end]):
+            report = self.check_case(case, {"answers": answers}, 1)
+            self.assertEqual([d["fields"] for d in report["differences"]], [["answer_required"]] * 2)
+            for secret in ("private", "hidden", "192.0.2", "2001:db8"):
+                self.assertNotIn(secret, str(report))
+        self.check_case({}, {"answers": []}, 0)
+
+    def test_ttl_window_covers_aliases_and_boundaries(self):
+        case = dict(require_answer=True, min_ttl=10, max_ttl=30)
+        link = dict(rr("CNAME", "edge.test", 10), owner="alias.test")
+        end = dict(rr("A", "192.0.2.1", 30), owner="edge.test")
+        self.check_case(case, {"answers": [link, end]}, 0)
+        result = self.check_case(case, {"answers": [dict(link, ttl=9), dict(end, ttl=31)]}, 1)
+        self.assertEqual([d["fields"] for d in result["differences"]], [["ttl_below_min", "ttl_limit"]] * 2)
+        self.check_case(dict(min_ttl=0, max_ttl=0), {"answers": [dict(end, ttl=0)]}, 0)
+        for bad in ({"require_answer": 1}, {"require_answer": None}, {"require_answer": True, "rcode": 3},
+                    {"require_answer": True, "expected_answers": []}, {"min_ttl": 10, "max_ttl": 9},
+                    *({"min_ttl": n} for n in (-1, True, 1.2, 2**31))):
+            self.check_case(bad, {}, 2)
+
     def test_plan_validation(self):
         path = self.old.with_name("plan.json")
         case = dict(case_id="c1", qtype="AAAA", routes={"udp":"local", "tcp":"cache"}, rcode=0)

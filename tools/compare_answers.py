@@ -5,11 +5,13 @@ import os
 import re
 import stat
 import sys
+from typing import NamedTuple
 
 TYPES = ("A", "AAAA", "PTR", "CNAME")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
 MAX_BYTES = 16 * 1024 * 1024
+MAX_TTL = 2**31 - 1
 UNKNOWN_ROUTES = {"unknown", "route_unknown", "unobserved", "unchecked"}
 
 
@@ -36,6 +38,11 @@ def dns_name(value):
     return name
 
 
+def ttl_seconds(value):
+    require(type(value) is int and 0 <= value <= MAX_TTL)
+    return value
+
+
 def records(answers, *, planned=False):
     require(isinstance(answers, list))
     output = {}
@@ -44,7 +51,7 @@ def records(answers, *, planned=False):
         require(isinstance(rr, dict) and rr.keys() - {"owner"} == fields)
         kind, value, ttl = rr["type"], rr["value"], rr.get("ttl", 0)
         require(kind in TYPES and isinstance(value, str) and value.isascii())
-        require(type(ttl) is int and 0 <= ttl <= 2**31 - 1)
+        ttl_seconds(ttl)
         if kind in ("A", "AAAA"):
             require("%" not in value)  # no scoped IPv6 addresses in DNS answers
             value = (ipaddress.IPv4Address if kind == "A" else ipaddress.IPv6Address)(value)
@@ -97,20 +104,24 @@ def expected_answers(case):
     if "expected_answers" not in case:
         return None
     keys = frozenset(records(case["expected_answers"], planned=True))
-    if not keys:
-        return keys
+    check_chain(keys, case["qtype"], case["rcode"])
+    return keys
+
+
+def check_chain(keys, qtype, rcode):
+    """Check the supplied links without assuming an unobserved query name."""
     require(not incomplete_alias(keys))
     links, terminals = {}, set()
     for kind, owner, value in keys:
         if kind == "CNAME":
-            require(owner not in links and case["rcode"] in (0, 3))
+            require(owner not in links and rcode in (0, 3))
             links[owner] = value
         else:
-            require(kind == case["qtype"] and case["rcode"] == 0)
+            require(kind == qtype and rcode == 0)
             terminals.add(owner)
     require(len(terminals) <= 1)
     if links:
-        # A pinned alias must be a single connected chain, irrespective of RR order.
+        # Require a single connected chain, irrespective of RR order.
         destinations = set(links.values())
         require(len(destinations) == len(links))
         roots = links.keys() - destinations
@@ -119,7 +130,25 @@ def expected_answers(case):
         while node in links:
             node = links.pop(node)
         require(not links and (not terminals or terminals == {node}))
-    return keys
+
+
+def has_answer(keys, qtype):
+    if not any(kind == qtype for kind, _, _ in keys):
+        return False
+    try:
+        check_chain(keys, qtype, 0)
+    except ValueError:
+        return False
+    return True
+
+
+class Target(NamedTuple):
+    code: int
+    route: str
+    minimum: int
+    maximum: int
+    expected: frozenset | None
+    require_answer: bool
 
 
 def load_plan(path, host):
@@ -129,20 +158,26 @@ def load_plan(path, host):
     require(isinstance(doc["cases"], list) and doc["cases"])
     targets = {}
     for case in doc["cases"]:
-        require(isinstance(case, dict) and case.keys() - {"max_ttl", "expected_answers"} == {
+        options = {"min_ttl", "max_ttl", "expected_answers", "require_answer"}
+        require(isinstance(case, dict) and case.keys() - options == {
             "case_id", "qtype", "rcode", "routes"
         })
         case_id, kind = token(case["case_id"]), case["qtype"]
         code, routes = case["rcode"], case["routes"]
         require(kind in TYPES and type(code) is int and 0 <= code <= 4095)
         require(isinstance(routes, dict) and routes.keys() == {"udp", "tcp"})
-        limit = case.get("max_ttl", 2**31 - 1)
-        require(type(limit) is int and 0 <= limit <= 2**31 - 1)
+        minimum = ttl_seconds(case.get("min_ttl", 0))
+        maximum = ttl_seconds(case.get("max_ttl", MAX_TTL))
+        require(minimum <= maximum)
         expected = expected_answers(case)
+        positive = case.get("require_answer", False)
+        require(type(positive) is bool)
+        if positive:
+            require(code == 0 and expected is None)
         for transport, route in routes.items():
             key = case_id, transport, kind
             require(key not in targets and token(route).lower() not in UNKNOWN_ROUTES)
-            targets[key] = code, route, limit, expected
+            targets[key] = Target(code, route, minimum, maximum, expected, positive)
     return targets
 
 
@@ -186,15 +221,19 @@ def compare(baseline, candidate, require_route=False, plan=None):
         elif key in targets and key in new:
             # Check candidate against independent requirements, even when the
             # baseline has the same fault or omits this case altogether.
-            code, route, limit, expected = targets[key]
+            target = targets[key]
             observed, records_by_key, via = new[key]
-            if observed != code:
+            if observed != target.code:
                 fields.append("unexpected_rcode")
-            if expected is not None and records_by_key.keys() != expected:
+            if target.require_answer and not has_answer(records_by_key, key[2]):
+                fields.append("answer_required")
+            if target.expected is not None and records_by_key.keys() != target.expected:
                 fields.append("unexpected_answers")
-            if via is not None and via != route:
+            if via is not None and via != target.route:
                 fields.append("unexpected_route")
-            if any(ttl > limit for ttl in records_by_key.values()):
+            if any(ttl < target.minimum for ttl in records_by_key.values()):
+                fields.append("ttl_below_min")
+            if any(ttl > target.maximum for ttl in records_by_key.values()):
                 fields.append("ttl_limit")
         if fields:
             differences.append(dict(case_id=key[0], transport=key[1], qtype=key[2], fields=fields))
