@@ -84,6 +84,7 @@
     <h1>分流與代理</h1>
     <label for="ordered_rules">優先規則</label>
     <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
+    <p>支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。</p>
     <p><code>local full:keep.example.cn · remote keyword:sample · nxdomain qtype:65 · local domain:cn</code></p>
     <textarea autocomplete="off" rows="5" spellcheck="false" id="ordered_rules"></textarea>
     <div class="columns">
@@ -95,7 +96,8 @@
       </div>
       <aside>
         <label for="fallback">未分類網域</label>
-        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option><option value="gray">依 IP 判斷（灰名單）</option></select>
+        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option><option value="gray">依 IP 判斷（灰名單）</option><option value="fallback">雙路常備回退（500 ms）</option></select>
+        <p>常備回退會把未分類查詢送至兩組上游，任一本地 IP 命中即可採用整組答案。須填寫本地 IP。</p>
         <p>選擇灰名單會先將未分類 A／AAAA 名稱送至本地，須填寫灰名單本地 IP。</p>
         <label class="switch">境外經 SOCKS5<input autocomplete="off" id="proxy" type="checkbox" role="switch"></label>
         <label class="switch">信任區網代理（私有 IPv4）<input autocomplete="off" id="lanProxy" type="checkbox" role="switch"></label>
@@ -212,7 +214,7 @@
       </div>
       <div>
         <label for="remote_ips">灰名單優先境外 IP</label>
-        <p>僅用於灰名單。命中任一位址會向境外重查。</p>
+        <p>灰名單或常備回退命中任一位址時，捨棄本地答案。</p>
         <textarea autocomplete="off" id="remote_ips" rows="3" spellcheck="false" placeholder="198.51.100.0/24"></textarea>
       </div>
       <div>

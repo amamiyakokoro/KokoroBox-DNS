@@ -2,6 +2,9 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["雙路常備回退（500 ms）", ["Parallel fallback (500 ms)","双路常备回退（500 ms）"]],
+  ["常備回退會把未分類查詢送至兩組上游，任一本地 IP 命中即可採用整組答案。須填寫本地 IP。", ["Fallback sends unmatched queries to both groups. One local IP match may admit the whole reply. A local IP list is required.","常备回退会把未分类查询发往两组上游，任一本地 IP 命中即可采用整组答案。须填写本地 IP。"]],
+  ["支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。", ["A restricted regexp syntax is supported. :@ annotations are preserved literally.","支持有限的 regexp 规则。保留 :@ 标记，不会自动展开。"]],
   ["反查 NXDOMAIN 後綴", ["PTR NXDOMAIN suffixes","反查 NXDOMAIN 后缀"]],
   ["每行一個反向區後綴。靜態 PTR 優先，其他未命中的反查仍回 REFUSED。", ["One reverse zone suffix per line. Static PTR wins. Other unmatched reverse queries still return REFUSED.","每行一个反向区后缀。静态 PTR 优先，其他未命中的反查仍回 REFUSED。"]],
   ["本地第二上游",["Second local upstream","本地第二上游"]],
@@ -91,7 +94,7 @@ const messages = new Map([
   ["灰名單可接受的本地 IP", ["Accepted local IPs","灰名单可接受的本地 IP"]],
   ["使用灰名單時必填。每行填一個 IP 或 CIDR，清單外的回應會向境外重查。", ["Required for gray lists. One IP or CIDR per line. Out-of-range answers trigger a remote lookup.","使用灰名单时必填。每行填写一个 IP 或 CIDR，清单外的响应会向境外重查。"]],
   ["灰名單優先境外 IP", ["IPs preferring remote resolution","灰名单优先境外 IP"]],
-  ["僅用於灰名單。命中任一位址會向境外重查。", ["Gray lists only. Any match triggers a remote lookup.","仅用于灰名单。命中任一地址会向境外重查。"]],
+  ["灰名單或常備回退命中任一位址時，捨棄本地答案。", ["Any match discards the local reply on gray and fallback routes.","灰名单或常备回退命中任一地址时，舍弃本地答案。"]],
   ["拒絕的回應 IP", ["Denied response IPs","拒绝的响应 IP"]],
   ["所有上游適用。每行填一個 IP 或 CIDR。", ["All upstreams. One IP or CIDR per line.","适用于所有上游。每行填写一个 IP 或 CIDR。"]],
   ["動態 DNS 網域", ["Dynamic DNS domains","动态 DNS 域名"]],

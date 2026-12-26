@@ -69,6 +69,14 @@ class WebTest(unittest.TestCase):
             self.assertEqual(json.loads(raw)["diff"]["changes"],[{"field":"records.ptr_nxdomain"}])
         self.assertEqual(self.source.read_bytes(),self.original)
 
+    def test_opt_in_fallback(self):
+        edit = {"revision":0, "settings":{"default":"fallback"}}
+        self.assertEqual(self.request("/api/save",edit)[0],400)
+        edit["settings"]["resolution"] = {"local_ips":["192.0.2.0/24"]}
+        self.assertEqual(self.request("/api/save",edit)[0],200)
+        self.assertEqual(json.loads(self.request("/api/state")[2])["settings"]["default"],"fallback")
+        self.assertEqual(self.source.read_bytes(),self.original)
+
     def test_ordered_group_edits(self):
         local = dict(transport="doh", server_name="192.0.2.12", dial_ip="192.0.2.12", port=443)
         remote = dict(transport="dot", server_name="dns.test", dial_ip="198.51.100.32", port=853)

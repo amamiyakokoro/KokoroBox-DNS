@@ -91,6 +91,10 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let cache = !dynamic && p.contains_key(format!("{route}_cache").as_str());
     let first = if cache { "cache_miss" } else { "lookup" };
     let steps = match route {
+        "fallback" => vec![
+            upstream(p, "local", first)?,
+            upstream(p, "remote", "always_standby")?,
+        ],
         "gray" if matches!(kind, 1 | 28) => vec![
             upstream(p, "local", first)?,
             upstream(p, "remote", "local_answer_rejected")?,
@@ -99,8 +103,14 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         "remote" | "local" => vec![upstream(p, route, first)?],
         _ => return None,
     };
-    Some(json!({"cache_eligible":cache,"ddns_ttl":ttl,
-                "deny_ip_check":p.contains_key("unsafe_ips"),"upstreams":steps}))
+    let mut info = json!({"cache_eligible":cache,"ddns_ttl":ttl,
+                "deny_ip_check":p.contains_key("unsafe_ips"),"upstreams":steps});
+    if route == "fallback" {
+        info["fallback"] = json!({"threshold_ms":p.get("standby")?["threshold"],
+            "always_standby":true,"primary_match":"any_local_ip",
+            "prefer_remote_check":p.contains_key("prefer_remote")});
+    }
+    Some(info)
 }
 
 // Follow dispatch in compiler order, including both passes through the filter.

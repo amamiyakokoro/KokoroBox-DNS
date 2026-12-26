@@ -33,6 +33,7 @@ enum Route {
     Local,
     Remote,
     Gray,
+    Fallback,
 }
 
 #[derive(Deserialize)]
@@ -384,7 +385,12 @@ impl Policy {
         self.records
             .append(&mut plugins, &mut rules, &filter_rules, hosts)?;
         let gray_default = matches!(self.default, Route::Gray);
-        self.resolution.prepare(&mut plugins, gray_default)?;
+        let fallback = matches!(self.default, Route::Fallback);
+        self.resolution
+            .prepare(&mut plugins, gray_default, fallback)?;
+        if fallback {
+            self.resolution.route("fallback", &mut plugins);
+        }
         let mut simple = Vec::new();
         for (name, domains) in [
             ("local", &self.local_domains),
@@ -409,6 +415,7 @@ impl Policy {
         rules.extend(simple);
         let default = match self.default {
             Route::Gray => "goto gray_route",
+            Route::Fallback => "goto fallback_route",
             Route::Local => "goto local_route",
             Route::Remote => "goto remote_route",
         };

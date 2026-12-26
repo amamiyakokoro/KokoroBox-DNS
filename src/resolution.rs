@@ -25,7 +25,12 @@ fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
 }
 
 impl Resolution {
-    pub fn prepare(&self, plugins: &mut Vec<Value>, gray_default: bool) -> Result<(), String> {
+    pub fn prepare(
+        &self,
+        plugins: &mut Vec<Value>,
+        gray_default: bool,
+        fallback: bool,
+    ) -> Result<(), String> {
         if self.cache_entries > 1_000_000 {
             return Err("cache_entries exceeds 1000000 per route".into());
         }
@@ -46,11 +51,40 @@ impl Resolution {
             "unsafe_ips",
             cidrs(&self.deny_ips, false).map_err(|e| format!("deny_ips: {e}"))?,
         );
-        if self.gray_domains.is_empty() && !gray_default {
-            if !self.remote_ips.is_empty() || !self.local_ips.is_empty() {
-                return Err("local_ips and remote_ips require gray_domains or gray default".into());
+        if fallback {
+            // MosDNS resp_ip accepts any matching address, including mixed
+            // answers. The strict gray path below still requires every IP.
+            if self.local_ips.is_empty() {
+                return Err("fallback requires local_ips".into());
             }
-        } else {
+            ip_set(
+                plugins,
+                "fallback_local",
+                cidrs(&self.local_ips, false).map_err(|e| format!("local_ips: {e}"))?,
+            );
+            let mut primary = vec![
+                json!({"exec":"$local_tls"}),
+                json!({"matches":["!resp_ip $fallback_local"],"exec":"drop_resp"}),
+            ];
+            for (set, ips) in [
+                ("prefer_remote", &self.remote_ips),
+                ("unsafe_ips", &self.deny_ips),
+            ] {
+                if !ips.is_empty() {
+                    primary.push(json!({"matches":[format!("resp_ip ${set}")],"exec":"drop_resp"}));
+                }
+            }
+            plugins.push(json!({"tag":"fallback_primary","type":"sequence","args":primary}));
+            plugins.push(json!({"tag":"fallback_secondary","type":"sequence","args":[{"exec":"$remote_tls"}]}));
+            plugins.push(json!({"tag":"standby","type":"fallback","args":{
+                "primary":"fallback_primary","secondary":"fallback_secondary",
+                "threshold":500,"always_standby":true}}));
+        }
+        let gray = !self.gray_domains.is_empty() || gray_default;
+        if !gray && !fallback && (!self.remote_ips.is_empty() || !self.local_ips.is_empty()) {
+            return Err("local_ips and remote_ips require gray or fallback".into());
+        }
+        if gray {
             if self.local_ips.is_empty() {
                 return Err("gray route requires local_ips".into());
             }
@@ -60,6 +94,8 @@ impl Resolution {
                 return Err("gray local_ips cannot cover all addresses".into());
             }
             ip_set(plugins, "outside_local", outside);
+        }
+        if gray || fallback {
             ip_set(
                 plugins,
                 "prefer_remote",
@@ -84,7 +120,9 @@ impl Resolution {
             steps.push(json!({"matches":["has_resp"],"exec":"accept"}));
         }
 
-        if name == "gray" {
+        if name == "fallback" {
+            steps.push(json!({"exec":"$standby"}));
+        } else if name == "gray" {
             // No race: only explicitly opted-in A/AAAA routes go to local first.
             steps.push(json!({"matches":["qtype 1 28"],"exec":"$local_tls"}));
             let mut checks = vec![

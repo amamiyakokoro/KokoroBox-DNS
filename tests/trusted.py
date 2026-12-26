@@ -46,7 +46,7 @@ def check_pair(port, suffix, ip=None):
 
 @contextmanager
 def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
-          resolution=None, *, front_test=False, unreachable_lan=False, pair=None):
+          resolution=None, *, front_test=False, unreachable_lan=False, pair=None, standby=False):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
@@ -75,6 +75,10 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         for tag, server, name in [("local", local, "local.test"), ("remote", remote, expected_name)]:
             data[tag] = dict(transport=server.transport, server_name=name,
                              dial_ip=HOST, port=server.addr[1])
+        if standby:
+            data.update(default="fallback", resolution=dict(local_ips=["192.0.2.0/24"],
+                        deny_ips=["203.0.113.1"]), ordered_rules=[
+                            "local domain:cdn7.test:@tag", r"remote regexp:^cdn\d+\.test$"])
         if pair:
             for tag, other in zip(("local", "remote"), pair):
                 data[tag + "_secondary"] = dict(data[tag], port=other.addr[1])
@@ -351,6 +355,58 @@ def ordered_pair_check(core, trusted, root, contexts):
     print("PASS parallel DoH, ordered rules, qtype, gray default, one/both down", flush=True)
 
 
+def fallback_checks(core, trusted, root, contexts):
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        with start(Path(tmp), core, trusted, local, remote, relay, True,
+                   "resolver.test", standby=True) as port:
+            def lookup(name, tcp, expected, kind=1):
+                rows = answers(port, tcp, name, kind, 0 if expected else 2)
+                assert [r[2] for r in rows] == [ip_address(ip).packed for ip in expected], name
+
+            for tcp in (False, True):
+                lookup("cdn7.test", tcp, [remote.ip])
+                assert not local.questions
+            for tcp in (False, True):
+                lookup("fast.test", tcp, [local.ip])
+                for name, ips, expected in [
+                        ("mixed.test", [local.ip, remote.ip], [local.ip, remote.ip]),
+                        ("outside.test", [remote.ip], [remote.ip]),
+                        ("denied.test", [local.ip, "203.0.113.1"], [remote.ip]),
+                        ("empty.test", [], [remote.ip])]:
+                    local.records[name, 1] = (0, 60, ips)
+                    lookup(name, tcp, expected)
+                local.records["negative.test", 1] = (3, 60, [])
+                lookup("negative.test", tcp, [remote.ip])
+                remote.records["v6.test", 28] = (0, 60, ["2001:db8::8"])
+                lookup("v6.test", tcp, ["2001:db8::8"], 28)
+            # Both standby queries must actually be observed. A cache hit or
+            # an explanation alone cannot establish what reached the upstream.
+            for name in ("mixed.test", "outside.test", "empty.test", "negative.test", "denied.test"):
+                assert (name, 1) in local.questions and (name, 1) in remote.questions
+            original = local.answer
+
+            def delayed(*args):
+                time.sleep(1.5)
+                return original(*args)
+
+            local.answer = delayed
+            before = time.monotonic()
+            lookup("slow.test", True, [remote.ip])
+            elapsed = time.monotonic() - before
+            assert .4 < elapsed < 1.45, elapsed
+            local.stop()
+            check_pair(port, "outage.test", remote.ip)
+            relay.stop()
+            check_pair(port, "both-down.test")
+            check_pair(port, "remote.example")
+            assert set(relay.targets) == {remote.addr}
+            assert sorted(remote.peers) == sorted(relay.peers)
+        print(f"PASS fallback mixed, rejected, negative, AAAA, delay {elapsed:.3f}s, outages, regex", flush=True)
+
+
 def run(core, openssl, root, expiry):
     ip_identity_checks(core, openssl, root)
     local, local_ca = make_identity(root, openssl, "local.test")
@@ -360,6 +416,7 @@ def run(core, openssl, root, expiry):
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
     lan_down_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
+    fallback_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):
             with tempfile.TemporaryDirectory(dir=root) as tmp:

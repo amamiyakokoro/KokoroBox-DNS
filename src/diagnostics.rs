@@ -162,9 +162,12 @@ impl Language {
                 "DDNS 須指定有效網域後綴和 1..3600 的 ddns_ttl",
                 "DDNS 须指定有效域名后缀和 1..3600 的 ddns_ttl",
             ),
-            "local_ips and remote_ips require gray_domains or gray default" => (
-                "使用 local_ips 或 remote_ips 須指定 gray_domains 或 gray 預設路徑",
-                "使用 local_ips 或 remote_ips 须指定 gray_domains 或 gray 默认路径",
+            "fallback requires local_ips" => {
+                ("常備回退須指定 local_ips", "常备回退须指定 local_ips")
+            }
+            "local_ips and remote_ips require gray or fallback" => (
+                "使用 local_ips 或 remote_ips 須啟用 gray 或 fallback",
+                "使用 local_ips 或 remote_ips 须启用 gray 或 fallback",
             ),
             "gray route requires local_ips" => (
                 "使用 gray 路徑須指定 local_ips",
