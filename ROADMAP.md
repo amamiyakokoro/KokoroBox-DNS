@@ -12,6 +12,8 @@
 
 ## 驗證及遷移關卡
 
+[獨立上游核心](docs/guide.zh-Hant.md#獨立上游核心) 共用[版本鎖檔](packaging/cores.lock.json)。[離線測試](tests/cores.py) 檢查格式、來源限制、平台、大小、摘要與現有檔案比對。已重新核驗兩份 ARM64 快取，amd64 實檔與現場核心身份待驗。
+
 Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](packaging/rocky-smoke.json)。[CLI 測試](tests/cli.rs) 離線核對版本、回環位址與五種查詢路徑。[手動發行流程](.github/workflows/release.yml) 預設只建置候選包。已離線測試封裝、雜湊、版本與標籤拒絕條件。仍需實跑 Actions、musl ELF、Rocky 8.10 容器及[主機回環驗收](docs/ROCKY.md)。
 
 1. [回環測試](tests/loopback.py) 和 [代理測試](tests/proxy.py) 分別檢查本地加密入口、不可接受的上游憑證、代理斷線與錯誤路徑。macOS 的系統信任未接受測試 CA。[隔離腳本](tests/linux_arm64.sh) 在 Linux arm64 使用短效 CA 完成受信任 DoT／DoH、未知 CA、錯誤主機名、上游與代理中斷驗證，保持 TLS 驗證開啟。腳本可用 `--cached` 重用兩個指定版本的官方壓縮檔，每次核驗檔案大小及 SHA-256，測後只清理臨時副本。[離線快取測試](tests/release_cache.py) 以隔離資料驗證缺檔、符號連結、長度差一位元組及等長錯檔均遭拒絕。

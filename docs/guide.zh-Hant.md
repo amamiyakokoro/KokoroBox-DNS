@@ -22,6 +22,24 @@
 - Mihomo 或其他 SOCKS5 服務只提供可選的本機出口。這裡不接管 TUN、路由、訂閱、節點、系統 DNS 或任何服務管理器。代理節點的 bootstrap 不可依賴此 DNS 鏈。
 - 僅監聽 IPv4 回環高埠。相同網路命名空間的其他程序也能查詢。容器的 loopback 可能與主機不同。未開啟 MosDNS 管理 API，無公開監聽或自動安裝功能。
 
+## 獨立上游核心
+
+[核心鎖檔](../packaging/cores.lock.json) 隨每個 DNS 提交審查。Linux amd64 和 arm64 各自記錄官方壓縮檔 URL、大小及 SHA-256，另記錄上游版本、原始碼 commit 和授權檔 Git blob。這是相容性基線。沒有分叉、執行期更新、隱式下載或自動切換程序。
+
+| 固定版本 | 核心邊界 | 對應上游樹與授權 |
+|---|---|---|
+| [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) | DNS 查詢必需。只由 `run` 以指定絕對路徑執行。其他離線命令不需要它。 | [b732318](https://github.com/IrineSistiana/mosdns/tree/b7323188bab1ea742538aeccb31b692bc4967d1b) · [GPLv3](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/LICENSE) |
+| [AdGuard Home v1.0.3](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3) | 選用的獨立前端。使用者自行管理，僅隔離整合測試建立臨時前端。 | [7c3f460](https://github.com/AdguardTeam/AdGuardHome/tree/7c3f460f922741e5482748d1cfa09d2bee9623f1) · [GPLv3](https://github.com/AdguardTeam/AdGuardHome/blob/7c3f460f922741e5482748d1cfa09d2bee9623f1/LICENSE.txt) |
+
+離線核驗已獲准取得的官方封存檔，可加 `--compare` 逐位元組比對指定的既有二進位。Python 3.10+ 標準庫即可，不會執行核心。若只核驗壓縮檔，省略 `--compare` 及其參數。需在有相應工具的可信環境完成，不要求在 Rocky 安裝 Python。核對成功不代表執行中的服務使用該檔。若只有版本字串或發行版重新打包的二進位，無法據此認定與官方位元組相同。
+
+```sh
+python3 -B packaging/verify_cores.py mosdns linux-amd64 "$MOSDNS_ZIP" --compare "$MOSDNS_FILE"
+python3 -B packaging/verify_cores.py adguardhome linux-amd64 "$AGH_TGZ" --compare "$AGH_FILE"
+```
+
+`run` 本身沿用外部路徑，沒有自動驗證傳入檔案的版本或摘要。更換檔案需重新核對。官方 GitHub release API 的大小與摘要可用於檔案一致性核對，不能證實發布者身分或證明二進位由指定原始碼建置。此次兩個上游 commit 及 AGH 附註標籤的 GitHub 驗證狀態均為 unsigned，未獨立核驗二進位簽章。ARM64 另有實檔的執行檔摘要，amd64 目前只有官方壓縮檔中繼資料。
+
 ## Linux x86_64 發行準備
 
 [Actions 工作流程](../.github/workflows/release.yml) 只接受手動觸發。版本來自 Cargo，初次候選為 `0.1.0`，標籤 `v0.1.0`。不會因推送分支或標籤發行。以下為待批准流程，尚未實跑。
