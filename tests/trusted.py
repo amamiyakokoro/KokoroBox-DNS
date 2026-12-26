@@ -1,0 +1,213 @@
+"""Real MosDNS: authenticated DoT and DoH, only inside isolated Linux networking."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+
+from advanced import answers, ready
+from loopback import CLI, HOST, ROOT, running
+from socks_fixture import Relay
+from tls_upstream import Upstream, make_identity
+
+
+def udp_sent():
+    """In this private network namespace only the client and server use UDP."""
+    rows = Path("/proc/net/snmp").read_text().splitlines()
+    keys, stats = [row.split() for row in rows if row.startswith("Udp:")]
+    return int(stats[keys.index("OutDatagrams")])
+
+
+def check_pair(port, suffix, ip=None):
+    sent = udp_sent()
+    names = []
+    for tcp in (False, True):
+        name = ("tcp." if tcp else "udp.") + suffix
+        rows = answers(port, tcp, name, rcode=0 if ip else 2)
+        if ip:
+            assert len(rows) == 1 and rows[0][0] == 1 and rows[0][2] == socket.inet_aton(ip), (name, rows)
+        else:
+            assert not rows, (name, rows)
+        names.append(name)
+    # Only a single UDP request and reply are expected; the other query uses TCP.
+    assert udp_sent() - sent == 2, "unexpected UDP traffic in the isolated namespace"
+    return names
+
+
+@contextmanager
+def start(folder, core, trusted, local, remote, relay, proxied, expected_name, resolution=None):
+    policy, config = folder / "policy.json", folder / "config.json"
+    data = json.loads((ROOT / "examples/policy.json").read_text())
+    # A working default must never rescue a failed explicit remote query.
+    data["default"] = "local"
+    if resolution:
+        data["resolution"] = resolution
+    endpoint = f"{HOST}:{relay.addr[1]}"
+    data["remote_path"] = "direct" if proxied else {"socks5": endpoint}
+    flags = ("--proxy", "on" if proxied else "off")
+    status = json.dumps(dict(limited=True, service=dict(running=True), proxy=dict(
+        port=relay.addr[1], listening=True, authenticated=False))).encode() if proxied else None
+    with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        tcp.bind((HOST, 0))
+        udp.bind(tcp.getsockname())
+        port = data["listen_port"] = tcp.getsockname()[1]
+        for tag, server, name in [("local", local, "local.test"), ("remote", remote, expected_name)]:
+            data[tag] = dict(transport=server.transport, server_name=name,
+                             dial_ip=HOST, port=server.addr[1])
+        policy.write_text(json.dumps(data))
+        subprocess.run([CLI, "render", policy, config, *flags], input=status, check=True)
+        subprocess.run([CLI, "check", policy, config, *flags], input=status,
+                       check=True, stdout=subprocess.DEVNULL)
+        forwards = {p["tag"]: p["args"] for p in json.loads(config.read_text())["plugins"]
+                    if p["type"] == "forward"}
+        assert set(forwards) == {"local_tls", "remote_tls"}
+        for tag, server in [("local", local), ("remote", remote)]:
+            entry = forwards[tag + "_tls"]
+            [upstream] = entry["upstreams"]
+            scheme = "tls://" if server.transport == "dot" else "https://"
+            assert entry["concurrent"] == 1 and upstream["addr"].startswith(scheme)
+            assert upstream["insecure_skip_verify"] is False and "bootstrap" not in upstream
+            assert upstream["dial_addr"] == f"{HOST}:{server.addr[1]}"
+            assert upstream.get("socks5") == (endpoint if proxied and tag == "remote" else None)
+    empty = folder / "empty"
+    empty.mkdir()
+    # Trust only the ephemeral CA files in this child. Inherit no proxy variables.
+    env = dict(SSL_CERT_FILE=str(trusted), SSL_CERT_DIR=str(empty), HOME=str(folder),
+               TMPDIR=str(folder), PATH=os.defpath)
+    with (folder / "core.log").open("wb") as log:
+        with running(core, policy, config, env, log, flags, status) as proc:
+            ready(proc, port)
+            yield port
+            assert proc.poll() is None
+
+
+def exercise(folder, core, trusted, contexts, transport, proxied, mode):
+    local_ctx, remote_ctx, unknown_ctx = contexts
+    expected_name = "wrong.test" if mode == "wrong-name" else "resolver.test"
+    if mode == "unknown-ca":
+        remote_ctx = unknown_ctx
+    successful = mode not in ("wrong-name", "unknown-ca")
+    with Upstream(local_ctx, transport, "192.0.2.17") as local, \
+            Upstream(remote_ctx, transport, "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        with start(folder, core, trusted, local, remote, relay, proxied, expected_name) as port:
+            # first use the remote route, so even a TLS-only fallback is visible
+            names = check_pair(port, "remote.example", remote.ip if successful else None)
+            assert not local.peers, "remote name leaked to the default resolver"
+            assert remote.snis and all(sni == expected_name for _, sni in remote.snis)
+            if mode in ("proxy-down", "upstream-down"):
+                before = len(remote.peers), len(relay.targets)
+                if mode == "proxy-down":
+                    relay.stop()
+                else:
+                    remote.stop()
+                check_pair(port, "fresh.remote.example")
+                assert not local.peers and len(remote.peers) == before[0], "unexpected fallback"
+                if proxied and mode == "upstream-down":
+                    assert len(relay.targets) > before[1], "proxy was not used for retry"
+            local_names = check_pair(port, "local.example", local.ip)
+    messages = (folder / "core.log").read_bytes()
+    if mode == "unknown-ca":
+        assert b"unknown authority" in messages
+    elif mode == "wrong-name":
+        assert b"x509:" in messages and b"valid for resolver.test" in messages and b"wrong.test" in messages
+    else:
+        assert b"connection refused" in messages, "expected transport failure after disconnect"
+    check_connections(local, remote, relay, proxied)
+    assert len(remote.snis) == len(remote.peers)
+    assert [name for _, name, _ in remote.requests] == (names if successful else [])
+    assert [name for _, name, _ in local.requests] == local_names
+    methods = sorted({method for _, _, method in remote.requests})
+    print("PASS", transport, "socks5" if proxied else "direct", mode,
+          "UDP+TCP", methods or "no DNS payload", flush=True)
+
+
+def check_connections(local, remote, relay, proxied):
+    assert not (relay.errors or local.errors or remote.errors), (relay.errors, local.errors, remote.errors)
+    assert local.snis and all(sni == "local.test" for _, sni in local.snis)
+    if proxied:
+        assert relay.targets and set(relay.targets) == {remote.addr}
+        assert sorted(remote.peers) == sorted(relay.peers), "direct TCP bypass detected"
+    else:
+        assert not relay.targets and not relay.peers
+
+
+def policy_checks(folder, core, trusted, contexts, transport):
+    # Real encrypted answers, including a previously rejected name. No mocks
+    # replace the forward plugins, and the core sees only its test CA bundle.
+    opts = dict(gray_domains=["gray.example"], local_ips=["192.0.2.0/24"],
+                deny_ips=["203.0.113.0/24"], cache_entries=128,
+                ddns_domains=["dynamic.example"], ddns_ttl=7)
+    with Upstream(contexts[0], transport, "192.0.2.17") as local, \
+            Upstream(contexts[1], transport, "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        with start(folder, core, trusted, local, remote, relay, True, "resolver.test", opts) as port:
+            def lookup(name, ip, tcp=False):
+                rows = answers(port, tcp, name, rcode=0 if ip else 2)
+                if not ip:
+                    assert not rows
+                    return
+                assert len(rows) == 1 and rows[0][0] == 1 and rows[0][2] == socket.inet_aton(ip)
+                return rows[0][1]
+
+            lookup("stay.gray.example", local.ip)
+            local.ip = "198.51.100.8"
+            lookup("retry.gray.example", remote.ip)
+            lookup("retry.gray.example", remote.ip, True)  # one lookup on each route
+            remote.ip = "203.0.113.5"
+            lookup("blocked.remote.example", None)
+            remote.ip = "198.51.100.29"
+            lookup("blocked.remote.example", remote.ip, True)
+            assert lookup("dynamic.example", local.ip) == 7
+            local.ip = "192.0.2.18"
+            assert lookup("dynamic.example", local.ip, True) == 7
+            # Disconnect the local branch. Neither strict local nor gray may
+            # fail over on transport errors, even when the remote is healthy.
+            local.stop()
+            check_pair(port, "lost.local.example")
+            check_pair(port, "lost.gray.example")
+            lookup("healthy.remote.example", remote.ip)
+
+    check_connections(local, remote, relay, True)
+    assert [name for _, name, _ in local.requests] == [
+        "stay.gray.example", "retry.gray.example", "dynamic.example", "dynamic.example"]
+    assert [name for _, name, _ in remote.requests] == [
+        "retry.gray.example", "blocked.remote.example", "blocked.remote.example", "healthy.remote.example"]
+    print("PASS", transport, "gray retry, cache, denied IP, DDNS, local outage", flush=True)
+
+
+def run(core, openssl, root):
+    local, local_ca = make_identity(root, openssl, "local.test")
+    remote, remote_ca = make_identity(root, openssl)
+    unknown, _ = make_identity(root, openssl)
+    trusted = root / "trusted.pem"
+    trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
+    for transport in ("dot", "doh"):
+        for proxied in (False, True):
+            modes = ["upstream-down", "wrong-name", "unknown-ca"]
+            if proxied:
+                modes.append("proxy-down")
+            for mode in modes:
+                with tempfile.TemporaryDirectory(dir=root) as tmp:
+                    exercise(Path(tmp), core, trusted, (local, remote, unknown), transport, proxied, mode)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            policy_checks(Path(tmp), core, trusted, (local, remote), transport)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", type=Path, required=True)
+    parser.add_argument("--openssl", type=Path, required=True)
+    args = parser.parse_args()
+    if not __debug__ or not all(p.is_absolute() and p.is_file() for p in (args.core, args.openssl)):
+        parser.error("enable assertions and supply absolute paths to trusted binaries")
+    if sys.platform != "linux" or any(
+            name != "lo" and int((Path("/sys/class/net") / name / "flags").read_text(), 16) & 1
+            for _, name in socket.if_nameindex()):
+        parser.error("requires a private Linux network namespace with only loopback up")
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        run(args.core, args.openssl, Path(tmp))
