@@ -230,6 +230,27 @@ python3 -B tests/compare_answers.py -v
 - 結束碼 0 表示所比對的欄位一致，1 表示有差異，2 表示輸入錯誤，包括跨主機、重複鍵和空樣本。未觀測時請省略 `route`。任一側缺少此欄位，或使用保留代號 `unknown`、`route_unknown`、`unobserved`、`unchecked`（不分大小寫）時，都計入 `route_unchecked`，使用 `--require-route` 才會把它記為差異。遷移驗收請開啟此選項。
 - 工具只比較提供的值，請用實際觀測結果填入 `route`。無法驗證路徑真偽、完整 CNAME 鏈、記錄擁有者、SOA 或未收錄的查詢。報告不列出主機代號、路徑值、答案或輸入路徑。請保護原始樣本，勿加入版本控制。
 
+### 按驗收清單比對
+
+若基準和候選同時漏掉一筆查詢，單純比對兩份樣本無法發現。可在採樣前為每台主機獨立制定 `plan.json`，每個案例指定預期回覆碼和 UDP、TCP 各自應觀測到的路徑。請將直接查詢及經前端查詢分成不同案例代號。需要驗證快取時，事先安排冷、熱快取的查詢順序。
+
+```json
+{
+  "host_id": "site-a",
+  "cases": [
+    {"case_id":"direct-ddns","qtype":"A","rcode":0,"routes":{"udp":"remote","tcp":"remote"},"max_ttl":20},
+    {"case_id":"front-block","qtype":"AAAA","rcode":3,"routes":{"udp":"blocked","tcp":"blocked"}}
+  ]
+}
+```
+
+```sh
+python3 -B tools/compare_answers.py --plan plan.json baseline.json candidate.json
+```
+
+- 每個案例預期兩種傳輸，範例共四筆。`--plan` 自動要求路徑證據，保留原有的逐筆比對。候選的回覆碼與路徑須符合清單，選填的 `max_ttl` 限制所有答案記錄的 TTL。同樣的錯誤即使出現在兩份樣本中也會被標記。沒有清單時維持既有格式。
+- `planned` 是預期筆數，`missing_both` 是兩份都缺的筆數。未列入清單、漏測、路徑或回覆碼不符、TTL 超限均回傳 1。跨主機、重複案例、空清單或缺少任一預期路徑會回傳 2。清單本身不提供實際路徑證據，也不能判定上游答案真偽。
+
 ## 測試
 
 ```sh

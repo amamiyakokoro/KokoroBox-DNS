@@ -49,14 +49,18 @@ def records(answers):
     return output
 
 
-def load(path):
+def document(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_BYTES)
         raw = stream.read(MAX_BYTES + 1)
     require(len(raw) <= MAX_BYTES)
-    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+
+
+def load(path):
+    doc = document(path)
     require(isinstance(doc, dict) and doc.keys() == {"host_id", "rows"})
     host = token(doc["host_id"])
     require(isinstance(doc["rows"], list) and doc["rows"])
@@ -75,14 +79,40 @@ def load(path):
     return host, rows
 
 
-def compare(baseline, candidate, require_route=False):
+def load_plan(path, host):
+    """Require independent expectations for both transports on this one host."""
+    doc = document(path)
+    require(isinstance(doc, dict) and doc.keys() == {"host_id", "cases"} and doc["host_id"] == host)
+    require(isinstance(doc["cases"], list) and doc["cases"])
+    targets = {}
+    for case in doc["cases"]:
+        require(isinstance(case, dict) and case.keys() - {"max_ttl"} == {
+            "case_id", "qtype", "rcode", "routes"
+        })
+        case_id, kind = token(case["case_id"]), case["qtype"]
+        code, routes = case["rcode"], case["routes"]
+        require(kind in TYPES and type(code) is int and 0 <= code <= 4095)
+        require(isinstance(routes, dict) and routes.keys() == {"udp", "tcp"})
+        limit = case.get("max_ttl", 2**31 - 1)
+        require(type(limit) is int and 0 <= limit <= 2**31 - 1)
+        for transport, route in routes.items():
+            key = case_id, transport, kind
+            require(key not in targets and token(route).lower() not in UNKNOWN_ROUTES)
+            targets[key] = code, route, limit
+    return targets
+
+
+def compare(baseline, candidate, require_route=False, plan=None):
     old_host, old = load(baseline)
     new_host, new = load(candidate)
     require(old_host == new_host)
+    targets = load_plan(plan, old_host) if plan is not None else {}
     differences = []
     compared = checked = 0
-    for key in sorted(old.keys() | new.keys()):
-        if key not in new:
+    for key in sorted(old.keys() | new.keys() | targets.keys()):
+        if key not in old and key not in new:
+            fields = ["missing_both"]
+        elif key not in new:
             fields = ["missing"]
         elif key not in old:
             fields = ["extra"]
@@ -102,25 +132,46 @@ def compare(baseline, candidate, require_route=False):
                 checked += 1
                 if route != new_route:
                     fields.append("route")
-            elif require_route:
+            elif require_route or targets:
                 fields.append("route_unknown")
+        if targets and key not in targets:
+            fields.append("unplanned")
+        elif key in targets and key in new:
+            # Check candidate against independent requirements, even when the
+            # baseline has the same fault or omits this case altogether.
+            code, route, limit = targets[key]
+            observed, records_by_key, via = new[key]
+            if observed != code:
+                fields.append("unexpected_rcode")
+            if via is not None and via != route:
+                fields.append("unexpected_route")
+            if any(ttl > limit for ttl in records_by_key.values()):
+                fields.append("ttl_limit")
         if fields:
             differences.append(dict(case_id=key[0], transport=key[1], qtype=key[2], fields=fields))
-    return dict(compared=compared, missing=len(old) - compared, extra=len(new) - compared,
-                different=len(differences), route_checked=checked, route_unchecked=compared - checked,
-                differences=differences)
+    report = dict(compared=compared, missing=len(old) - compared, extra=len(new) - compared,
+                  different=len(differences), route_checked=checked, route_unchecked=compared - checked,
+                  differences=differences)
+    if targets:
+        report.update(planned=len(targets), missing_both=len(targets.keys() - old.keys() - new.keys()))
+    return report
 
 
 def main(args):
     if args in (["-h"], ["--help"]):
-        print("Usage: compare_answers.py [--require-route] BASELINE.json CANDIDATE.json")
+        print("Usage: compare_answers.py [--require-route] [--plan PLAN.json] BASELINE.json CANDIDATE.json")
         return 0
     try:
-        strict = args[:1] == ["--require-route"]
-        if strict:
-            args = args[1:]
+        strict, plan = False, None
+        while args and args[0].startswith("--"):
+            if args[0] == "--require-route" and not strict:
+                strict, args = True, args[1:]
+            elif args[0] == "--plan" and plan is None and len(args) >= 2:
+                plan, args = args[1], args[2:]
+            else:
+                raise ValueError("invalid options")
         require(len(args) == 2)
-        report = compare(*args, require_route=strict)
+        report = compare(*args, require_route=strict, plan=plan)
     except (ValueError, OSError, RecursionError, OverflowError):
         # Parsing errors can contain private names, addresses, input fragments and paths.
         print(json.dumps({"error": "invalid_input"}))

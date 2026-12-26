@@ -113,6 +113,47 @@ class OfflineComparison(unittest.TestCase):
         self.assertEqual(self.cli(1, "--require-route", self.old, self.new)
                          ["differences"][0]["fields"], ["route_unknown"])
 
+    def test_plan_catches_shared_omissions_and_matching_wrong_answers(self):
+        path = self.old.with_name("plan.json")
+        case = dict(case_id="c1", qtype="A", routes={"udp":"hidden-local", "tcp":"cache"},
+                    rcode=0, max_ttl=30)
+        path.write_text(json.dumps(dict(host_id="hidden-site", cases=[case])))
+        good = sample(row(), row(transport="tcp", route="cache"))
+        self.compare(good, good, 0)
+        result = self.cli(0, "--plan", path, "--require-route", self.old, self.new)
+        self.assertEqual((result["planned"], result["missing_both"], result["route_checked"]), (2, 0, 2))
+        bad = sample(row(route="private-exit", rcode=2, answers=[rr("A", "192.0.2.8", 31)]),
+                     row("extra"))
+        self.compare(bad, bad, 0)
+        result = self.cli(1, "--plan", path, self.old, self.new)
+        self.assertEqual(result["missing_both"], 1)
+        self.assertEqual(result["different"], 3)
+        self.assertCountEqual([item["fields"] for item in result["differences"]],
+                              [["unexpected_rcode", "unexpected_route", "ttl_limit"],
+                               ["missing_both"], ["unplanned"]])
+        for private in ("private-exit", "cache", "192.0.2.8", "hidden-site"):
+            self.assertNotIn(private, str(result))
+        unknown = sample(row(), row(transport="tcp", route="unknown"))
+        self.compare(unknown, unknown, 0)
+        result = self.cli(1, "--plan", path, self.old, self.new)
+        self.assertEqual(result["differences"][0]["fields"], ["route_unknown"])
+
+    def test_plan_validation(self):
+        path = self.old.with_name("plan.json")
+        case = dict(case_id="c1", qtype="AAAA", routes={"udp":"local", "tcp":"cache"}, rcode=0)
+        self.compare(sample(row()), sample(row()), 0)
+        for cases in ([], [case, case], [None], [{**case, "rcode": True}], [{**case, "max_ttl": -1}],
+                      [{**case, "routes": {"udp":"local"}}], [{**case, "name": "private.example"}],
+                      [{**case, "routes":{"udp":"unknown","tcp":"cache"}}]):
+            path.write_text(json.dumps(dict(host_id="hidden-site", cases=cases)))
+            self.cli(2, "--plan", path, self.old, self.new)
+        path.write_text(json.dumps(dict(host_id="another-host", cases=[case])))
+        self.cli(2, "--plan", path, self.old, self.new)
+        self.cli(2, "--plan", self.old, self.new)
+        path.unlink()
+        path.symlink_to(self.old)
+        self.cli(2, "--plan", path, self.old, self.new)
+
     def test_invalid_documents_and_keys(self):
         valid = sample(row())
         nested = json.dumps(valid).replace('"ttl": 30', '"ttl": 30, "ttl": 10').encode()
