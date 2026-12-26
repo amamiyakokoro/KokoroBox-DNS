@@ -61,7 +61,10 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
     }
     let (head, body) = std::str::from_utf8(&reply).ok()?.split_once("\r\n\r\n")?;
     if head.starts_with("HTTP/1.1 400 ")
-        && matches!(action, "query" | "cache-next" | "plan" | "prepare")
+        && matches!(
+            action,
+            "query" | "cache-next" | "plan" | "prepare" | "draft-plan" | "draft-restore"
+        )
     {
         let response: Value = serde_json::from_str(body).ok()?;
         if matches!(
@@ -74,6 +77,10 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
                     | "run required"
                     | "cache persistence required"
                     | "no pending config"
+                    | "invalid or mismatched saved draft"
+                    | "draft changed, compare again"
+                    | "saved draft conflicts with web port or TLS files"
+                    | "cannot restore draft"
                     | "cannot prepare pair"
                     | "版本已變更，請重新載入"
             )

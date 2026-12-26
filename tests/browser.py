@@ -928,6 +928,39 @@ def exercise(tab, tmp):
             assert native.source.read_bytes()==original
         tab.click("#logout")
         print("PASS saved group list update and reverse update preserve surrounding rules")
+        login(tab,native)
+        tab.click("[data-view=runtime]")
+        tab.click("#saved_drafts summary")
+        tab.click("#draft_list")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "5 份草稿" in tab.text("draft_result")
+        old, = [p for p in native.workspace.glob("draft-*")
+                if json.loads((p/"policy.json").read_text())["listen_port"]==15353]
+        tab.fill("draft_id",old.name)
+        tab.fill("ordered_rules","remote full:unsaved.test")
+        tab.click("#draft_compare")
+        tab.wait("!document.getElementById('workspace').inert")
+        # Missing the fallback rules makes this form invalid. Even invalid
+        # unsaved edits must survive, as must valid unsaved additions.
+        assert not tab.js("!!reviewed") and tab.js("document.getElementById('ordered_rules').value")=="remote full:unsaved.test"
+        tab.fill("ordered_rules","remote full:unsaved.test\n"+"\n".join(saved))
+        tab.click("#draft_compare")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "儲存或捨棄" in tab.text("draft_result"),tab.text("draft_result")
+        assert not tab.js("!!reviewed")
+        tab.click("#reset")
+        tab.click("#draft_compare")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "優先規則" in tab.text("draft_result"),tab.text("draft_result")
+        assert tab.js("!!reviewed") and native.revision==5
+        tab.click("#draft_copy")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "未套用" in tab.text("draft_result") and native.revision==6
+        assert native.policy["listen_port"]==15353 and native.source.read_bytes()==original
+        assert native.policy.get("ordered_rules",[])==[]
+        tab.click("#logout")
+        assert not tab.text("draft_id") and not tab.text("draft_result") and not tab.js("!!reviewed")
+        print("PASS draft review guards unsaved edits, restores a new copy and clears on lock")
 
 
 if __name__ == "__main__":

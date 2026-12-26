@@ -35,6 +35,10 @@ kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
 kokorobox-dns cache-next SESSION.json cold|save
 kokorobox-dns check-change DIR [NAME QTYPE]
+kokorobox-dns drafts DIR
+kokorobox-dns draft-check DIR ID
+kokorobox-dns draft-plan SESSION.json ID
+kokorobox-dns draft-restore SESSION.json ID REVISION POLICY_SHA256
 kokorobox-dns plan SESSION.json
 kokorobox-dns prepare SESSION.json REVISION
 kokorobox-dns metrics SESSION.json
@@ -55,6 +59,7 @@ fn help(lang: Language) -> String {
         Language::En => {
             "check validates a policy offline and optionally compares a generated configuration.
 cache-next controls the next snapshot on shutdown. --cold-start skips restore on this run.
+draft-plan reviews a saved pair. draft-restore creates a new draft without applying it.
 check-change verifies both pairs offline and optionally predicts the same query on each.
 plan compares startup and saved policy. prepare writes candidate and rollback files without applying them.
 metrics summarizes queries, cache and forwards from --web-log. upstream-stats reads up to 512 KiB on stdin.
@@ -76,6 +81,7 @@ Use the same override when rendering, checking and running."
         Language::Hant => {
             "check 離線檢查政策，可同時比對已產生的設定。
 cache-next 指定停止時是否保留快照。--cold-start 讓本次啟動略過舊快照。
+draft-plan 比較已儲存的設定配對。draft-restore 另存新草稿，不套用。
 check-change 離線核對兩組檔案，可同時試算兩份政策的分流。
 plan 比較啟動政策與已儲存草稿。prepare 只產生候選和回退檔，不套用。
 metrics 彙整 --web-log 中的查詢、快取與轉送。upstream-stats 從標準輸入讀取最多 512 KiB。
@@ -96,6 +102,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
         Language::Hans => {
             "check 离线检查策略，可同时比对已生成的配置。
 cache-next 指定停止时是否保留快照。--cold-start 让本次启动跳过旧快照。
+draft-plan 比较已保存的配置配对。draft-restore 另存新草稿，不应用。
 check-change 离线核对两组文件，可同时试算两份策略的分流。
 plan 比较启动策略与已保存草稿。prepare 只生成候选和回退文件，不应用。
 metrics 汇总 --web-log 中的查询、缓存和转发。upstream-stats 从标准输入读取最多 512 KiB。
@@ -219,6 +226,23 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
         )?,
         [cmd, file, mode] if cmd == "cache-next" && matches!(mode.as_str(), "cold" | "save") => {
             management::print(file, "cache-next", serde_json::json!({"mode":mode}))?
+        }
+        [cmd, dir] if cmd == "drafts" => println!("{}", editor::history::list(Path::new(dir))?),
+        [cmd, dir, id] if cmd == "draft-check" => {
+            println!("{}", editor::history::check(Path::new(dir), id)?)
+        }
+        [cmd, file, id] if cmd == "draft-plan" => {
+            management::print(file, cmd, serde_json::json!({"id":id}))?
+        }
+        [cmd, file, id, revision, hash] if cmd == "draft-restore" => {
+            let revision = revision
+                .parse::<u64>()
+                .map_err(|_| "invalid draft revision")?;
+            management::print(
+                file,
+                cmd,
+                serde_json::json!({"id":id,"revision":revision,"policy_sha256":hash}),
+            )?
         }
         [cmd, folder, rest @ ..] if cmd == "check-change" => {
             let query = match rest {

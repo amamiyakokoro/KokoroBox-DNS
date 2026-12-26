@@ -46,6 +46,18 @@
     <div class="row"><h1>運行狀態</h1><button id="refresh_status">重新讀取</button></div>
     <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
     <output id="process_status" aria-live="polite"></output>
+    <details id="saved_drafts">
+      <summary>歷史草稿</summary>
+      <p>重讀此工作目錄中的舊草稿，先比較再另存新版本。運行中的設定不會變更。</p>
+      <button type="button" id="draft_list">列出草稿</button>
+      <label for="draft_id">選擇舊草稿</label>
+      <select id="draft_id" autocomplete="off"><option value=""></option></select>
+      <div class="row">
+        <button type="button" id="draft_compare">比較舊草稿</button>
+        <button type="button" id="draft_copy" disabled>確認另存為新草稿</button>
+      </div>
+      <output id="draft_result" aria-live="polite"></output>
+    </details>
     <div id="change_panel" hidden>
       <h2>準備變更</h2>
       <p>先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。</p>

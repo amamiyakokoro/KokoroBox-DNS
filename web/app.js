@@ -16,7 +16,9 @@ async function api(name, body = {}) {
   const value = await r.json();
   if (!r.ok) {
     const key = value.error?.trim();
-    const errors = new Map([["cannot prepare pair","無法建立候選和回退檔，請檢查憑證及目錄"],["no pending config","草稿與啟動設定相同。"],["Request rejected", "請求遭拒"], ["policy too large", "政策檔案過大"],
+    const errors = new Map([["draft changed, compare again","草稿已變更，請重新比較"],
+                            ["saved draft conflicts with web port or TLS files","舊草稿與管理埠或 TLS 檔案衝突"],
+                            ["cannot prepare pair","無法建立候選和回退檔，請檢查憑證及目錄"],["no pending config","草稿與啟動設定相同。"],["Request rejected", "請求遭拒"], ["policy too large", "政策檔案過大"],
                             ["invalid JSON", "JSON 無效"]]);
     throw Error(t(errors.get(key) || key || "請求失敗"));
   }
@@ -419,6 +421,8 @@ function lock() {
   el("cache_plan").hidden = el("live_panel").hidden = el("explain_active").hidden = true;
   el("change_panel").hidden = true;
   clearPlan();
+  resetReview();
+  el("draft_id").replaceChildren(document.createElement("option"));
   el("tls_ports").hidden = true;
   el("tls_missing").hidden = false;
   el("keep_snapshot").hidden = true;
@@ -853,6 +857,67 @@ const labels = {
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };
+let reviewed;
+function resetReview() {
+  reviewed = undefined;
+  el("draft_copy").disabled = true;
+  el("draft_result").textContent = "";
+}
+el("draft_id").onchange = resetReview;
+async function savedDraft(action) {
+  const session = generation, choice = el("draft_id"), out = el("draft_result");
+  const id = choice.value, confirmation = reviewed;
+  resetReview();
+  el("workspace").inert = true;
+  let copied = false;
+  try {
+    if (action === "drafts") {
+      const result = await api(action);
+      if (session !== generation) return;
+      choice.replaceChildren(new Option(t("選擇舊草稿"), ""));
+      for (const row of result.drafts) {
+        choice.append(new Option(new Date(row.saved_at*1000).toISOString() + " · " + row.id,row.id));
+      }
+      out.textContent = t("找到 {0} 份草稿，請選擇後核對。", result.drafts.length);
+      return;
+    }
+    if (!id) throw Error(t("選擇舊草稿"));
+    const current = await api("preview", {revision:data.revision, settings:settings()});
+    if (session !== generation) return;
+    if (current.diff.changes.length || pendingSet) throw Error(t("請先儲存或捨棄表單中的變更。"));
+    if (action === "draft-plan") {
+      const result = await api(action, {id});
+      if (session !== generation) return;
+      if (result.revision !== data.revision) throw Error(t("草稿已變更，請重新比較"));
+      const changes = describeChanges(result.diff.changes);
+      out.textContent = [id, changes.join(t("、")) || t("沒有差異"), "SHA-256 " + result.policy_sha256].join("\n");
+      reviewed = {id, revision:result.revision, policy_sha256:result.policy_sha256};
+      el("draft_copy").disabled = false;
+      return;
+    }
+    if (confirmation?.id !== id) throw Error(t("草稿已變更，請重新比較"));
+    const result = await api(action, confirmation);
+    if (session !== generation) return;
+    copied = true;
+    const fresh = await api("state");
+    if (session !== generation) return;
+    if (fresh.revision !== result.revision) throw Error();
+    data = fresh;
+    clearPlan();
+    fill();
+    out.textContent = t("已儲存草稿至 {0}，未套用。", result.folder);
+    note(out.textContent);
+    await loadStatus();
+  } catch (e) {
+    if (session === generation) out.textContent = copied ? t("已另存草稿，但無法重讀表單，請重新載入。") : e.message;
+  } finally {
+    if (session === generation) el("workspace").inert = false;
+  }
+}
+el("draft_list").onclick = () => savedDraft("drafts");
+el("draft_compare").onclick = () => savedDraft("draft-plan");
+el("draft_copy").onclick = () => savedDraft("draft-restore");
+
 function clearPlan() {
   el("prepare").disabled = true;
   el("change_result").textContent = "";
@@ -918,6 +983,7 @@ for (const action of ["preview", "save"]) {
         data.settings = next;
         for (const k of ["local","remote"]) el(k + "Name").textContent = next[k].server_name;
         clearPlan();
+        resetReview();
         data.revision = result.revision;
         loadStatus();
         el("version").textContent = t("草稿 {0}", data.revision);

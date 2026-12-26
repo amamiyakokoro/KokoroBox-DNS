@@ -17,6 +17,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "history.rs"]
+pub(crate) mod history;
+
 pub const LOG_UNAVAILABLE: &str = "log input unavailable";
 pub const LIMIT: usize = 4 * 1024 * 1024;
 const INVALID: &str = "政策欄位或格式不正確";
@@ -288,6 +291,7 @@ pub struct Editor {
     saved: Value,
     policy: Value,
     revision: u64,
+    review: Option<Value>,
     dir: PathBuf,
     log: Option<PathBuf>,
     web: u16,
@@ -364,6 +368,7 @@ impl Editor {
                 saved,
                 policy,
                 revision: 0,
+                review: None,
                 dir,
                 log,
                 web,
@@ -394,6 +399,14 @@ impl Editor {
 
     pub fn api(&mut self, action: &str, raw: &[u8], lang: Language) -> Result<Value, String> {
         let Unique(req) = serde_json::from_slice(raw).map_err(|_| "invalid JSON")?;
+        if action == "/api/drafts" && req == json!({}) {
+            return history::list(&self.dir).map_err(|e| lang.message(&e));
+        }
+        if matches!(action, "/api/draft-plan" | "/api/draft-restore") {
+            return self
+                .history(req, action == "/api/draft-restore")
+                .map_err(|e| lang.message(e));
+        }
         if matches!(action, "/api/plan" | "/api/prepare") {
             let running = self.runtime.as_ref().ok_or("run required")?;
             let write = action == "/api/prepare";
@@ -620,6 +633,7 @@ impl Editor {
                     .map_err(|_| "無法儲存草稿")?,
             );
             self.saved = summary(&next, &rendered);
+            self.review = None;
             self.revision += 1;
             self.policy = next;
         }

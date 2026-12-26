@@ -2,6 +2,17 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["歷史草稿",["Saved drafts","历史草稿"]],
+  ["重讀此工作目錄中的舊草稿，先比較再另存新版本。運行中的設定不會變更。",["Read drafts in this workspace. Review the changes before saving a new copy. The running configuration stays unchanged.","重新读取此工作目录中的旧草稿，先比较再另存新版本。运行中的配置不会更改。"]],
+  ["列出草稿",["List drafts","列出草稿"]],
+  ["選擇舊草稿",["Choose a draft","选择旧草稿"]],
+  ["比較舊草稿",["Compare draft","比较旧草稿"]],
+  ["確認另存為新草稿",["Confirm and save a copy","确认另存为新草稿"]],
+  ["請先儲存或捨棄表單中的變更。",["Save or discard form changes first.","请先保存或丢弃表单中的更改。"]],
+  ["找到 {0} 份草稿，請選擇後核對。",["Found {0} drafts. Select one to verify.","找到 {0} 份草稿，请选择后核对。"]],
+  ["已另存草稿，但無法重讀表單，請重新載入。",["Draft saved. Reload to refresh the form.","已另存草稿，但无法重新读取表单，请重新加载。"]],
+  ["草稿已變更，請重新比較",["Draft changed. Compare again.","草稿已更改，请重新比较"]],
+  ["舊草稿與管理埠或 TLS 檔案衝突",["Saved draft conflicts with the management port or TLS files.","旧草稿与管理端口或 TLS 文件冲突"]],
   ["本機清單版本",["Local list versions","本地列表版本"]],
   ["保存會將原檔寫入私有工作目錄，不變更政策。請先選擇上方匯入目標。",["Saving keeps the original file in the private workspace without changing policy. Select the target above first.","保存会将原文件写入私有工作目录，不更改策略。请先选择上方导入目标。"]],
   ["版本來源代號",["List source ID","版本来源代号"]],

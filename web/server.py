@@ -203,6 +203,7 @@ class Editor:
         self.lock = threading.Lock()
         self.token = secrets.token_urlsafe(32)
         self.revision = 0
+        self.review = None
         self.policy = json.loads(read_file(policy), object_pairs_hook=unique)
         if not isinstance(self.policy, dict):
             raise ValueError("expected policy object")
@@ -263,7 +264,11 @@ class Editor:
             if action == "/api/metrics":
                 return {k:summary[k] for k in ("total","blocked","failed","cache","upstreams")}
             return summary
+        if action == "/api/drafts" and not body:
+            return json.loads(self.render("drafts", self.workspace.absolute(), language=language))
         with self.lock:
+            if action in ("/api/draft-plan","/api/draft-restore"):
+                return self.history(action, body, language)
             if action == "/api/state":
                 # No client-supplied paths and no private key paths in the response.
                 view = editable(self.policy)
@@ -309,43 +314,81 @@ class Editor:
                                 "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)
-            check_form(candidate)
-            if self.web_port and (candidate["listen_port"] == self.web_port
-                    or any((candidate.get("client_tls") or {}).get(k)==self.web_port for k in TLS_PORTS[:2])
-                    or candidate["remote_path"] == {"socks5": f"127.0.0.1:{self.web_port}"}
-                    or any(s.get("dial_ip") == "127.0.0.1" and s.get("port") == self.web_port
-                           for group in candidate.get("upstream_groups", []) for s in group["upstreams"])
-                    or any(candidate[key].get("dial_ip") == "127.0.0.1"
-                           and candidate[key].get("port") == self.web_port
-                           for key in ("local", "remote", *SECONDARY) if candidate.get(key))):
-                raise ValueError("管理埠與政策衝突")
-            payload = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
-            if len(payload) > LIMIT:
-                raise ValueError("policy too large")
-            stage = Path(tempfile.mkdtemp(prefix="draft-", dir=self.workspace))
-            keep = False
-            try:
-                policy, config = stage / "policy.json", stage / "mosdns.json"
-                with policy.open("xb") as f:
-                    f.write(payload)
-                policy.chmod(0o600)
-                if action == "/api/explain":
-                    return json.loads(self.render("explain", policy.absolute(), body["name"],
-                                                  body["qtype"], language=language))
-                self.render("render", policy.absolute(), config.absolute(), language=language)
-                self.render("check", policy.absolute(), config.absolute(), language=language)
-                plugins = json.loads(config.read_bytes())["plugins"]
-                counts = {p["tag"]: len(p["args"]["exps"]) for p in plugins if p["type"] == "domain_set"}
-                diff = policy_diff(self.policy, candidate, bool((NETWORK | {"client_tls"}).intersection(settings)))
-                if action == "/api/save":
-                    self.revision += 1
-                    self.policy = candidate
-                    keep = True
-                return dict(counts=counts, diff=diff, revision=self.revision,
-                            folder=stage.name if keep else None)
-            finally:
-                if not keep:
-                    shutil.rmtree(stage)
+            return self.finish(candidate,action,body,settings,language)
+
+    def history(self, action, body, language):
+        restore = action == "/api/draft-restore"
+        name = body.get("id")
+        if not isinstance(name,str) or len(name)>32 or "\x00" in name:
+            raise ValueError("invalid or mismatched saved draft")
+        if restore:
+            if (body != self.review or type(body.get("revision")) is not int
+                    or body["revision"] != self.revision):
+                raise ValueError("draft changed, compare again")
+        else:
+            self.review = None
+            if set(body) != {"id"}:
+                raise ValueError("invalid request")
+        info = json.loads(self.render("draft-check", self.workspace.absolute(), name, language=language))
+        # Only use the checked folder name and the exact policy bytes verified by Rust.
+        raw = read_file(self.workspace / info["id"] / "policy.json")
+        if hashlib.sha256(raw).hexdigest() != info["policy_sha256"]:
+            raise ValueError("draft changed, compare again")
+        candidate = json.loads(raw,object_pairs_hook=unique)
+        for k in ("cert","key"):
+            if (candidate.get("client_tls") or {}).get(k) != (self.policy.get("client_tls") or {}).get(k):
+                raise ValueError("saved draft conflicts with web port or TLS files")
+        confirm = dict(id=name,revision=self.revision,policy_sha256=info["policy_sha256"])
+        if restore and confirm != body:
+            raise ValueError("draft changed, compare again")
+        result = self.finish(candidate, "/api/save" if restore else "/api/preview", body,
+                             candidate, language, raw)
+        if not restore:
+            self.review = confirm
+        info.update(diff=result["diff"],revision=result["revision"])
+        if restore:
+            info["folder"] = result["folder"]
+        return info
+
+    def finish(self, candidate, action, body, settings, language, raw=None):
+        check_form(candidate)
+        if self.web_port and (candidate["listen_port"] == self.web_port
+                or any((candidate.get("client_tls") or {}).get(k)==self.web_port for k in TLS_PORTS[:2])
+                or candidate["remote_path"] == {"socks5": f"127.0.0.1:{self.web_port}"}
+                or any(s.get("dial_ip") == "127.0.0.1" and s.get("port") == self.web_port
+                       for group in candidate.get("upstream_groups", []) for s in group["upstreams"])
+                or any(candidate[key].get("dial_ip") == "127.0.0.1"
+                       and candidate[key].get("port") == self.web_port
+                       for key in ("local", "remote", *SECONDARY) if candidate.get(key))):
+            raise ValueError("管理埠與政策衝突")
+        payload = raw if raw is not None else json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
+        if len(payload) > LIMIT:
+            raise ValueError("policy too large")
+        stage = Path(tempfile.mkdtemp(prefix="draft-", dir=self.workspace))
+        keep = False
+        try:
+            policy, config = stage / "policy.json", stage / "mosdns.json"
+            with policy.open("xb") as f:
+                f.write(payload)
+            policy.chmod(0o600)
+            if action == "/api/explain":
+                return json.loads(self.render("explain", policy.absolute(), body["name"],
+                                              body["qtype"], language=language))
+            self.render("render", policy.absolute(), config.absolute(), language=language)
+            self.render("check", policy.absolute(), config.absolute(), language=language)
+            plugins = json.loads(config.read_bytes())["plugins"]
+            counts = {p["tag"]: len(p["args"]["exps"]) for p in plugins if p["type"] == "domain_set"}
+            diff = policy_diff(self.policy, candidate, bool((NETWORK | {"client_tls"}).intersection(settings)))
+            if action == "/api/save":
+                self.review = None
+                self.revision += 1
+                self.policy = candidate
+                keep = True
+            return dict(counts=counts, diff=diff, revision=self.revision,
+                        folder=stage.name if keep else None)
+        finally:
+            if not keep:
+                shutil.rmtree(stage)
 
 
 class Handler(BaseHTTPRequestHandler):

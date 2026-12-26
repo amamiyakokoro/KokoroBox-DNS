@@ -102,6 +102,7 @@ def exercise(root, core, openssl):
             rollback = workspace/change["folder"]/"rollback"
             assert (rollback/"mosdns.json").read_bytes()==config.read_bytes()
             assert (folder/"mosdns.json").read_bytes()==(workspace/draft["folder"]/"mosdns.json").read_bytes()
+            saved_id = draft["folder"]
             assert tls_request(ctx,old,"dot",request).endswith(address)
     assert json.loads(policy.read_text()) == source
     check = json.loads(subprocess.check_output([CLI,"check-change",folder.parent,"extra.home.arpa","A"]))
@@ -141,12 +142,21 @@ def exercise(root, core, openssl):
     # The harness alone stops the disposable instances and selects each pair.
     policy, config = rollback/"policy.json",rollback/"mosdns.json"
     subprocess.run([CLI,"check",policy,config],check=True)
-    with running(core,policy,config,env,subprocess.DEVNULL) as proc:
+    with running(core,policy,config,env,subprocess.DEVNULL,("--web-dir",workspace)) as proc:
         ready(proc,port)
         assert tls_request(ctx,old,"dot",request).endswith(address)
         assert not answers(port,True,"extra.home.arpa",rcode=5)
-        active=api(policy.with_suffix(".web")/"session.json","status")["active"]
+        active=api(session,"status")["active"]
         assert active["config_sha256"]==plan["active_sha256"] and active["doh_port"] is None
+        previous=api(session,"draft-plan",id=saved_id)
+        restored=json.loads(subprocess.check_output([CLI,"draft-restore",session,saved_id,
+                                                   str(previous["revision"]),previous["policy_sha256"]]))
+        assert restored["folder"] != saved_id
+        assert (workspace/restored["folder"]/"mosdns.json").read_bytes()==(folder/"mosdns.json").read_bytes()
+        assert api(session,"status")["active"]["config_sha256"]==plan["active_sha256"]
+        assert not answers(port,False,"extra.home.arpa",rcode=5)
+        assert tls_request(ctx,old,"dot",request).endswith(address)
+        print("PASS session draft recovery with original live answers and DoT unchanged")
     print("PASS packaged startup -> candidate -> rollback on disposable instances")
 
 

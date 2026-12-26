@@ -101,6 +101,50 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(),self.original)
         self.assertEqual(self.editor.revision,0)
 
+    def test_history_revalidates_saved_pair_and_review(self):
+        def post(action, status=200, **body):
+            code,_,payload = self.request("/api/"+action,body)
+            self.assertEqual(code,status,(action,code,payload[:160]))
+            return json.loads(payload)
+        first = post("save",revision=0,settings=dict(local_domains=["recovery.test"],query_log=True))["folder"]
+        other = post("save",revision=1,settings=dict(query_log=False))["folder"]
+        self.assertCountEqual([r["id"] for r in post("drafts")["drafts"]],[first,other])
+        check = json.loads(subprocess.check_output([BIN,"draft-check",self.drafts,first]))
+        request=dict(id=first,revision=2,policy_sha256=check["policy_sha256"])
+        for name in ("../"+first,"session.json","draft-../../x",first+"/policy.json"):
+            post("draft-plan",400,id=name)
+        post("draft-restore",400,**request)
+        plan=post("draft-plan",id=first)
+        self.assertEqual(plan["diff"]["changes"],[{"field":"query_log"}])
+        self.assertNotIn("recovery.test",json.dumps(plan))
+        for patch in [dict(revision=1),dict(revision=True),dict(policy_sha256="1"*64),dict(id=other)]:
+            post("draft-restore",400,**{**request,**patch})
+        config=self.drafts/first/"mosdns.json"
+        original=config.read_bytes()
+        config.write_bytes(b"{}")
+        post("draft-restore",400,**request)
+        config.unlink()
+        config.symlink_to(self.drafts/other/"mosdns.json")
+        post("draft-plan",400,id=first)
+        config.unlink()
+        config.write_bytes(original)
+        config.chmod(0o600)
+        link=self.drafts/"draft-aaaaaaaaaaaaaaaa"
+        link.symlink_to(self.drafts/first)
+        post("draft-plan",400,id=link.name)
+        self.assertEqual(len(post("drafts")["drafts"]),2)
+        link.unlink()
+        post("draft-plan",id=first)
+        self.assertEqual(self.editor.revision,2)
+        self.assertEqual(len(self.workspace_entries()),2)
+        restored=post("draft-restore",**request)
+        self.assertEqual(restored["revision"],3)
+        self.assertNotIn(restored["folder"],(first,other))
+        self.assertEqual((self.drafts/restored["folder"]/"mosdns.json").read_bytes(),original)
+        self.assertTrue(post("state")["settings"]["query_log"])
+        post("draft-restore",400,**request)
+        self.assertEqual(self.source.read_bytes(),self.original)
+
     def test_ptr_zone_draft(self):
         def save(rev, entries):
             return self.request("/api/save", {"revision":rev,"settings":{"records":{"ptr_nxdomain":entries}}})

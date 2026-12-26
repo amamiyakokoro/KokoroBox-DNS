@@ -142,6 +142,39 @@ class Native(unittest.TestCase):
         f.workspace.chmod(0o755)
         self.assertNotEqual(subprocess.run([f.cli,"sources",f.workspace],capture_output=True).returncode,0)
 
+    def test_cli_draft_recovery_after_restart_and_pair_substitution(self):
+        f=self.f
+        def cli(cmd,*args,fail=False):
+            result=subprocess.run([f.cli,cmd,f.session,*args],capture_output=True)
+            if fail:
+                self.assertNotEqual(result.returncode,0)
+                return
+            self.assertEqual(result.returncode,0,result.stderr)
+            return json.loads(result.stdout)
+        with f.running(standalone=True):
+            draft=f.api("save",dict(revision=0,settings={"listen_port":21553}))["folder"]
+            plan=cli("draft-plan",draft)
+        with f.running():
+            args=(draft,"0",plan["policy_sha256"])
+            cli("draft-restore",*args,fail=True)
+            new=cli("draft-plan",draft)
+            self.assertEqual(new["revision"],0)
+            old=f.workspace/draft
+            policy,config=old/"policy.json",old/"mosdns.json"
+            saved=policy.read_bytes(),config.read_bytes()
+            policy.write_bytes(f.source.read_bytes())
+            config.write_bytes(f.config.read_bytes())
+            cli("draft-restore",*args,fail=True)
+            self.assertEqual(f.revision,0)
+            policy.write_bytes(saved[0])
+            config.write_bytes(saved[1])
+            cli("draft-plan",draft)
+            copy=cli("draft-restore",*args)
+            self.assertNotEqual(copy["folder"],draft)
+            self.assertEqual(f.policy["listen_port"],21553)
+            self.assertEqual(f.api("status")["active"]["listen_port"],15353)
+            self.assertTrue(f.api("status")["pending"])
+
     def test_managed_status_and_active_prediction(self):
         from hashlib import sha256
         f = self.f
@@ -262,8 +295,17 @@ class Native(unittest.TestCase):
         f.config.unlink()
         subprocess.run([f.cli,"render",f.source,f.config],check=True)
         with f.running():
-            f.api("save",dict(revision=0,settings={"listen_port":21553}))
+            old=f.api("save",dict(revision=0,settings={"listen_port":21553}))["folder"]
+            self.assertNotIn(str(f.root),json.dumps(f.api("draft-plan",dict(id=old))))
+            alternate=f.workspace/"draft-aaaaaaaaaaaaaaaa"
+            alternate.mkdir(mode=0o700)
+            alternate_policy=alternate/"policy.json"
+            alternate_policy.write_text(json.dumps(policy))
+            alternate_policy.chmod(0o600)
+            subprocess.run([f.cli,"render",alternate_policy,alternate/"mosdns.json"],check=True)
+            self.assertEqual(f.request("/api/draft-plan",dict(id=alternate.name))[0],400)
             path.chmod(0o644)
+            self.assertEqual(f.request("/api/draft-plan",dict(id=old))[0],400)
             code,_,body=f.request("/api/prepare",dict(revision=1))
             self.assertEqual(code,400)
             self.assertNotIn(str(f.root),body.decode())
