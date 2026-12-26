@@ -94,7 +94,14 @@ def exercise(root, core, openssl):
             draft = api(session,"save",revision=0,settings=dict(client_tls=patch))
             assert api(session,"status")["active"]["dot_port"] == old
             assert tls_request(ctx,old,"dot",request).endswith(address)
-            folder = workspace/draft["folder"]
+            plan = api(session,"plan")
+            assert plan["pending"] and plan["revision"]==draft["revision"]
+            change = json.loads(subprocess.check_output([CLI,"prepare",session,str(plan["revision"])]))
+            folder = workspace/change["folder"]/"candidate"
+            rollback = workspace/change["folder"]/"rollback"
+            assert (rollback/"mosdns.json").read_bytes()==config.read_bytes()
+            assert (folder/"mosdns.json").read_bytes()==(workspace/draft["folder"]/"mosdns.json").read_bytes()
+            assert tls_request(ctx,old,"dot",request).endswith(address)
     assert json.loads(policy.read_text()) == source
     policy, config = folder/"policy.json", folder/"mosdns.json"
     assert json.loads(policy.read_text())["client_tls"] == target
@@ -125,6 +132,16 @@ def exercise(root, core, openssl):
             print("PASS DoQ query")
         else:
             print("SKIP independent OpenSSL QUIC client, verified with MosDNS above")
+
+    # The harness alone stops the disposable instances and selects each pair.
+    policy, config = rollback/"policy.json",rollback/"mosdns.json"
+    subprocess.run([CLI,"check",policy,config],check=True)
+    with running(core,policy,config,env,subprocess.DEVNULL) as proc:
+        ready(proc,port)
+        assert tls_request(ctx,old,"dot",request).endswith(address)
+        active=api(policy.with_suffix(".web")/"session.json","status")["active"]
+        assert active["config_sha256"]==plan["active_sha256"] and active["doh_port"] is None
+    print("PASS packaged startup -> candidate -> rollback on disposable instances")
 
 
 if __name__=="__main__":

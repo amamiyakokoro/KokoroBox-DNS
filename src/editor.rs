@@ -275,7 +275,8 @@ fn summary(policy: &Value, compiled: &[u8]) -> Value {
 }
 
 struct Running {
-    policy: Policy,
+    // Preserve the effective input including overrides, omitted fields and TLS paths.
+    policy: Value,
     summary: Value,
     started: std::time::Instant,
     skip_save: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -354,7 +355,7 @@ impl Editor {
         Ok((
             Self {
                 runtime: config.map(|_| Running {
-                    policy: model,
+                    policy: policy.clone(),
                     summary: saved.clone(),
                     started: std::time::Instant::now(),
                     skip_save: None,
@@ -371,7 +372,7 @@ impl Editor {
         ))
     }
     pub fn managed_port(&self) -> Option<u16> {
-        self.runtime.as_ref().map(|r| r.policy.listen_port)
+        self.runtime.as_ref().map(|_| self.active)
     }
 
     pub fn started(
@@ -392,6 +393,32 @@ impl Editor {
 
     pub fn api(&mut self, action: &str, raw: &[u8], lang: Language) -> Result<Value, String> {
         let Unique(req) = serde_json::from_slice(raw).map_err(|_| "invalid JSON")?;
+        if matches!(action, "/api/plan" | "/api/prepare") {
+            let running = self.runtime.as_ref().ok_or("run required")?;
+            let write = action == "/api/prepare";
+            if write && req != json!({"revision":self.revision}) {
+                return Err("版本已變更，請重新載入".into());
+            }
+            if !write && req != json!({}) {
+                return Err(INVALID.into());
+            }
+            let mut plan = json!({
+                "revision":self.revision,
+                "pending":running.summary["config_sha256"]!=self.saved["config_sha256"],
+                "active_sha256":running.summary["config_sha256"],
+                "saved_sha256":self.saved["config_sha256"],
+                "diff":diff(&running.policy,&self.policy,true)
+            });
+            if write {
+                if plan["pending"] != true {
+                    return Err("no pending config".into());
+                }
+                plan["folder"] = json!(self
+                    .prepare(&running.policy, &plan)
+                    .map_err(|_| "cannot prepare pair")?);
+            }
+            return Ok(plan);
+        }
         if action == "/api/cache-next" {
             let skip = self
                 .runtime
@@ -411,7 +438,7 @@ impl Editor {
         if action == "/api/explain-active" && req.as_object().is_some_and(|obj| obj.len() == 2) {
             let running = self.runtime.as_ref().ok_or("run required")?;
             return crate::explain::predict(
-                &running.policy,
+                &serde_json::from_value(running.policy.clone()).map_err(|_| INVALID)?,
                 req["name"].as_str().ok_or(INVALID)?,
                 req["qtype"].as_str().ok_or(INVALID)?,
             )
@@ -576,14 +603,54 @@ impl Editor {
         }
         Ok(json!({"counts":counts,"diff":delta,"revision":self.revision,"folder":folder}))
     }
+    fn prepare(&self, active: &Value, plan: &Value) -> std::io::Result<String> {
+        self.publish("change", |stage| {
+            let mut manifest = json!({"revision": self.revision, "format": 1});
+            for (role, policy, expected) in [
+                ("rollback", active, &plan["active_sha256"]),
+                ("candidate", &self.policy, &plan["saved_sha256"]),
+            ] {
+                let raw = serde_json::to_vec(policy)?;
+                if raw.len() > LIMIT {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                let compiled = crate::compile_model(&serde_json::from_slice(&raw)?)
+                    .map_err(|_| std::io::ErrorKind::InvalidData)?;
+                let digest = format!("{:x}", Sha256::digest(&compiled));
+                if expected != &digest {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                let folder = stage.join(role);
+                fs::DirBuilder::new().mode(0o700).create(&folder)?;
+                private_file(&folder.join("policy.json"), &raw)?;
+                private_file(&folder.join("mosdns.json"), &compiled)?;
+                manifest[role] = json!({
+                    "config_sha256": digest,
+                    "policy_sha256": format!("{:x}", Sha256::digest(&raw))
+                });
+            }
+            let bytes = serde_json::to_vec_pretty(&manifest)?;
+            private_file(&stage.join("manifest.json"), &bytes)
+        })
+    }
+
     fn save(&self, policy: &[u8], config: &[u8]) -> std::io::Result<String> {
+        self.publish("draft", |stage| {
+            private_file(&stage.join("policy.json"), policy)?;
+            private_file(&stage.join("mosdns.json"), config)
+        })
+    }
+
+    fn publish(
+        &self,
+        prefix: &str,
+        write: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> std::io::Result<String> {
         let suffix = &random()?[..16];
-        let name = format!("draft-{suffix}");
+        let name = format!("{prefix}-{suffix}");
         let stage = self.dir.join(format!(".tmp-{suffix}"));
         fs::DirBuilder::new().mode(0o700).create(&stage)?;
-        let result = private_file(&stage.join("policy.json"), policy)
-            .and_then(|_| private_file(&stage.join("mosdns.json"), config))
-            .and_then(|_| fs::rename(&stage, self.dir.join(&name)));
+        let result = write(&stage).and_then(|_| fs::rename(&stage, self.dir.join(&name)));
         if result.is_err() {
             let _ = fs::remove_dir_all(stage);
         }

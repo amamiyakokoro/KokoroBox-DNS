@@ -60,7 +60,9 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
         reply.extend_from_slice(&buf[..n]);
     }
     let (head, body) = std::str::from_utf8(&reply).ok()?.split_once("\r\n\r\n")?;
-    if head.starts_with("HTTP/1.1 400 ") && matches!(action, "query" | "cache-next") {
+    if head.starts_with("HTTP/1.1 400 ")
+        && matches!(action, "query" | "cache-next" | "plan" | "prepare")
+    {
         let response: Value = serde_json::from_str(body).ok()?;
         if matches!(
             response["error"].as_str(),
@@ -71,6 +73,9 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
                     | "invalid DNS query"
                     | "run required"
                     | "cache persistence required"
+                    | "no pending config"
+                    | "cannot prepare pair"
+                    | "版本已變更，請重新載入"
             )
         ) {
             return Some(response);

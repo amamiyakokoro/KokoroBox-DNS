@@ -16,7 +16,7 @@ async function api(name, body = {}) {
   const value = await r.json();
   if (!r.ok) {
     const key = value.error?.trim();
-    const errors = new Map([["Request rejected", "請求遭拒"], ["policy too large", "政策檔案過大"],
+    const errors = new Map([["cannot prepare pair","無法建立候選和回退檔，請檢查憑證及目錄"],["no pending config","草稿與啟動設定相同。"],["Request rejected", "請求遭拒"], ["policy too large", "政策檔案過大"],
                             ["invalid JSON", "JSON 無效"]]);
     throw Error(t(errors.get(key) || key || "請求失敗"));
   }
@@ -308,6 +308,8 @@ async function loadStatus() {
     if (session !== generation || id !== statusSequence) return;
     const active = state.active;
     el("live_panel").hidden = el("explain_active").hidden = !active;
+    el("change_panel").hidden = !active;
+    if (state.revision !== data.revision) clearPlan();
     el("cache_plan").hidden = !active?.cache_persistence;
     if (active?.cache_persistence) {
       const cold = active.cache_next === "cold";
@@ -413,6 +415,8 @@ function lock() {
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
   el("cache_plan").hidden = el("live_panel").hidden = el("explain_active").hidden = true;
+  el("change_panel").hidden = true;
+  clearPlan();
   el("tls_ports").hidden = true;
   el("tls_missing").hidden = false;
   el("keep_snapshot").hidden = true;
@@ -720,15 +724,46 @@ const labels = {
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數", cache_log:"記錄快取分支"
 };
-function showDiff(result, base) {
-  const {changes, before_sha256:before, after_sha256:after} = result.diff;
-  const changed = changes.map(({field, added, removed}) => {
+function clearPlan() {
+  el("prepare").disabled = true;
+  el("change_result").textContent = "";
+}
+for (const action of ["plan","prepare"]) {
+  el(action).onclick = async () => {
+    const session = generation, out = el("change_result");
+    el("workspace").inert = true;
+    clearPlan();
+    try {
+      const result = await api(action, action === "plan" ? {} : {revision:data.revision});
+      if (session !== generation) return;
+      if (result.revision !== data.revision) throw Error(t("版本已變更，請重新載入"));
+      const changes = describeChanges(result.diff.changes);
+      out.textContent = [
+        t("草稿 {0}", result.revision) + " · " + (changes.join(t("、")) || t("沒有差異")),
+        "rollback · " + result.active_sha256,
+        "candidate · " + result.saved_sha256,
+        result.folder ? t("已另存至 {0}，未套用。",result.folder) : ""
+      ].join("\n");
+      el("prepare").disabled = !result.pending || !!result.folder;
+    } catch (e) {
+      if (session === generation) out.textContent = e.message;
+    } finally {
+      if (session === generation) el("workspace").inert = false;
+    }
+  };
+}
+function describeChanges(changes) {
+  return changes.map(({field, added, removed}) => {
     const [section, key] = field.split(".");
     const prefix = section === "local" ? t("本地上游") : section === "remote" ? t("境外上游") : "";
     const name = (prefix ? prefix + " · " : "") + t(labels[key || section]);
     if (added === undefined) return name;
     return name + (added || removed ? " +" + added + "/−" + removed : t("（順序調整）"));
   });
+}
+function showDiff(result, base) {
+  const {changes, before_sha256:before, after_sha256:after} = result.diff;
+  const changed = describeChanges(changes);
   const status = result.folder ? t("已儲存草稿至 {0}，未套用。", result.folder) : t("離線檢查通過，未儲存。");
   const detail = changed.length ? t("，已變更 {0}", changed.join(t("、"))) : t("沒有差異");
   note(status + t("封鎖 {0}，例外 {1}。與「{2}」相比{3}。", result.counts.deny || 0, result.counts.allow || 0, base, detail));
@@ -752,6 +787,7 @@ for (const action of ["preview", "save"]) {
         discardSet();
         data.settings = next;
         for (const k of ["local","remote"]) el(k + "Name").textContent = next[k].server_name;
+        clearPlan();
         data.revision = result.revision;
         loadStatus();
         el("version").textContent = t("草稿 {0}", data.revision);

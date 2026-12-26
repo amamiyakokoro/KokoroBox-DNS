@@ -151,6 +151,62 @@ class Native(unittest.TestCase):
             self.assertNotEqual(result.returncode,0)
             self.assertNotIn(f.token.encode(), result.stdout+result.stderr)
 
+    def test_prepare_verified_change_without_applying_it(self):
+        from hashlib import sha256
+        f=self.f
+        f.config.unlink()
+        subprocess.run([f.cli,"render",f.source,f.config,"--proxy","off"],check=True)
+        with f.running("--proxy","off"):
+            self.assertEqual(f.request("/api/prepare",{"revision":0})[0],400)
+            saved=f.api("save",dict(revision=0,settings=dict(ordered_rules=["local domain:private.test"])))
+            plan=json.loads(subprocess.check_output([f.cli,"plan",f.session]))
+            self.assertEqual(plan["diff"]["changes"],[dict(field="ordered_rules",added=1,removed=0)])
+            self.assertNotIn("private.test",json.dumps(plan))
+            self.assertEqual(f.request("/api/prepare",{"revision":0})[0],400)
+            self.assertEqual(f.request("/api/prepare",{"revision":1,"dir":"../out"})[0],400)
+            self.assertEqual(f.request("/api/prepare",{"revision":1},Origin=None)[0],403)
+            self.assertFalse(list(f.workspace.glob("change-*")))
+            # Ignore subsequently replaced files. Use the verified in-memory snapshots.
+            f.source.write_text("{}")
+            (f.workspace/saved["folder"]/"policy.json").write_text("{}")
+            result=json.loads(subprocess.check_output([f.cli,"prepare",f.session,"1"]))
+            folder=f.workspace/result.pop("folder")
+            self.assertEqual(result,plan)
+            manifest=json.loads((folder/"manifest.json").read_bytes())
+            for role,digest in [("rollback","active_sha256"),("candidate","saved_sha256")]:
+                policy,config=folder/role/"policy.json",folder/role/"mosdns.json"
+                self.assertEqual(policy.stat().st_mode & 0o777,0o600)
+                self.assertEqual(json.loads(policy.read_bytes())["remote_path"],"direct")
+                self.assertEqual(sha256(config.read_bytes()).hexdigest(),plan[digest])
+                self.assertEqual(manifest[role],dict(config_sha256=plan[digest],
+                        policy_sha256=sha256(policy.read_bytes()).hexdigest()))
+                subprocess.run([f.cli,"check",policy,config],check=True,capture_output=True)
+            self.assertEqual(f.revision,1)
+            self.assertEqual(f.api("status")["active"]["pid"],f.pid)
+            self.assertEqual(f.api("plan"),plan)
+
+    def test_prepare_revalidates_certificates_without_partial_output(self):
+        f=self.f
+        policy=json.loads(f.source.read_bytes())
+        tls={"dot_port":18530}
+        for key in ("cert","key"):
+            path=f.root/("test-"+key)
+            path.write_text("placeholder for permission tests")
+            path.chmod(0o600)
+            tls[key]=str(path)
+        f.source.write_text(json.dumps({**policy,"client_tls":tls}))
+        f.config.unlink()
+        subprocess.run([f.cli,"render",f.source,f.config],check=True)
+        with f.running():
+            f.api("save",dict(revision=0,settings={"listen_port":21553}))
+            path.chmod(0o644)
+            code,_,body=f.request("/api/prepare",dict(revision=1))
+            self.assertEqual(code,400)
+            self.assertNotIn(str(f.root),body.decode())
+            self.assertFalse(list(f.workspace.glob("change-*")))
+            self.assertFalse(list(f.workspace.glob(".tmp-*")))
+            self.assertEqual(f.revision,1)
+
     def test_query_rejects_unmanaged_or_retargeted_requests(self):
         f = self.f
         req = dict(name="localhost",qtype="A",transport="udp")
@@ -178,6 +234,8 @@ class Native(unittest.TestCase):
         f = self.f
         with f.running(standalone=True):
             self.assertEqual(f.api("status"),dict(mode="editor"))
+            self.assertEqual(f.request("/api/plan")[0],400)
+            self.assertEqual(f.request("/api/prepare",{"revision":0})[0],400)
             self.assertEqual(f.request("/api/explain-active",dict(name="localhost",qtype="A"))[0],400)
 
     def test_binary_only_assets_and_child_lifecycle(self):

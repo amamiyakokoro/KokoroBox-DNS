@@ -602,6 +602,12 @@ def live_lookup(tab, root):
             assert fixture.policy["client_tls"]==dict(dot_port=18530,doh_port=18443,doq_port=18530)
             assert fixture.api("status")["active"]["doh_port"] is None
             tab.click("[data-view=runtime]")
+            tab.click("#plan")
+            tab.wait("!document.getElementById('prepare').disabled")
+            assert "DoQ 埠" in tab.text("change_result")
+            tab.click("#prepare")
+            tab.wait("document.getElementById('change_result').textContent.includes('change-')")
+            assert len(list(fixture.workspace.glob("change-*/manifest.json")))==1
             tab.click("#skip_snapshot")
             tab.wait("document.getElementById('cache_state').textContent.includes('不儲存快照')")
             assert fixture.api("status")["active"]["cache_next"]=="cold"
@@ -621,7 +627,7 @@ def live_lookup(tab, root):
             udp.sendto(reply(packet,"192.0.2.123"),peer)
             time.sleep(.1)
             assert not tab.text("live_result") and not tab.js("document.getElementById('live_name').value")
-            assert fixture.revision == 2 and not tab.text("cache_state")
+            assert fixture.revision == 2 and not tab.text("cache_state") and not tab.text("change_result")
     print("PASS live query targets startup port and late answers cannot repopulate locked UI")
 
 

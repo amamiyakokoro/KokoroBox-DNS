@@ -19,6 +19,24 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn no_core_management_listener_for_caches() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":128,"cache_log":true});
+    p["query_log"] = json!(true);
+    let c = compile(p).unwrap();
+    assert!(c.get("api").is_none());
+    assert_eq!(
+        c["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["type"] == "cache")
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn quic_is_pinned_and_direct_only() {
     let mut p = policy();
     p["remote"]["transport"] = json!("doq");

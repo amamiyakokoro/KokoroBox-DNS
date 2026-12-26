@@ -46,6 +46,15 @@
     <div class="row"><h1>運行狀態</h1><button id="refresh_status">重新讀取</button></div>
     <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
     <output id="process_status" aria-live="polite"></output>
+    <div id="change_panel" hidden>
+      <h2>準備變更</h2>
+      <p>先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。</p>
+      <div class="row">
+        <button id="plan" type="button">比較已儲存的變更</button>
+        <button id="prepare" type="button" disabled>另存候選與回退檔</button>
+      </div>
+      <output id="change_result" aria-live="polite"></output>
+    </div>
     <div id="cache_plan" hidden>
       <h2>重啟快取</h2>
       <p>這次正常停止時可略過寫入快照。現在的快取會繼續使用，服務不會重啟。</p>

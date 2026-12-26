@@ -227,6 +227,22 @@ kokorobox-dns status "$session" www.example.org AAAA
 
 `pending` 比較啟動與最後儲存的編譯設定 SHA-256，排除快取暫存路徑，不包含未儲存的編輯。儲存相同設定只增加版本。狀態來自監督程序，不會讀回核心內部狀態、驗證服務可用性或套用草稿。請用 `doctor` 另驗就緒。
 
+### 準備候選與回退檔
+
+開發版 `run` 的「運行狀態」提供「比較已儲存的變更」和「另存候選與回退檔」。先儲存並檢查草稿，再比較啟動政策與最後儲存的版本。未儲存的表單不參與比較。CLI 可使用同一個私有工作階段。
+
+```sh
+session=runtime/policy.web/session.json
+kokorobox-dns plan "$session"
+# 假設上一步回傳 revision 3，確認該版本的差異後再執行
+kokorobox-dns prepare "$session" 3
+```
+
+- `plan` 唯讀列出差異欄位、清單變動筆數及摘要。清單內容相同但順序改變會顯示新增與移除均為零。編譯結果相同時 `pending` 為 false，不會產生變更目錄。
+- `prepare` 拒絕過時版本，重新編譯記憶體中的兩份政策，核對啟動與已儲存的設定摘要。成功才在工作階段目錄新增 `change-*/`。其中 `candidate/` 是最後儲存的草稿，`rollback/` 是實例啟動時的有效政策，含啟動時的代理覆寫。兩份各有 `policy.json` 和 `mosdns.json`。不從舊草稿重新讀取，不更改版本或原檔。
+- `manifest.json` 包含版本及各檔原始位元組的 SHA-256。摘要用於比對，無法驗證來源。請保護整個目錄，檔案可能含內部網域、代理位址和憑證路徑。沒有複製金鑰、憑證、核心、快取或服務參數。
+- 另以 `check POLICY.json CONFIG.json` 核對兩份配對。若為同一埠，只能在隔離環境依序驗收。準備動作不啟動、重載、套用或切換服務。尚無自動回退，憑證、上游或代理改變也不會隨設定回復。
+
 ### 實際 DNS 查詢
 
 在開發版 `run` 的「運行狀態」輸入名稱、類型和傳輸協定，按「送出查詢」才送出一筆實際 DNS 請求。只送到啟動政策的 127.0.0.1 UDP 或 TCP 埠，略過 AGH。這可能聯絡上游、改變快取並留下查詢日誌。若只想檢查規則，請用試算。CLI 同樣使用私有管理工作階段。
@@ -307,6 +323,10 @@ bin=./target/debug/kokorobox-dns
 **灰名單會向本地上游透露查詢名稱。** 需保密的名稱請在優先規則最前方指定 remote，或確認 `remote_domains` 未被更早的規則覆蓋。灰名單僅在本地回覆 NOERROR、有要求的記錄類型，且 Answer 內全部 A／AAAA 都屬於 `local_ips`、都未命中 `remote_ips` 或 `deny_ips` 時採用。其餘回覆（含混合 IP、空答案和 NXDOMAIN）丟棄後由境外重新查詢，境外結果仍套用 `deny_ips`。本地 TLS 失敗時停止，不以境外重查掩蓋連線錯誤。境外失敗也不回用已丟棄的答案。
 
 核心的 [resp_ip](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/matcher/resp_ip/resp_ip.go) 是任一位址命中，因此編譯器計算本地清單的補集，依 [netlist 的映射方式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/matcher/netlist/list.go) 排除 IPv6 範圍中的 IPv4 映射區。IPv4 映射位址按 IPv4 政策判斷。大量零散位址會增加產生檔大小，請先檢查實際資源用量。
+
+### 即時清除快取的限制
+
+**尚未支援即時清除。** MosDNS v5.3.4 [快取外掛](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/cache.go#L299-L318)提供 `GET /plugins/<tag>/flush`，同時註冊匯出和匯入。該動作只清一個外掛實例，無法原子清除所有路由或防止進行中的請求重新填入。它使用[共用 HTTP 服務](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/mosdns.go#L60-L80)及[管理路由](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/mosdns.go#L153-L180)，沒有只限監督程序使用的認證或私有通道。只綁回環仍可從其他本機程序直接存取，KokoroBox 的管理金鑰不能保護另一個 HTTP 服務。因此產生的設定不啟用核心 API，也沒有即時清除按鈕。冷啟動和略過快照都不會改變運行中的快取。
 
 ### 開發版的快取持久化
 
