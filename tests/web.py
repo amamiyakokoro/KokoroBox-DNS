@@ -141,8 +141,43 @@ class WebTest(unittest.TestCase):
         session = {"origin":self.origin,"token":self.editor.token}
         subprocess.run(["node", ROOT / "tests/ui.mjs"], check=True, timeout=12,
                        input=json.dumps(session).encode())
-        self.assertEqual(self.editor.revision,4)
+        self.assertEqual(self.editor.revision, 5)
+        self.assertEqual(len(list(self.drafts.iterdir())), 5)
+        self.assertIs(self.editor.policy["records"]["ptr_from_hosts"], False)
+        self.assertEqual(self.editor.policy["records"]["ptr"], ["192.168.1.10 nas.home.arpa"])
         self.assertEqual(self.editor.policy["remote_path"], {"socks5":"127.0.0.1:17890"})
+
+    def test_automatic_ptr_draft_conflicts_preview_and_disable(self):
+        def submit(action, records, status=200):
+            body = {"revision": self.editor.revision, "settings": {"records": records}}
+            code, _, raw = self.request("/api/" + action, body)
+            self.assertEqual(code, status, raw)
+            return json.loads(raw)
+
+        def config(result):
+            folder = self.drafts / result["folder"]
+            return {p["tag"]: p["args"] for p in json.loads((folder / "mosdns.json").read_bytes())["plugins"]}
+
+        hosts = ["nas.home.arpa 192.0.2.5 2001:db8::5"]
+        error = submit("save", dict(hosts=hosts + ["other.home.arpa 192.0.2.5"], ptr_from_hosts=True), 400)
+        self.assertIn("records.hosts[1]", error["error"])
+        self.assertNotIn("192.0.", str(error))
+        self.assertNotIn("home.arpa", str(error))
+        self.assertEqual(self.editor.revision, 0)
+        self.assertFalse(list(self.drafts.iterdir()))
+        off = submit("save", dict(hosts=hosts))
+        self.assertNotIn("static_ptr", config(off))
+        preview = submit("preview", dict(ptr_from_hosts=True))["diff"]
+        self.assertEqual(preview["changes"], [{"field": "records.ptr_from_hosts"}])
+        self.assertNotEqual(preview["before_sha256"], preview["after_sha256"])
+        self.assertEqual(len(list(self.drafts.iterdir())), 1)
+        on = submit("save", dict(ptr_from_hosts=True))
+        self.assertEqual(preview, on["diff"])
+        self.assertEqual(len(config(on)["static_ptr"]["rules"]), 2)
+        back = submit("save", dict(ptr_from_hosts=False))
+        self.assertEqual(config(back), config(off))
+        self.assertEqual(back["diff"]["after_sha256"], preview["before_sha256"])
+        self.assertEqual(self.source.read_bytes(), self.original)
 
     def test_local_records_and_resolution_partial_updates(self):
         settings = {

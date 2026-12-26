@@ -42,6 +42,7 @@ function fill() {
   el("address").value = v.remote_path.socks5 || "";
   el("address").disabled = !el("proxy").checked;
   el("querylog").checked = v.query_log === true;
+  el("ptr_from_hosts").checked = v.records?.ptr_from_hosts === true;
   for (const [i, k] of ["local", "remote"].entries()) {
     el(k).value = v[k + "_domains"].join("\n");
     el(k + "Name").textContent = data.servers[i];
@@ -69,6 +70,9 @@ function settings() {
     for (const key of keys) {
       // Preserve original spacing in unchanged records and omit unused defaults.
       if (el(key).value !== (values[key] || []).join("\n")) values[key] = names(key);
+    }
+    if (group === "records" && el("ptr_from_hosts").checked !== (values.ptr_from_hosts ?? false)) {
+      values.ptr_from_hosts = el("ptr_from_hosts").checked;
     }
     if (group === "resolution") {
       for (const key of numbers) {
@@ -191,7 +195,7 @@ el("workspace").oninput = e => {
 const labels = {
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  hosts:"固定解析", ptr:"反向解析", redirects:"重新導向", private_domains:"私有網域",
+  hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數"
 };

@@ -180,6 +180,8 @@ const legacy = await current();
 assert.deepEqual(legacy.filter.rules, annotated);
 assert(!("records" in legacy) && !("resolution" in legacy));
 show("records");
+assert.equal(get("ptr_from_hosts").checked, false);
+get("ptr_from_hosts").checked = true;
 get("hosts").value = "nas.home.arpa 192.168.1.10 fd00::10";
 get("ptr").value = "192.168.1.10 nas.home.arpa";
 get("redirects").value = "files.home.arpa nas.home.arpa";
@@ -202,7 +204,8 @@ assert.match(get("notice").textContent, /未套用/);
 assert.match(get("notice").textContent, /固定解析 \+1\/−0.*動態 DNS TTL.*灰名單本地 IP \+2\/−0/);
 assert.doesNotMatch(get("notice").textContent, /快取筆數|192\.168/);
 const added = await current();
-assert.deepEqual(added.records, {hosts:["nas.home.arpa 192.168.1.10 fd00::10"],
+assert.match(get("notice").textContent, /從 Hosts 產生 PTR/);
+assert.deepEqual(added.records, {ptr_from_hosts:true, hosts:["nas.home.arpa 192.168.1.10 fd00::10"],
   ptr:["192.168.1.10 nas.home.arpa"], redirects:["files.home.arpa nas.home.arpa"],
   private_domains:["office.internal"]});
 assert.deepEqual(added.resolution, {gray_domains:["cdn.example"], local_ips:["192.0.2.0/24","2001:db8::/32"],
@@ -210,7 +213,9 @@ assert.deepEqual(added.resolution, {gray_domains:["cdn.example"], local_ips:["19
   ddns_domains:["dynamic.example"], ddns_ttl:60});
 get("local_ips").value = "";
 get("hosts").value = "";
+get("ptr_from_hosts").checked = false;
 get("reset").onclick();
+assert.equal(get("ptr_from_hosts").checked, true);
 assert.equal(get("hosts").value, added.records.hosts[0]);
 assert.equal(get("local_ips").value, added.resolution.local_ips.join("\n"));
 assert.equal(get("cache_entries").value, "0");
@@ -220,6 +225,13 @@ await get("save").onclick();
 const retained = await current();
 assert.deepEqual(retained.records, added.records);
 assert.deepEqual(retained.resolution, added.resolution);
+show("records");
+get("ptr_from_hosts").checked = false;
+await get("preview").onclick();
+assert.match(get("notice").textContent, /從 Hosts 產生 PTR/);
+assert.deepEqual((await current()).records, added.records);
+await get("save").onclick();
+assert.deepEqual((await current()).records, {...added.records, ptr_from_hosts:false});
 show("resolution");
 get("ddns_domains").value = "";
 get("ddns_ttl").value = "";
@@ -250,6 +262,7 @@ assert(get("workspace").hidden);
 assert.equal(get("search").value, "");
 assert.equal(get("rules").value, "");
 assert.equal(get("enabled").checked, false);
+assert.equal(get("ptr_from_hosts").checked, false);
 await login(token);
 const restored = get("rules").value;
 assert(restored);

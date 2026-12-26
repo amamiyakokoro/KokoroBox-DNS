@@ -23,7 +23,7 @@ GROUPS = ("records", "resolution")
 # a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
-    "records": {"hosts": [], "ptr": [], "redirects": [], "private_domains": []},
+    "records": {"hosts": [], "ptr": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
     "resolution": {"cache_entries": 0, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": []},
 }
@@ -106,6 +106,9 @@ def projection(policy):
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
         view[group] = {k: values.get(k, default) for k, default in defaults.items()}
+    # Keep pre-existing fingerprints stable when automatic PTR is disabled.
+    if not view["records"]["ptr_from_hosts"]:
+        del view["records"]["ptr_from_hosts"]
     view["filter"]["rules"] = [line for line in view["filter"]["rules"] if line.strip()]
     return view
 
@@ -134,7 +137,7 @@ def policy_diff(base, draft):
     for field in sorted(FIELDS):
         if field in DEFAULTS:
             for key in DEFAULTS[field]:
-                compare(f"{field}.{key}", before[field][key], after[field][key])
+                compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         else:
             compare(field, before[field], after[field])
     return dict(before_sha256=fingerprint(before), after_sha256=fingerprint(after), changes=changes)

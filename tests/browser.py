@@ -180,6 +180,14 @@ def check_languages(tab, editor, tmp):
         tab.click("#preview")
         tab.wait("!document.getElementById('comparison').hidden")
         assert preview in tab.text("notice")
+        tab.click("[data-view=records]")
+        assert tab.js("!document.getElementById('ptr_from_hosts').checked")
+        tab.fill("hosts", "nas.home.arpa 192.0.2.5 2001:db8::5")
+        tab.click("#ptr_from_hosts")
+        tab.click("#preview")
+        tab.wait("!document.getElementById('comparison').hidden")
+        label = {"en": "Generate PTR from hosts", "zh-Hans": "从 Hosts 生成 PTR", "zh-Hant": "從 Hosts 產生 PTR"}
+        assert label[lang] in tab.text("notice") and "nas.home.arpa" not in tab.text("notice")
         candidate = tab.text("after").split()[-1]
         assert len(candidate) == 64 and digest in (None, candidate)
         digest = candidate
