@@ -364,6 +364,19 @@ bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-boo
 
 [隔離腳本](tests/linux_arm64.sh) 固定核對該版 Linux ARM64 ZIP 的 SHA-256 `82d80a1a21606fca0bc6b65ac6f90d30cff6bb4a19a6ab6a246cf247dbb78bc0`，解出指定核心後再核對二進位摘要。不完整的 ZIP 會在執行核心前遭拒。只使用既有映像與離線依賴，以 `--network=none`、`--pull=never`、非特權 UID、唯讀根檔案系統及暫存記憶體執行。無主機目錄掛載，未發布埠。腳本不啟停 Docker、不下載核心或映像，結束時移除容器和本次暫存副本。使用者提供的 ZIP 仍由使用者保管。
 
+**重用已核驗的官方壓縮檔**
+
+```sh
+# 只驗證兩份壓縮檔與執行檔，不需要 Docker，不啟動核心
+bash tests/linux_arm64.sh --cached --verify-only --cached
+# 僅 MosDNS
+bash tests/linux_arm64.sh --cached rust:1.85-bookworm
+# 加測 AdGuard Home
+bash tests/linux_arm64.sh --cached rust:1.85-bookworm --cached
+```
+
+第一個 `--cached` 讀取 `target/verified-releases/v5.3.4-mosdns-linux-arm64.zip`，第三個讀取 `target/verified-releases/v1.0.3-AdGuardHome_linux_arm64.tar.gz`。兩個位置也可以分別傳入原始檔路徑。只有省略第三個參數才跳過 AGH。明確要求的檔案缺失、為符號連結或摘要不符時停止，沒有自動下載。每次都重驗官方壓縮檔大小（[MosDNS](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) 6,591,859 位元組、[AGH](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3) 11,733,598 位元組）、壓縮檔與執行檔 SHA-256。比對摘要只能確認位元組一致，沒有獨立驗證發布者簽章。快取只保留原始壓縮檔，位於 Git 忽略的私有目錄。清除整個 `target`（例如 `cargo clean`）會一併移除快取。
+
 **在已隔離的 Linux 環境直接重跑**　先完成離線建置。需獨立網路命名空間，只有回環介面啟用，且沒有其他 UDP 流量。請先自行核驗原始核心檔。[控制測試](tests/fixture_controls.py) 只測試憑證、上游和轉送器，可單獨在 macOS 執行。
 
 ```sh

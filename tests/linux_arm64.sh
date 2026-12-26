@@ -2,43 +2,63 @@
 # Run from the repository root. The Docker engine must already be running.
 set -euo pipefail
 umask 077
-if [[ $# -lt 2 || $# -gt 3 || ! -f Cargo.lock || ! -f tests/trusted.py ]]; then
-  echo "Usage: bash tests/linux_arm64.sh /path/to/mosdns-linux-arm64.zip LOCAL_RUST_IMAGE [AdGuardHome_linux_arm64.tar.gz]" >&2
+if [[ $# -lt 2 || $# -gt 3 || -z "$1" || -z "$2" || ( $# -eq 3 && -z "${3:-}" ) || ! -f Cargo.lock || ! -f tests/trusted.py ]]; then
+  echo "Usage: bash tests/linux_arm64.sh ZIP|--cached LOCAL_RUST_IMAGE|--verify-only [AGH_TGZ|--cached]" >&2
   exit 2
 fi
+# Explicit --cached never downloads or silently skips a requested fixture.
+mosdns=$1
+agh=${3:-}
+if [[ $mosdns == --cached ]]; then mosdns=target/verified-releases/v5.3.4-mosdns-linux-arm64.zip; fi
+if [[ $agh == --cached ]]; then agh=target/verified-releases/v1.0.3-AdGuardHome_linux_arm64.tar.gz; fi
+for file in "$mosdns" "$agh"; do
+  if [[ -n "$file" && ( ! -f "$file" || -L "$file" ) ]]; then
+    echo "Expected a regular local release archive (no symlinks)" >&2
+    exit 2
+  fi
+done
+mkdir -p target
+stage=$(mktemp -d "$PWD/target/p0-linux.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+# Verify the exact release bytes before extraction. Don't unpack other entries.
+python3 -B - "$mosdns" "$stage" "$agh" <<'PY'
+import hashlib, io, sys, tarfile, zipfile
+from pathlib import Path
+
+with Path(sys.argv[1]).open("rb") as f:
+    data = f.read(8 * 1024 * 1024)
+if len(data) != 6_591_859 or hashlib.sha256(data).hexdigest() != "82d80a1a21606fca0bc6b65ac6f90d30cff6bb4a19a6ab6a246cf247dbb78bc0":
+    sys.exit("Expected the official MosDNS v5.3.4 Linux arm64 ZIP")
+with zipfile.ZipFile(io.BytesIO(data)) as archive:
+    core = archive.read("mosdns")
+    if hashlib.sha256(core).hexdigest() != "5e651992dbec784df43e0e483428319b0f2892f5fadfd4e39a1462a5d62cb495":
+        sys.exit("Invalid MosDNS executable")
+    (Path(sys.argv[2]) / "mosdns").write_bytes(core)
+    print("Verified MosDNS v5.3.4 Linux arm64 archive and executable")
+if sys.argv[3]:
+    with Path(sys.argv[3]).open("rb") as f:
+        data = f.read(16 * 1024 * 1024)
+    if len(data) != 11_733_598 or hashlib.sha256(data).hexdigest() != "87ccc0d235f4d6b1746ca173d4df9e6badda0a03ff91c499c4bf6d2df78cee45":
+        sys.exit("Expected the official AdGuard Home v1.0.3 Linux arm64 archive")
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        member = archive.getmember("./AdGuardHome/AdGuardHome")
+        if not member.isfile():
+            sys.exit("Invalid AdGuard Home executable")
+        binary = archive.extractfile(member).read()
+        if hashlib.sha256(binary).hexdigest() != "4c1dc3218e64f3a7436d17d15645f6617198a03cd911ccb6bdcaf43765afa001":
+            sys.exit("Invalid AdGuard Home executable")
+        (Path(sys.argv[2]) / "AdGuardHome").write_bytes(binary)
+        print("Verified AdGuard Home v1.0.3 Linux arm64 archive and executable")
+PY
+if [[ $2 == --verify-only ]]; then exit 0; fi
 unset DOCKER_CONTEXT
 export DOCKER_HOST=${DOCKER_HOST:-unix:///var/run/docker.sock}
 [[ "$DOCKER_HOST" == unix:///* ]] || { echo "Local Docker socket required" >&2; exit 2; }
 image=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' "$2")
 [[ "$image" == "linux/arm64 sha256:"* ]] || { echo "Expected local linux/arm64 image" >&2; exit 2; }
 
-mkdir -p target
-stage=$(mktemp -d "$PWD/target/p0-linux.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-# Verify the exact release bytes before extraction. Don't unpack other entries.
-python3 -B - "$1" "$stage" "${3:-}" <<'PY'
-import hashlib, io, sys, tarfile, zipfile
-from pathlib import Path
-
-with Path(sys.argv[1]).open("rb") as f:
-    data = f.read(8 * 1024 * 1024)
-if hashlib.sha256(data).hexdigest() != "82d80a1a21606fca0bc6b65ac6f90d30cff6bb4a19a6ab6a246cf247dbb78bc0":
-    sys.exit("Expected the official MosDNS v5.3.4 Linux arm64 ZIP")
-with zipfile.ZipFile(io.BytesIO(data)) as archive:
-    (Path(sys.argv[2]) / "mosdns").write_bytes(archive.read("mosdns"))
-if sys.argv[3]:
-    with Path(sys.argv[3]).open("rb") as f:
-        data = f.read(16 * 1024 * 1024)
-    if hashlib.sha256(data).hexdigest() != "87ccc0d235f4d6b1746ca173d4df9e6badda0a03ff91c499c4bf6d2df78cee45":
-        sys.exit("Expected the official AdGuard Home v1.0.3 Linux arm64 archive")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        member = archive.getmember("./AdGuardHome/AdGuardHome")
-        if not member.isfile():
-            sys.exit("Invalid AdGuard Home executable")
-        (Path(sys.argv[2]) / "AdGuardHome").write_bytes(archive.extractfile(member).read())
-PY
 artifacts=(vendor mosdns)
-if [[ -n "${3:-}" ]]; then artifacts+=(AdGuardHome); fi
+if [[ -n "$agh" ]]; then artifacts+=(AdGuardHome); fi
 export TMPDIR="$stage" CARGO_NET_OFFLINE=true
 cargo vendor --locked --offline --quiet "$stage/vendor" >/dev/null
 
