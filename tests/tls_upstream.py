@@ -20,6 +20,10 @@ def make_identity(folder: Path, openssl: Path, name="resolver.test"):
     """Return the server context and a CA file under the caller's temporary folder."""
     if not openssl.is_absolute() or not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", name):
         raise ValueError("expected absolute OpenSSL path and simple test hostname")
+    try:
+        san = f"IP:{ip_address(name)}"
+    except ValueError:
+        san = f"DNS:{name}"
     tmp = Path(tempfile.mkdtemp(prefix="tls-", dir=folder)).resolve()
     ca = tmp / "ca.pem"
     (tmp / "test.cnf").write_text(
@@ -28,7 +32,7 @@ def make_identity(folder: Path, openssl: Path, name="resolver.test"):
         "keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
         "[server]\nbasicConstraints=critical,CA:FALSE\n"
         "keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
-        f"subjectAltName=DNS:{name}\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+        f"subjectAltName={san}\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
     )
 
     def run(*args):

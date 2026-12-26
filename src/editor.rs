@@ -88,7 +88,9 @@ fn shape(data: &Value) -> Result<(), String> {
                 .is_some_and(|v| !v.is_object() && !(k == "filter" && v.is_null()))
         })
         || !data["default"].is_string()
-        || !(data["remote_path"] == "direct" || data["remote_path"]["socks5"].is_string())
+        || !(data["remote_path"] == "direct"
+            || data["remote_path"]["socks5"].is_string()
+            || data["remote_path"]["lan_socks5"].is_string())
     {
         return Err(INVALID.into());
     }
@@ -234,6 +236,7 @@ impl Editor {
             policy["remote_path"] = match route {
                 RemotePath::Direct => json!("direct"),
                 RemotePath::Socks5(addr) => json!({"socks5":addr}),
+                RemotePath::LanSocks5(addr) => json!({"lan_socks5":addr}),
             };
         }
         shape(&policy)?;

@@ -46,7 +46,7 @@ def check_pair(port, suffix, ip=None):
 
 @contextmanager
 def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
-          resolution=None, *, front_test=False):
+          resolution=None, *, front_test=False, unreachable_lan=False):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
@@ -62,6 +62,12 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
     flags = ("--proxy", "on" if proxied else "off")
     status = json.dumps(dict(limited=True, service=dict(running=True), proxy=dict(
         port=relay.addr[1], listening=True, authenticated=False))).encode() if proxied else None
+    if unreachable_lan:
+        assert not proxied
+        # This test runs only in a network namespace with no non-loopback link.
+        endpoint = "10.1.2.3:1080"
+        data["remote_path"] = {"lan_socks5": endpoint}
+        flags = ()
     with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         tcp.bind((HOST, 0))
         udp.bind(tcp.getsockname())
@@ -83,7 +89,7 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
             assert entry["concurrent"] == 1 and upstream["addr"].startswith(scheme)
             assert upstream["insecure_skip_verify"] is False and "bootstrap" not in upstream
             assert upstream["dial_addr"] == f"{HOST}:{server.addr[1]}"
-            assert upstream.get("socks5") == (endpoint if proxied and tag == "remote" else None)
+            assert upstream.get("socks5") == (endpoint if (proxied or unreachable_lan) and tag == "remote" else None)
     empty = folder / "empty"
     empty.mkdir()
     # Trust only the ephemeral CA files in this child. Inherit no proxy variables.
@@ -261,12 +267,54 @@ def dual_stack_checks(folder, core, trusted, contexts, transport, proxied, expir
           "including expiry" if expiry and proxied else "hits", flush=True)
 
 
+def ip_identity_checks(core, openssl, root):
+    """Trust each leaf's issuing CA and check matching and mismatched IP SANs."""
+    local_ctx, local_ca = make_identity(root, openssl, "local.test")
+    for identity in (HOST, "127.0.0.2"):
+        ctx, ca = make_identity(root, openssl, identity)
+        trusted = root / "ip-trust.pem"
+        trusted.write_bytes(local_ca.read_bytes() + ca.read_bytes())
+        with tempfile.TemporaryDirectory(dir=root) as tmp, \
+                Upstream(local_ctx, "doh", "192.0.2.17") as local, \
+                Upstream(ctx, "doh", "198.51.100.29") as remote, \
+                Relay(remote.addr) as relay:
+            accepted = identity == HOST
+            with start(Path(tmp), core, trusted, local, remote, relay, False, HOST) as port:
+                names = check_pair(port, "remote.example", remote.ip if accepted else None)
+            assert remote.peers and not local.peers and not relay.targets
+            assert [name for _, name, _ in remote.requests] == (names if accepted else [])
+            if not accepted:
+                messages = (Path(tmp) / "core.log").read_bytes()
+                assert b"x509:" in messages and identity.encode() in messages
+        print("PASS DoH IP SAN", "accepted" if accepted else "mismatch refused", flush=True)
+
+
+def lan_down_check(core, trusted, root, contexts):
+    """Keep both resolvers reachable, but isolate the private IPv4 proxy."""
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        with start(Path(tmp), core, trusted, local, remote, relay, False,
+                   "resolver.test", unreachable_lan=True) as port:
+            check_pair(port, "remote.example")
+            assert not local.peers and not remote.peers and not relay.targets
+            names = check_pair(port, "local.example", local.ip)
+        assert not remote.peers and not relay.targets
+        assert [name for _, name, _ in local.requests] == names
+        assert b"network is unreachable" in (Path(tmp) / "core.log").read_bytes()
+    print("PASS unreachable LAN SOCKS5, no direct or local fallback, UDP+TCP", flush=True)
+
+
 def run(core, openssl, root, expiry):
+    ip_identity_checks(core, openssl, root)
     local, local_ca = make_identity(root, openssl, "local.test")
     remote, remote_ca = make_identity(root, openssl)
     unknown, _ = make_identity(root, openssl)
     trusted = root / "trusted.pem"
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
+    lan_down_check(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):
             with tempfile.TemporaryDirectory(dir=root) as tmp:

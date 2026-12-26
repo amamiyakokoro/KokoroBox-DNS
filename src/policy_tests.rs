@@ -143,6 +143,71 @@ fn reject_ambiguous_or_injected_suffixes() {
 }
 
 #[test]
+fn doh_ip_identity_must_equal_the_fixed_address() {
+    for (ip, authority) in [
+        ("192.0.2.10", "192.0.2.10"),
+        ("2001:db8::7", "[2001:db8::7]"),
+    ] {
+        let mut input = policy();
+        input["local"]["server_name"] = json!(ip);
+        input["local"]["dial_ip"] = json!(ip);
+        let config = compile(input.clone()).unwrap();
+        assert_eq!(
+            plugin(&config, "local_tls")["args"]["upstreams"][0],
+            json!({"addr":format!("https://{authority}:443/dns-query"),"dial_addr":format!("{authority}:443"),"insecure_skip_verify":false})
+        );
+        input["local"]["transport"] = json!("dot");
+        assert!(compile(input).is_err());
+    }
+    for ip in ["::ffff:192.0.2.10", "0.0.0.0", "ff02::1"] {
+        let mut input = policy();
+        input["local"]["server_name"] = json!(ip);
+        input["local"]["dial_ip"] = json!(ip);
+        assert!(compile(input).is_err());
+    }
+}
+
+#[test]
+fn lan_proxy_is_explicit_and_only_applies_to_remote() {
+    for addr in ["10.1.2.3:1024", "172.31.1.1:1080", "192.168.1.1:65535"] {
+        let mut input = policy();
+        input["remote_path"] = json!({"socks5":addr});
+        assert!(compile(input.clone()).is_err());
+        input["remote_path"] = json!({"lan_socks5":addr});
+        let cfg = compile(input.clone()).unwrap();
+        let up = &plugin(&cfg, "remote_tls")["args"]["upstreams"][0];
+        assert_eq!(up["socks5"], addr);
+        assert_eq!(up["insecure_skip_verify"], false);
+        assert_eq!(up["dial_addr"], "198.51.100.20:853");
+        assert!(plugin(&cfg, "local_tls")["args"]["upstreams"][0]
+            .get("socks5")
+            .is_none());
+        for route in ["local", "remote"] {
+            let mut conflict = input.clone();
+            let a: SocketAddr = addr.parse().unwrap();
+            conflict[route]["dial_ip"] = json!(a.ip());
+            conflict[route]["port"] = json!(a.port());
+            assert!(compile(conflict).is_err());
+        }
+    }
+    for bad in [
+        "127.0.0.1:1080",
+        "10.0.0.1:53",
+        "0.0.0.0:1080",
+        "172.32.0.1:1080",
+        "169.254.1.2:1080",
+        "[::ffff:10.1.2.3]:1080",
+        "proxy.test:1080",
+        "user:pw@10.1.2.3:1080",
+        "192.0.2.1:1080",
+    ] {
+        let mut input = policy();
+        input["remote_path"] = json!({"lan_socks5":bad});
+        assert!(compile(input).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn reject_unsafe_endpoints_and_downgrades() {
     for (key, value) in [
         ("/listen_port", json!(53)),

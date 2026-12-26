@@ -36,6 +36,8 @@ enum Route {
 pub enum RemotePath {
     Direct,
     Socks5(SocketAddr),
+    #[serde(rename = "lan_socks5")]
+    LanSocks5(SocketAddr),
 }
 
 #[derive(Deserialize)]
@@ -108,12 +110,29 @@ impl Upstream {
         proxy: Option<SocketAddr>,
     ) -> Result<Value, String> {
         let host = self.server_name.to_ascii_lowercase();
-        if !valid_name(&host) || !host.contains('.') {
-            return Err(format!(
-                "{tag}: expected a DNS hostname for TLS verification"
-            ));
-        }
         let ip = self.dial_ip;
+        // For an IP-literal DoH URL the IP is also the TLS identity. Never
+        // infer an identity from dial_ip or relax certificate verification.
+        let host = match host.parse::<IpAddr>() {
+            Ok(id) if matches!(self.transport, Transport::Doh) && id == ip => {
+                if ip.is_ipv6() {
+                    format!("[{ip}]")
+                } else {
+                    ip.to_string()
+                }
+            }
+            Ok(_) => {
+                return Err(format!(
+                    "{tag}: IP identity requires DoH and the same dial_ip"
+                ))
+            }
+            Err(_) if valid_name(&host) && host.contains('.') => host,
+            Err(_) => {
+                return Err(format!(
+                    "{tag}: expected a DNS hostname for TLS verification"
+                ))
+            }
+        };
         let port = self.port;
         let dial = SocketAddr::new(ip, port);
         if ip.is_unspecified()
@@ -157,13 +176,25 @@ impl Policy {
         let listen = SocketAddr::from(([127, 0, 0, 1], self.listen_port));
         let proxy = match self.remote_path {
             RemotePath::Direct => None,
-            RemotePath::Socks5(addr) => {
-                if !addr.ip().is_loopback()
+            RemotePath::Socks5(addr) | RemotePath::LanSocks5(addr) => {
+                let lan = matches!(self.remote_path, RemotePath::LanSocks5(_));
+                let allowed = if lan {
+                    matches!(addr.ip(), IpAddr::V4(v4) if v4.is_private())
+                } else {
+                    addr.ip().is_loopback()
+                };
+                if !allowed
                     || addr.port() < 1024
                     || addr == listen
                     || addr == SocketAddr::new(self.local.dial_ip, self.local.port)
+                    || addr == SocketAddr::new(self.remote.dial_ip, self.remote.port)
                 {
-                    return Err("socks5 must use a distinct loopback port >= 1024".into());
+                    return Err(if lan {
+                        "lan_socks5 requires a distinct RFC1918 IPv4 endpoint on port >= 1024"
+                    } else {
+                        "socks5 must use a distinct loopback port >= 1024"
+                    }
+                    .into());
                 }
                 Some(addr)
             }

@@ -115,6 +115,14 @@ impl Language {
             "invalid, reserved or duplicate suffix" => {
                 ("網域後綴無效、保留或重複", "域名后缀无效、保留或重复")
             }
+            "IP identity requires DoH and the same dial_ip" => (
+                "以 IP 驗證憑證時須使用 DoH 且與 dial_ip 相同",
+                "以 IP 验证证书时须使用 DoH 且与 dial_ip 相同",
+            ),
+            "lan_socks5 requires a distinct RFC1918 IPv4 endpoint on port >= 1024" => (
+                "lan_socks5 須使用不衝突的 RFC1918 私有 IPv4 位址及 1024 以上連接埠",
+                "lan_socks5 须使用不冲突的 RFC1918 私有 IPv4 地址及 1024 以上端口",
+            ),
             "expected a DNS hostname for TLS verification" => (
                 "請指定用於 TLS 驗證的 DNS 主機名稱",
                 "请指定用于 TLS 验证的 DNS 主机名",
