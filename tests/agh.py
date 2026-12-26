@@ -210,7 +210,7 @@ def exercise(root, core, agh, openssl):
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 
 
-def cache_checks(root, core, agh, openssl, *, stacked):
+def cache_checks(root, core, agh, openssl, *, stacked, schema=35):
     """Distinguish AGH hits, MosDNS hits, and upstream refreshes."""
     local_ctx, lca = make_identity(root, openssl, "local.test")
     remote_ctx, rca = make_identity(root, openssl)
@@ -228,7 +228,7 @@ def cache_checks(root, core, agh, openssl, *, stacked):
         remote.records[ddns, 1] = (0, 60, [remote.ip])
         opts = dict(ddns_domains=[ddns], ddns_ttl=2, cache_entries=128 if stacked else 0)
         with start(root, core, trusted, local, remote, relay, True, "resolver.test", opts) as backend:
-            port = clients.enter_context(frontend(root, agh, backend, cache=True))
+            port = clients.enter_context(frontend(root, agh, backend, cache=True, schema=schema))
 
             def check(tcp, kind, value, *, hit, ttl=60, owner=name, code=0):
                 sent = udp_sent()

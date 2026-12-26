@@ -96,6 +96,24 @@ The report contains the peak number of entries per category and distinct source 
 
 Connection tracking is a sample of retained flows. It can miss untracked or short-lived traffic and clients behind NAT. A loopback source does not identify a particular process. A wildcard listener may still have clients outside the sample window. Check representative usage periods, client configurations, firewall and forwarding rules before changing the binding. Do not enable tracking or change kernel settings to run this tool.
 
+## Public proxy checks
+
+Use an independent, unprivileged candidate on unused loopback ports, with cache disabled and no client traffic. Use only approved public sample names. Keep the configured SOCKS5 endpoint and numeric DoH dial addresses, verify TLS, and check the rendered policy before starting. Compare each remote resolver alone and both in parallel. Use the candidate PID for connection samples. Report only counts, timing and error categories. A connected proxy alone cannot establish egress.
+
+For the Cloudflare route, compare the client IP returned by a CHAOS TXT query for `whoami.cloudflare.` through the candidate with the `ip` field of an HTTPS `/cdn-cgi/trace` response obtained through the same SOCKS5 hop, pinned to the same endpoint and TLS name. Keep addresses in memory only. Record whether both were valid and equal. Treat missing IPs as inconclusive. This does not prove another provider uses the same exit.
+
+For stability, alternate A and AAAA queries for `example.org` and `example.com` over UDP and TCP. Separate first requests from immediate retries and those following idle intervals. Compare results with the same endpoint after idle and inspect the candidate's own established connections. Count SERVFAIL and timeouts even if later rounds succeed. Keep load trials on offline fixtures.
+
+## Isolated cache and TTL trials
+
+[The bounded trial](../tests/cache_load.py) requires a private Linux network namespace with only loopback, disposable storage, a verified CLI in `target/debug/kokorobox-dns` and absolute paths to already verified binaries. The script has no option for a production DNS target. Use schema 33 with the tested v0.107.72 fixture or 35 with the pinned v1.0.3 fixture. Do not run this against live configuration or expose its temporary listeners.
+
+```sh
+python3 -B tests/cache_load.py --core "$MOSDNS" --agh "$AGH" --openssl "$OPENSSL" --schema 33 --expiry
+```
+
+The trial uses distinct synthetic A and AAAA answers over UDP and TCP. It counts upstream requests and isolated UDP datagrams, verifies address and TTL on every reply, then checks expiration, DDNS cache bypass and proxy loss. The optional expiry phase separates frontend-only caching from the two-layer cache, including NXDOMAIN, NODATA and backend outage. The workload is bounded at eight client workers. It measures short batches including client overhead, not sustained throughput or maximum production capacity.
+
 ## Development rehearsal
 
 The development CLI ran with a separate instance of the installed MosDNS v5.3.4. Only the test processes used the candidate policy. No front-end traffic was redirected.
