@@ -29,6 +29,8 @@
   <nav aria-label="工作區">
     <button data-view="filters" aria-pressed="true">廣告過濾</button>
     <button data-view="routing" aria-pressed="false">分流與代理</button>
+    <button data-view="records" aria-pressed="false">本地紀錄</button>
+    <button data-view="resolution" aria-pressed="false">解析策略</button>
     <button data-view="history" aria-pressed="false">查詢紀錄</button>
   </nav>
   <section id="filters">
@@ -72,6 +74,67 @@
         <p>依 CLI 實際狀態填寫。關閉代理將明確改用直連加密上游。</p>
         <p>每行一個網域後綴，請勿加入重疊項目。</p>
       </aside>
+    </div>
+  </section>
+  <section id="records" hidden>
+    <h1>本地紀錄</h1>
+    <div class="fields">
+      <div>
+        <label for="hosts">固定解析 · Hosts</label>
+        <p>每行填寫完整主機名，再以空格分隔一個或多個 IP。</p>
+        <textarea id="hosts" rows="5" spellcheck="false" placeholder="nas.home.arpa 192.168.1.10 fd00::10"></textarea>
+      </div>
+      <div>
+        <label for="ptr">反向解析 · PTR</label>
+        <p>每行填寫一個 IP 和主機名。未列出的反查將被拒絕。</p>
+        <textarea id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>
+      </div>
+      <div>
+        <label for="redirects">網域重新導向</label>
+        <p>每行填寫來源與目標。涉及私有網域時，目標須有固定解析。</p>
+        <textarea id="redirects" rows="4" spellcheck="false" placeholder="files.home.arpa nas.home.arpa"></textarea>
+      </div>
+      <div>
+        <label for="private_domains">其他私有網域</label>
+        <p>每行一個後綴，未定義的名稱不送往上游。已包含 home.arpa 和 local。</p>
+        <textarea id="private_domains" rows="4" spellcheck="false" placeholder="office.internal"></textarea>
+      </div>
+    </div>
+  </section>
+  <section id="resolution" hidden>
+    <h1>解析策略</h1>
+    <div class="fields">
+      <div>
+        <label for="gray_domains">灰名單網域</label>
+        <p>每行一個後綴，A／AAAA 先查本地上游。需要隱藏的網域請放在境外分流。</p>
+        <textarea id="gray_domains" rows="3" spellcheck="false" placeholder="cdn.example"></textarea>
+      </div>
+      <div>
+        <label for="local_ips">灰名單可接受的本地 IP</label>
+        <p>使用灰名單時必填。每行填一個 IP 或 CIDR，清單外的回應會向境外重查。</p>
+        <textarea id="local_ips" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
+      </div>
+      <div>
+        <label for="remote_ips">灰名單優先境外 IP</label>
+        <p>僅用於灰名單。命中任一位址會向境外重查。</p>
+        <textarea id="remote_ips" rows="3" spellcheck="false" placeholder="198.51.100.0/24"></textarea>
+      </div>
+      <div>
+        <label for="deny_ips">拒絕的回應 IP</label>
+        <p>所有上游適用。每行填一個 IP 或 CIDR。</p>
+        <textarea id="deny_ips" rows="3" spellcheck="false" placeholder="203.0.113.8"></textarea>
+      </div>
+      <div>
+        <label for="ddns_domains">動態 DNS 網域</label>
+        <p>每行一個後綴，略過快取。指定網域時須一併設定 TTL 上限。</p>
+        <textarea id="ddns_domains" rows="3" spellcheck="false" placeholder="dynamic.example"></textarea>
+      </div>
+      <div>
+        <label for="ddns_ttl">動態 DNS 的 TTL 上限（秒）</label>
+        <input id="ddns_ttl" inputmode="numeric" placeholder="1–3600">
+        <label for="cache_entries">每條路徑的快取筆數</label>
+        <input id="cache_entries" inputmode="numeric" placeholder="上限 1000000，留白或 0 停用">
+      </div>
     </div>
   </section>
   <section id="history" hidden>

@@ -18,6 +18,11 @@ async function api(name, body = {}) {
 function updateCount() {
   el("count").textContent = el("rules").value.split("\n").filter(x => x.trim()).length + " 個非空白行";
 }
+const lists = {
+  records: ["hosts", "ptr", "redirects", "private_domains"],
+  resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
+};
+const numbers = ["cache_entries", "ddns_ttl"];
 function fill() {
   const v = data.settings, f = v.filter || {};
   el("endpoint").textContent = "127.0.0.1:" + data.port;
@@ -33,6 +38,10 @@ function fill() {
     el(k).value = v[k + "_domains"].join("\n");
     el(k + "Name").textContent = data.servers[i];
   }
+  for (const [group, keys] of Object.entries(lists)) {
+    for (const key of keys) el(key).value = (v[group]?.[key] || []).join("\n");
+  }
+  for (const key of numbers) el(key).value = String(v.resolution?.[key] ?? "");
   el("hint").textContent = data.logs ? "按重新整理讀取日誌。" : "未指定日誌來源。";
   el("refresh").disabled = !data.logs;
   el("version").textContent = data.revision ? "本次版本 " + data.revision : "初始政策";
@@ -40,12 +49,30 @@ function fill() {
 }
 function settings() {
   const names = k => el(k).value.split("\n").map(x => x.trim()).filter(Boolean);
-  return {
+  const next = {
     filter: {enabled: el("enabled").checked, rules: el("rules").value.split("\n"), response: el("response").value},
     default: el("fallback").value, local_domains: names("local"), remote_domains: names("remote"),
     remote_path: el("proxy").checked ? {socks5: el("address").value.trim()} : "direct",
     query_log: el("querylog").checked
   };
+  for (const [group, keys] of Object.entries(lists)) {
+    const values = {...data.settings[group]};
+    for (const key of keys) {
+      // Preserve original spacing in unchanged records and omit unused defaults.
+      if (el(key).value !== (values[key] || []).join("\n")) values[key] = names(key);
+    }
+    if (group === "resolution") {
+      for (const key of numbers) {
+        const text = el(key).value.trim();
+        if (text === String(values[key] ?? "")) continue;
+        if (text && !/^\d+$/.test(text)) throw Error("快取筆數及 TTL 請填寫整數。");
+        if (text && !Number.isSafeInteger(Number(text))) throw Error("數值超出範圍。");
+        values[key] = text ? Number(text) : null;
+      }
+    }
+    if (Object.keys(values).length) next[group] = values;
+  }
+  return next;
 }
 el("login").onsubmit = async e => {
   e.preventDefault();
@@ -86,9 +113,9 @@ el("file").onchange = async () => {
 el("reset").onclick = () => { fill(); note("已還原至最近儲存的政策。"); };
 for (const action of ["preview", "save"]) {
   el(action).onclick = async () => {
-    const next = settings();
     el("preview").disabled = el("save").disabled = true;
     try {
+      const next = settings();
       const result = await api(action, {revision:data.revision, settings:next});
       const summary = "封鎖 " + (result.counts.deny || 0) + "，例外 " + (result.counts.allow || 0);
       if (result.folder) {

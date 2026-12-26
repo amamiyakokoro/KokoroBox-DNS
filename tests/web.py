@@ -103,12 +103,54 @@ class WebTest(unittest.TestCase):
         session = {"origin":self.origin,"token":self.editor.token}
         subprocess.run(["node", ROOT / "tests/ui.mjs"], check=True, timeout=12,
                        input=json.dumps(session).encode())
-        self.assertEqual(self.editor.revision,1)
+        self.assertEqual(self.editor.revision,4)
         self.assertEqual(self.editor.policy["remote_path"], {"socks5":"127.0.0.1:17890"})
 
+    def test_local_records_and_resolution_partial_updates(self):
+        settings = {
+            "records": {"hosts": ["nas.home.arpa 192.168.1.10"],
+                        "private_domains": ["office.internal"]},
+            "resolution": {"cache_entries": 400, "deny_ips": ["203.0.113.8"],
+                           "ddns_domains": ["dynamic.example"], "ddns_ttl": 60},
+        }
+        status, _, raw = self.request("/api/save", {"revision": 0, "settings": settings})
+        self.assertEqual(status, 200, raw)
+        initial = self.drafts / json.loads(raw)["folder"] / "policy.json"
+        patch = {"records": {"ptr": ["192.168.1.10 nas.home.arpa"]},
+                 "resolution": {"cache_entries": 250}}
+        body = {"revision": 1, "settings": patch}
+        status, _, raw = self.request("/api/preview", body)
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(self.editor.policy["resolution"]["cache_entries"], 400)
+        status, _, raw = self.request("/api/save", body)
+        self.assertEqual(status, 200, raw)
+        folder = self.drafts / json.loads(raw)["folder"]
+        saved = json.loads((folder / "policy.json").read_bytes())
+        state = json.loads(self.request("/api/state")[2])["settings"]
+        for group in settings:
+            self.assertEqual(state[group], {**settings[group], **patch[group]})
+            self.assertEqual(saved[group], state[group])
+            self.assertEqual(json.loads(initial.read_bytes())[group], settings[group])
+        tags = {p["tag"] for p in json.loads((folder / "mosdns.json").read_bytes())["plugins"]}
+        self.assertTrue({"static_hosts", "static_ptr", "unsafe_ips", "local_cache"} <= tags)
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_reject_unknown_and_unsafe_policy_options(self):
+        for invalid in [{"records": None}, {"resolution": []}, {"records": {"file": "../target"}},
+                        {"records": {"hosts": ["bad.test 192.0.2.1\nexec"]}},
+                        {"resolution": {"deny_ips": ["192.0.2.1/24"]}},
+                        {"resolution": {"cache_entries": -1}},
+                        {"resolution": {"ddns_ttl": 10}},
+                        {"resolution": {"gray_domains": ["cdn.example"]}},
+                        {"resolution": {"rules_path": "/tmp/inject"}}]:
+            body = {"revision": 0, "settings": invalid}
+            self.assertEqual(self.request("/api/save", body)[0], 400, invalid)
+        self.assertEqual(self.editor.revision, 0)
+        self.assertFalse(list(self.drafts.iterdir()))
+
     def test_duplicate_headers(self):
-        for field in ["Host", "Origin", "Authorization", "Content-Length"]:
-            h = {"Host":self.origin[7:], **self.headers, "Content-Length":"2"}
+        for field in ["Host", "Origin", "Authorization", "Content-Length", "Sec-Fetch-Site"]:
+            h = {"Host":self.origin[7:], **self.headers, "Content-Length":"2", "Sec-Fetch-Site":"same-origin"}
             headers = "".join(f"{k}: {v}\r\n" for k,v in h.items())
             raw = f"POST /api/state HTTP/1.1\r\n{headers}{field}: {h[field]}\r\n\r\n{{}}"
             with socket.socket() as s:

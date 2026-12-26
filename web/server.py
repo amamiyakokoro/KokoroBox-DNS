@@ -17,7 +17,8 @@ import threading
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
-FIELDS = {"filter", "query_log", "remote_path", "default", "local_domains", "remote_domains"}
+GROUPS = ("records", "resolution")
+FIELDS = {"filter", "query_log", "remote_path", "default", "local_domains", "remote_domains", *GROUPS}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
@@ -118,6 +119,18 @@ class Editor:
             if not isinstance(settings, dict) or not set(settings) <= FIELDS:
                 raise ValueError("unsupported fields")
             candidate = {**self.policy, **settings}
+            # A partial section edit must not remove unedited records or IP guards.
+            # Clearing a number explicitly restores the Rust default.
+            for group in GROUPS:
+                if group not in settings:
+                    continue
+                if not isinstance(settings[group], dict):
+                    raise ValueError(f"{group} must be an object")
+                candidate[group] = {**self.policy.get(group, {}), **settings[group]}
+                if group == "resolution":
+                    for key in ("ddns_ttl", "cache_entries"):
+                        if key in settings[group] and settings[group][key] is None:
+                            candidate[group].pop(key)
             payload = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
             if len(payload) > LIMIT:
                 raise ValueError("policy too large")
@@ -169,10 +182,10 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self, post=False):
         host = f"127.0.0.1:{self.server.server_port}"
         origins = self.headers.get_all("Origin", [])
+        sites = self.headers.get_all("Sec-Fetch-Site", [])
         return (self.headers.get_all("Host") == [host]
                 and (origins == ["http://" + host] or (not post and not origins))
-                and self.headers.get("Sec-Fetch-Site", "same-origin") in
-                (("same-origin",) if post else ("same-origin", "none")))
+                and (not sites or sites == ["same-origin"] or (not post and sites == ["none"])))
 
     def do_GET(self):
         if not self.allowed():

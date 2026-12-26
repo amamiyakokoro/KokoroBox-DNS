@@ -1,6 +1,6 @@
 # <img src="web/icon.png" alt="" width="40" height="40"> KokoroBox DNS
 
-Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。
+面向 Linux 無頭環境的獨立 DNS 服務。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。各階段的完成條件與缺口見 [開發路線圖](ROADMAP.md)。
 
 **驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。受信任 DoT 上游的端到端成功轉發與 Linux 整合仍待驗證。請先在隔離環境驗證，不要直接取代現有 DNS。
 
@@ -157,7 +157,7 @@ python3 -B web/server.py examples/policy.json --bin "$PWD/target/debug/kokorobox
 ```
 
 - 只綁定 `127.0.0.1`，預設隨機埠，可用 `--port 18080` 指定高埠。用終端顯示的完整 IP 網址開啟，將當次管理金鑰填入解鎖頁。金鑰不放網址、Cookie 或瀏覽器儲存空間。鎖定只清除目前頁面的工作階段，停止並重新啟動管理程式才會輪換金鑰。不要分享終端輸出。
-- 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。
+- 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。「本地紀錄」和「解析策略」可編輯上述 `records` 和 `resolution` 全部欄位。灰名單與 IP 每行一項。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。
 - 只有啟動時指定 `--log /absolute/path/to/private.log` 才能手動讀取查詢。讀取最多尾端 512 KiB，顯示最近 500 筆，不傳出原始錯誤或獨立客戶端 IP 欄位。網域及時間本身仍屬敏感資料。Web 不提供任意檔案瀏覽、日誌路徑修改、私鑰讀取或服務命令。
 - HTTP 僅適用同機受信任環境，不要轉發至 LAN、公開網路或共用反向代理。靜態頁面不包含政策，所有資料及儲存 API 只接受同源 JSON POST、精確 Host 與 Origin、當次 Bearer 金鑰，不允許 CORS。即使在回環，其他本機程序仍可連線，非瀏覽器客戶端可以偽造標頭。此設計仰賴金鑰保密，不防同帳戶惡意程式、終端側錄、惡意瀏覽器外掛或資源耗盡。無多人權限控管或自動逾時。[Python http.server](https://docs.python.org/3/library/http.server.html) 適合此處的本機測試，不應作公開管理伺服器。
 
