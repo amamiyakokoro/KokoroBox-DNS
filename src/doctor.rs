@@ -1,0 +1,172 @@
+//! Probe only the built-in localhost records. No system resolver or external name.
+use serde_json::{json, Value};
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
+use std::time::{Duration, Instant};
+
+const TIMEOUT: Duration = Duration::from_secs(2);
+const NAME: &[u8] = b"\x09localhost\0";
+
+fn question(id: u16, kind: u16) -> Vec<u8> {
+    let mut packet = id.to_be_bytes().to_vec();
+    packet.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]); // RD, one question
+    packet.extend_from_slice(NAME);
+    packet.extend_from_slice(&kind.to_be_bytes());
+    packet.extend_from_slice(&1u16.to_be_bytes()); // IN
+    packet
+}
+
+// These single-question responses have one owner name, either literal or
+// compressed to the question at offset 12. Never chase arbitrary pointers.
+fn valid_reply(query: &[u8], packet: &[u8], expected: &[u8]) -> bool {
+    if packet.len() < query.len()
+        || packet[..2] != query[..2]
+        || packet[2] & 0xfb != 0x81 // response, standard opcode, not truncated, RD
+        || packet[3] & 0x4f != 0 // reserved bit clear, NOERROR
+        || packet[4..12] != [0, 1, 0, 1, 0, 0, 0, 0]
+        || !packet[12..query.len()].eq_ignore_ascii_case(&query[12..])
+    {
+        return false;
+    }
+    let rr = &packet[query.len()..];
+    let fields = if let Some(rest) = rr.strip_prefix(&[0xc0, 0x0c]) {
+        rest
+    } else if rr.len() >= NAME.len() && rr[..NAME.len()].eq_ignore_ascii_case(NAME) {
+        &rr[NAME.len()..]
+    } else {
+        return false;
+    };
+    fields.len() == 10 + expected.len()
+        && fields[..4] == query[query.len() - 4..] // same type and class
+        && fields[8..10] == (expected.len() as u16).to_be_bytes()
+        && &fields[10..] == expected
+}
+
+fn exchange(addr: SocketAddr, tcp: bool, query: &[u8]) -> io::Result<Vec<u8>> {
+    if !tcp {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+        socket.connect(addr)?;
+        socket.set_read_timeout(Some(TIMEOUT))?;
+        socket.set_write_timeout(Some(TIMEOUT))?;
+        socket.send(query)?;
+        let mut buf = [0; 513]; // one extra byte ensures oversized datagrams fail validation
+        let n = socket.recv(&mut buf)?;
+        return Ok(buf[..n].to_vec());
+    }
+    let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT)?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    stream.write_all(&[&(query.len() as u16).to_be_bytes()[..], query].concat())?;
+    let deadline = Instant::now() + TIMEOUT;
+    let mut read = |mut buf: &mut [u8]| -> io::Result<()> {
+        while !buf.is_empty() {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .ok_or(io::ErrorKind::TimedOut)?;
+            stream.set_read_timeout(Some(left))?;
+            let n = stream.read(buf)?;
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            buf = &mut buf[n..];
+        }
+        Ok(())
+    };
+    let mut size = [0; 2];
+    read(&mut size)?;
+    let len = u16::from_be_bytes(size) as usize;
+    if !(12..=512).contains(&len) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut packet = vec![0; len];
+    read(&mut packet)?;
+    Ok(packet)
+}
+
+pub fn probe(port: u16) -> Result<Value, String> {
+    if port < 1024 {
+        return Err("expected an unprivileged DNS port".into());
+    }
+    let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut checks = Vec::new();
+    let ids = RandomState::new();
+    let v4 = Ipv4Addr::LOCALHOST.octets();
+    let v6 = Ipv6Addr::LOCALHOST.octets();
+    for transport in ["udp", "tcp"] {
+        for (kind, qtype, expected, answer) in [
+            (1, "A", v4.as_slice(), IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            (28, "AAAA", v6.as_slice(), IpAddr::V6(Ipv6Addr::LOCALHOST)),
+        ] {
+            let query = question(ids.hash_one((transport, kind)) as u16, kind);
+            let response = exchange(listen, transport == "tcp", &query)
+                .map_err(|e| format!("{listen} {transport} localhost {qtype}: {e}"))?;
+            if !valid_reply(&query, &response, expected) {
+                return Err(format!(
+                    "{listen} {transport} localhost {qtype}: invalid reply"
+                ));
+            }
+            checks.push(json!({"transport":transport,"qtype":qtype,"answer":answer}));
+        }
+    }
+    Ok(json!({"ok":true,"listen":listen,"checks":checks}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(q: &[u8], name: &[u8], ip: &[u8]) -> Vec<u8> {
+        let mut r = q.to_vec();
+        r[2] = 0x81;
+        r[3] = 0x80;
+        r[7] = 1;
+        r.extend_from_slice(name);
+        r.extend_from_slice(&q[q.len() - 4..]);
+        r.extend_from_slice(&[0, 0, 0, 30, 0, ip.len() as u8]);
+        r.extend_from_slice(ip);
+        r
+    }
+
+    #[test]
+    fn accepts_only_expected_localhost_answer() {
+        for (kind, ip) in [
+            (1, &Ipv4Addr::LOCALHOST.octets()[..]),
+            (28, &Ipv6Addr::LOCALHOST.octets()[..]),
+        ] {
+            let q = question(122, kind);
+            for name in [NAME, &b"\xc0\x0c"[..], &b"\x09LOCALHOST\0"[..]] {
+                let r = reply(&q, name, ip);
+                assert!(valid_reply(&q, &r, ip));
+                for i in 0..r.len() {
+                    assert!(!valid_reply(&q, &r[..i], ip));
+                }
+                let offset = q.len() + name.len();
+                for i in [
+                    0,
+                    2,
+                    3,
+                    5,
+                    7,
+                    9,
+                    11,
+                    14,
+                    24,
+                    26,
+                    q.len(),
+                    offset + 1,
+                    offset + 3,
+                    offset + 9,
+                    r.len() - 1,
+                ] {
+                    let mut bad = r.clone();
+                    bad[i] ^= 2;
+                    assert!(!valid_reply(&q, &bad, ip), "offset {i}");
+                }
+                let mut extra = r;
+                extra.push(0);
+                assert!(!valid_reply(&q, &extra, ip));
+            }
+        }
+        assert!(probe(53).is_err());
+    }
+}

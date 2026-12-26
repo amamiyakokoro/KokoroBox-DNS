@@ -299,6 +299,10 @@ def exercise(folder, args, local, remote):
 
     with running(args.core or mock, policy, config, env) as proc:
         ready(proc)
+        if not args.core:
+            # A responsive port with the wrong A record is not healthy.
+            assert b"invalid reply" in expect_failure("doctor", policy)
+            assert b"kokorobox-dns doctor" in expect_failure("doctor", policy, "--proxy", "off")
         if args.client_tls:
             exercise_clients(args.openssl, tls, False, attempts)
         for tcp in [False, True]:

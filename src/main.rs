@@ -1,4 +1,5 @@
 mod client_tls;
+mod doctor;
 mod filter;
 mod policy;
 mod proxy;
@@ -15,22 +16,28 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "kokorobox-dns check POLICY.json [CONFIG.json]
+kokorobox-dns doctor POLICY.json
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns
 
-Append --proxy on|off|IP:PORT to override the remote route only.
+For check, render and run, append --proxy on|off|IP:PORT to override the remote route only.
 on reads kokorobox status --json from stdin. off selects direct TLS.
 Use the same override when rendering, checking and running.
 
 render creates a new file. check is offline. run checks both files, then
 replaces this process with the explicitly supplied MosDNS v5 executable.";
 
-fn compile(policy: &str, via: Option<RemotePath>) -> Result<Vec<u8>, String> {
+fn load_policy(policy: &str, via: Option<RemotePath>) -> Result<Policy, String> {
     let bytes = fs::read(policy).map_err(|e| format!("read policy: {e}"))?;
     let mut policy: Policy = serde_json::from_slice(&bytes).map_err(|e| format!("policy: {e}"))?;
     if let Some(path) = via {
         policy.remote_path = path;
     }
+    Ok(policy)
+}
+
+fn compile(policy: &str, via: Option<RemotePath>) -> Result<Vec<u8>, String> {
+    let policy = load_policy(policy, via)?;
     let output = policy.compile()?;
     if let Some(tls) = &policy.client_tls {
         tls.check_files()?;
@@ -86,11 +93,24 @@ fn write_config(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
 
 fn execute(args: &[String]) -> Result<(), String> {
     let (args, via) = match args {
-        [rest @ .., flag, value] if flag == "--proxy" => (rest, Some(proxy::parse(value)?)),
+        [rest @ .., flag, value]
+            if flag == "--proxy"
+                && matches!(
+                    rest.first().map(String::as_str),
+                    Some("check" | "render" | "run")
+                ) =>
+        {
+            (rest, Some(proxy::parse(value)?))
+        }
         _ => (args, None),
     };
     match args {
         [flag] if flag == "--help" || flag == "-h" => println!("{USAGE}"),
+        [cmd, policy] if cmd == "doctor" && via.is_none() => {
+            let policy = load_policy(policy, None)?;
+            policy.compile()?;
+            println!("{}", doctor::probe(policy.listen_port)?);
+        }
         [cmd, policy] if cmd == "check" => {
             compile(policy, via)?;
             println!("OK: policy (offline)");

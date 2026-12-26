@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
-    listen_port: u16,
+    pub listen_port: u16,
     filter: Option<crate::filter::Filter>,
     #[serde(default)]
     query_log: bool,
