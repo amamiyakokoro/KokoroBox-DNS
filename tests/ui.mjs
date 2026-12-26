@@ -194,7 +194,62 @@ assert(get("comparison").hidden);
 await get("preview").onclick();
 assert.match(get("notice").textContent, /離線檢查通過，未儲存/);
 assert(!("filter" in await current()));
-rules.value = annotated.join("\n");
+const undo = get("undoImport");
+assert.equal(undo.hidden, false);
+get("response").value = "refused";
+await upload(file, "updateFile"); // failed digest must leave the last undo usable
+assert.match(importStatus(), /不符/);
+undo.onclick();
+assert.equal(rules.value, priorRules.replace("old.example", await file.text()));
+assert.equal(get("response").value, "refused");
+assert(undo.hidden && get("comparison").hidden);
+assert.equal(importStatus(), "");
+undo.onclick();
+assert.equal(rules.value, priorRules.replace("old.example", await file.text()));
+await upload(verified, "updateFile");
+assert.equal(rules.value, updated);
+await get("preview").onclick();
+assert(!get("comparison").hidden);
+undo.onclick();
+assert(get("comparison").hidden);
+assert.match(get("notice").textContent, /已復原/);
+
+// Drop stale snapshots on input, even if the field is edited back. Also
+// guard against a changed value that did not dispatch an input event.
+for (const sendInput of [false, true]) {
+  rules.value = priorRules;
+  await upload(verified, "updateFile");
+  assert(!undo.hidden);
+  rules.value += "\nmanual-change.example";
+  if (sendInput) {
+    rules.oninput();
+    assert(undo.hidden);
+    assert.equal(importStatus(), "");
+  }
+  undo.onclick();
+  assert(undo.hidden && rules.value.endsWith("manual-change.example"));
+  if (!sendInput) assert.match(get("notice").textContent, /無法復原/);
+  await upload(verified, "updateFile"); // identical block, preserve the edit without adding an undo
+  assert(undo.hidden && rules.value.endsWith("manual-change.example"));
+  assert.match(get("notice").textContent, /來源內容相同/);
+}
+get("reset").onclick();
+await upload(file);
+assert(!undo.hidden);
+get("reset").onclick();
+assert(undo.hidden && !rules.value);
+get("enabled").checked = true;
+await upload(new Blob(["||broken.example"]));
+await get("save").onclick();
+assert.match(get("notice").textContent, /過濾規則/);
+assert(!undo.hidden);
+undo.onclick();
+assert.equal(rules.value, "");
+assert.equal(get("count").textContent, "0 個非空白行");
+get("sourceId").value = source;
+get("expectedHash").value = hash;
+await upload(verified);
+assert(!undo.hidden);
 await get("preview").onclick();
 assert.match(get("notice").textContent, /封鎖 1，例外 1.*過濾規則 \+4\/−0/);
 assert(!get("notice").textContent.includes(source));
@@ -209,6 +264,7 @@ await get("save").onclick();
 assert.match(get("notice").textContent, /已儲存草稿.*未套用.*境外代理/);
 assert.doesNotMatch(get("notice").textContent, /example|17890/);
 assert.match(get("after").textContent, /已儲存草稿/);
+assert(undo.hidden);
 const saved = digest("after");
 await get("preview").onclick();
 assert.equal(digest("before"), saved);
@@ -300,6 +356,10 @@ assert.equal(get("rows").children.length, 0);
 
 // Finish a simulated slow file read after locking and unlocking. The old
 // import must not append rules or overwrite the new page's status.
+get("sourceId").value = "";
+get("expectedHash").value = "";
+await upload(file);
+assert(!undo.hidden);
 let release;
 const delayed = new Promise(resolve => { release = resolve; });
 get("file").files = [{size: file.size, arrayBuffer: () => delayed}];
@@ -307,6 +367,7 @@ const importing = get("file").onchange();
 assert(get("workspace").inert);
 get("logout").onclick();
 assert(get("workspace").hidden);
+assert(undo.hidden);
 assert.equal(get("search").value, "");
 assert.equal(get("rules").value, "");
 assert.equal(get("enabled").checked, false);
@@ -316,6 +377,8 @@ const restored = get("rules").value;
 assert(restored);
 release(await file.arrayBuffer());
 await importing;
+assert(undo.hidden);
+undo.onclick();
 assert.equal(get("rules").value, restored);
 assert.equal(get("importStatus").textContent, "");
 assert.equal(get("notice").textContent, "");

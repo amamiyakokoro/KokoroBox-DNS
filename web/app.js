@@ -30,6 +30,7 @@ const lists = {
 };
 const numbers = ["cache_entries", "ddns_ttl"];
 function fill() {
+  forgetImport();
   const v = data.settings, f = v.filter || {};
   el("endpoint").textContent = "127.0.0.1:" + data.port;
   el("enabled").checked = f.enabled === true;
@@ -111,6 +112,7 @@ el("login").onsubmit = async e => {
 function lock() {
   ++generation;
   token = "";
+  forgetImport();
   data = undefined;
   recent = [];
   el("workspace").hidden = el("logout").hidden = true;
@@ -142,7 +144,30 @@ document.querySelectorAll("nav button").forEach(button => {
   };
 });
 el("proxy").onchange = () => { el("address").disabled = !el("proxy").checked; };
-el("rules").oninput = updateCount;
+// Keep just one unsaved change in this document. An undo touches only rules.
+let lastImport;
+function forgetImport() {
+  lastImport = undefined;
+  el("undoImport").hidden = true;
+}
+el("rules").oninput = () => {
+  forgetImport();
+  el("importStatus").textContent = "";
+  updateCount();
+};
+el("undoImport").onclick = () => {
+  if (!lastImport || el("workspace").inert) return;
+  const {before, after} = lastImport;
+  forgetImport();
+  el("importStatus").textContent = "";
+  if (el("rules").value !== after) {
+    note(t("規則已變更，無法復原匯入。"), true);
+    return;
+  }
+  el("rules").value = before;
+  updateCount();
+  note(t("已復原上次匯入，請重新檢查差異。"));
+};
 el("upload").onclick = () => el("file").click();
 el("updateSource").onclick = () => el("updateFile").click();
 el("file").onchange = () => importList(el("file"), false);
@@ -227,11 +252,18 @@ async function importList(input, update) {
     // Check the original bytes before BOM removal and textarea line normalization.
     const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes).replace(/\r\n?/g, "\n");
     if (session !== generation) return;
-    el("rules").value = mergeList(el("rules").value, source, expected, text, update);
+    const before = el("rules").value;
+    const after = mergeList(before, source, expected, text, update);
+    if (before !== after) {
+      el("rules").value = after;
+      lastImport = {before, after};
+      el("undoImport").hidden = false;
+    }
     updateCount();
     status.textContent = expected ? t("最近匯入的原始檔 SHA-256 相符，來源真偽未驗證。")
                                   : t("最近匯入的清單未驗證，未提供預期 SHA-256。");
-    note(update ? t("已更新草稿中的來源，請檢查差異。") : t("清單已附加至草稿，請檢查差異。"));
+    if (before === after) note(t("來源內容相同，草稿未變更。"));
+    else note(update ? t("已更新草稿中的來源，請檢查差異。") : t("清單已附加至草稿，請檢查差異。"));
   } catch (e) {
     if (session !== generation) return;
     status.textContent = e.name === "Error" ? e.message : t("無法讀取或核對 UTF-8 清單，未匯入。");
@@ -276,6 +308,7 @@ for (const action of ["preview", "save"]) {
       const result = await api(action, {revision:data.revision, settings:next});
       if (session !== generation) return;
       if (result.folder) {
+        forgetImport();
         data.settings = next;
         data.revision = result.revision;
         el("version").textContent = t("草稿 {0}", data.revision);

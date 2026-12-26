@@ -164,6 +164,10 @@ def check_languages(tab, editor, tmp):
         assert tab.js("document.documentElement.lang") == lang
         assert tab.js("document.title").endswith(title) and tab.text("save") == submit
         login(tab, editor)
+        tab.click("#filters summary")
+        buttons = {"en": ("Choose file to update source", "Undo last import"),
+                   "zh-Hans": ("选择文件更新来源", "撤销上次导入"), "zh-Hant": ("選取檔案更新來源", "復原上次匯入")}
+        assert (tab.text("updateSource"), tab.text("undoImport")) == buttons[lang]
         check_layout(tab)
         tab.fill("expectedHash", "a" * 64)
         root = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
@@ -240,6 +244,7 @@ def check_import(tab, tmp, editor):
     tab.fill("rules", "")
     old = b"obsolete.example"
     upload(old, hashlib.sha256(old).hexdigest(), "相符")
+    original = tab.js("document.getElementById('rules').value")
     upload(raw, digest, "已存在", reject=True)
     upload(raw, "", "提供新檔", replace=True, reject=True)
     upload(raw, "0" * 64, "不符", replace=True, reject=True)
@@ -258,15 +263,30 @@ def check_import(tab, tmp, editor):
     assert editor.revision == 0 and not list(editor.workspace.iterdir())
     tab.click("#hashes")
     check_layout(tab)
+    assert tab.js("!!lastImport && !document.getElementById('undoImport').hidden")
+    tab.click("#undoImport")
+    assert tab.js("document.getElementById('rules').value") == original
+    assert tab.js("!lastImport && document.getElementById('comparison').hidden"
+                  " && document.getElementById('undoImport').hidden && document.getElementById('enabled').checked")
+    assert editor.revision == 0 and not tab.text("importStatus")
+    upload(raw, digest, "相符", replace=True)
+    tab.js("document.getElementById('rules').focus()")
+    tab.call("Input.insertText", text="manual.example")
+    assert tab.js("!lastImport && document.getElementById('undoImport').hidden")
+    tab.fill("rules", original)
+    upload(raw, digest, "相符", replace=True)
     tab.click("#save")
     tab.wait("document.getElementById('notice').textContent.includes('未套用')")
     assert tab.text("after").endswith(after) and editor.revision == 1
+    assert tab.js("!lastImport && document.getElementById('undoImport').hidden")
     draft, = editor.workspace.iterdir()
     assert json.loads((draft / "policy.json").read_bytes())["filter"]["rules"] == lines
     tab.click("#preview")
     tab.wait("document.getElementById('notice').textContent.includes('沒有差異')")
     assert tab.text("before").endswith(after) and tab.text("after").endswith(after)
-    print("PASS raw SHA-256, missing / invalid / mismatch, byte limits, source update, preview and isolated save")
+    upload(old, hashlib.sha256(old).hexdigest(), "相符", replace=True)
+    assert tab.js("!!lastImport && !localStorage.length && !sessionStorage.length")
+    print("PASS raw SHA-256, byte limits, source update, undo, manual edit, preview and isolated save")
 
 
 class Observed(Handler):
@@ -377,7 +397,7 @@ def check_lock(tab, server, origin, peer):
         const get = id => document.getElementById(id);
         return {
             locked: get('workspace').hidden && !get('login').hidden && get('logout').hidden,
-            empty: !token && !data && recent.length === 0,
+            empty: !token && !data && recent.length === 0 && !lastImport && get('undoImport').hidden,
             forms: [...document.querySelectorAll('input,textarea')].every(e =>
                 e.type === 'checkbox' ? !e.checked : !e.value),
             choices: [...document.querySelectorAll('select')].every(e => !e.selectedIndex),

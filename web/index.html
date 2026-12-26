@@ -52,7 +52,10 @@
           <input id="file" type="file" accept=".txt,text/plain" hidden>
         </div>
         <textarea autocomplete="off" id="rules" rows="13" spellcheck="false" placeholder="||ads.example^"></textarea>
-        <p id="count"></p>
+        <div class="row">
+          <p id="count"></p>
+          <button id="undoImport" hidden>復原上次匯入</button>
+        </div>
         <output id="importStatus" aria-live="polite"></output>
         <details>
           <summary>清單來源更新與 SHA-256 核對</summary>
