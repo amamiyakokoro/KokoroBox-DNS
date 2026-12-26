@@ -28,7 +28,7 @@
     </select>
   </div>
   <h1>開啟管理介面</h1>
-  <label for="secret">輸入啟動終端顯示的管理金鑰</label>
+  <label for="secret">輸入終端或 session.json 的管理金鑰</label>
   <input id="secret" type="password" autocomplete="off" required maxlength="128">
   <button class="primary">解鎖</button>
   <p id="error" role="alert"></p>
@@ -99,6 +99,36 @@
         <p>每行一個網域後綴，請勿加入重疊項目。</p>
       </aside>
     </div>
+    <details id="connection">
+      <summary>DNS 監聽埠與加密上游</summary>
+      <p>只修改草稿。上游使用固定 IP 連線，以伺服器名稱驗證 TLS。</p>
+      <label for="listen_port">回環 DNS 埠</label>
+      <input id="listen_port" autocomplete="off" inputmode="numeric" placeholder="1024–65535">
+      <div class="fields">
+        <div>
+          <h2>本地上游</h2>
+          <label for="local_transport">傳輸協定</label>
+          <select id="local_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+          <label for="local_server_name">TLS 伺服器名稱</label>
+          <input id="local_server_name" autocomplete="off" spellcheck="false">
+          <label for="local_dial_ip">固定 IP</label>
+          <input id="local_dial_ip" autocomplete="off" spellcheck="false">
+          <label for="local_port">上游埠</label>
+          <input id="local_port" autocomplete="off" inputmode="numeric">
+        </div>
+        <div>
+          <h2>境外上游</h2>
+          <label for="remote_transport">傳輸協定</label>
+          <select id="remote_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+          <label for="remote_server_name">TLS 伺服器名稱</label>
+          <input id="remote_server_name" autocomplete="off" spellcheck="false">
+          <label for="remote_dial_ip">固定 IP</label>
+          <input id="remote_dial_ip" autocomplete="off" spellcheck="false">
+          <label for="remote_port">上游埠</label>
+          <input id="remote_port" autocomplete="off" inputmode="numeric">
+        </div>
+      </div>
+    </details>
   </section>
   <section id="records" hidden>
     <h1>本地紀錄</h1>

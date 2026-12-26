@@ -56,6 +56,25 @@ class WebTest(unittest.TestCase):
         finally:
             client.close()
 
+    def test_endpoint_draft_and_listener_isolation(self):
+        settings = {"listen_port": 21553, "local": {"transport":"dot", "port":8853},
+                    "remote":{"dial_ip":"192.0.2.123", "server_name":"alt.example"}}
+        for bad in [{"listen_port":self.port}, {"local":{"port":53}},
+                    {"remote":{"transport":"udp"}}, {"local":{"insecure_skip_verify":True}}]:
+            self.assertEqual(self.request("/api/save", {"revision":0,"settings":bad})[0],400)
+        body = {"revision":0, "settings":settings}
+        preview = json.loads(self.request("/api/preview", body)[2])
+        self.assertNotIn("alt.example", str(preview))
+        self.assertFalse(list(self.drafts.iterdir()))
+        result = json.loads(self.request("/api/save", body)[2])
+        self.assertEqual(preview["diff"], result["diff"])
+        self.assertEqual(len(result["diff"]["changes"]), 5)
+        state = json.loads(self.request("/api/state")[2])
+        self.assertEqual(state["port"], 15353)
+        self.assertEqual(state["settings"]["listen_port"], 21553)
+        self.assertEqual(state["settings"]["remote"]["server_name"], "alt.example")
+        self.assertEqual(self.source.read_bytes(), self.original)
+
     def test_language_is_scoped_and_never_part_of_a_draft(self):
         for language, marker in [("en", "filter line 1"), ("zh-Hant", "過濾規則 #1"), ("zh-Hans", "过滤规则 #1")]:
             kwargs = {"X-KokoroBox-Language": language}

@@ -29,6 +29,12 @@ const lists = {
   resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const numbers = ["cache_entries", "ddns_ttl"];
+const upstreamFields = ["transport", "server_name", "dial_ip", "port"];
+function port(id) {
+  const raw = el(id).value.trim();
+  if (!/^[0-9]{1,5}$/.test(raw)) throw Error(t("埠號必須為整數。"));
+  return Number(raw);
+}
 function fill() {
   forgetImport();
   const v = data.settings, f = v.filter || {};
@@ -44,9 +50,11 @@ function fill() {
   el("address").disabled = !el("proxy").checked;
   el("querylog").checked = v.query_log === true;
   el("ptr_from_hosts").checked = v.records?.ptr_from_hosts === true;
-  for (const [i, k] of ["local", "remote"].entries()) {
+  el("listen_port").value = String(v.listen_port);
+  for (const k of ["local", "remote"]) {
+    for (const field of upstreamFields) el(k + "_" + field).value = String(v[k][field]);
     el(k).value = v[k + "_domains"].join("\n");
-    el(k + "Name").textContent = data.servers[i];
+    el(k + "Name").textContent = v[k].server_name;
   }
   for (const [group, keys] of Object.entries(lists)) {
     for (const key of keys) el(key).value = (v[group]?.[key] || []).join("\n");
@@ -66,6 +74,14 @@ function settings() {
     remote_path: el("proxy").checked ? {socks5: el("address").value.trim()} : "direct",
     query_log: el("querylog").checked
   };
+  next.listen_port = port("listen_port");
+  for (const k of ["local", "remote"]) {
+    next[k] = {};
+    for (const field of upstreamFields) {
+      const id = k + "_" + field;
+      next[k][field] = field === "port" ? port(id) : el(id).value.trim();
+    }
+  }
   for (const [group, keys] of Object.entries(lists)) {
     const values = {...data.settings[group]};
     for (const key of keys) {
@@ -276,6 +292,7 @@ el("workspace").oninput = e => {
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));
 };
 const labels = {
+  listen_port:"回環 DNS 埠", transport:"傳輸協定", server_name:"TLS 伺服器名稱", dial_ip:"固定 IP", port:"上游埠",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
   hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
@@ -285,7 +302,9 @@ const labels = {
 function showDiff(result, base) {
   const {changes, before_sha256:before, after_sha256:after} = result.diff;
   const changed = changes.map(({field, added, removed}) => {
-    const name = t(labels[field.split(".").pop()]);
+    const [section, key] = field.split(".");
+    const prefix = section === "local" ? t("本地上游") : section === "remote" ? t("境外上游") : "";
+    const name = (prefix ? prefix + " · " : "") + t(labels[key || section]);
     if (added === undefined) return name;
     return name + (added || removed ? " +" + added + "/−" + removed : t("（順序調整）"));
   });
@@ -310,6 +329,7 @@ for (const action of ["preview", "save"]) {
       if (result.folder) {
         forgetImport();
         data.settings = next;
+        for (const k of ["local","remote"]) el(k + "Name").textContent = next[k].server_name;
         data.revision = result.revision;
         el("version").textContent = t("草稿 {0}", data.revision);
       }

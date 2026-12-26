@@ -18,7 +18,8 @@ import threading
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
-GROUPS = ("records", "resolution")
+NETWORK = {"listen_port", "local", "remote"}
+GROUPS = ("records", "resolution", "local", "remote")
 # Defaults for editable sections mirror the Rust policy.  Treat remote_path as
 # a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
 DEFAULTS = {
@@ -27,7 +28,7 @@ DEFAULTS = {
     "resolution": {"cache_entries": 0, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": []},
 }
-FIELDS = {"query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
+FIELDS = {*NETWORK, "query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/i18n.js": ("i18n.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
@@ -99,9 +100,12 @@ def check_form(policy):
         raise ValueError("invalid default route")
 
 
-def projection(policy):
+def projection(policy, network=False):
     """Only editable fields, with equivalent unset/empty form values normalized."""
     view = {k: policy[k] for k in FIELDS if k in policy}
+    if not network:  # Preserve the original API fingerprint for older clients.
+        for k in NETWORK:
+            view.pop(k, None)
     view.setdefault("query_log", False)
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
@@ -118,8 +122,8 @@ def fingerprint(view):
     return hashlib.sha256(data).hexdigest()
 
 
-def policy_diff(base, draft):
-    before, after = projection(base), projection(draft)
+def policy_diff(base, draft, network=False):
+    before, after = projection(base, network), projection(draft, network)
     changes = []
 
     def compare(field, old, new):
@@ -134,8 +138,11 @@ def policy_diff(base, draft):
                           removed=sum(-n for n in delta.values() if n < 0))
         changes.append(change)
 
-    for field in sorted(FIELDS):
-        if field in DEFAULTS:
+    for field in sorted(before):
+        if field in ("local", "remote"):
+            for key in sorted(before[field]):
+                compare(f"{field}.{key}", before[field][key], after[field][key])
+        elif field in DEFAULTS:
             for key in DEFAULTS[field]:
                 compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         else:
@@ -154,6 +161,8 @@ class Editor:
             raise ValueError("expected policy object")
         check_form(self.policy)
         self.render("check", policy.absolute())
+        self.initial_port = self.policy["listen_port"]
+        self.web_port = None
         if log:
             read_file(log, tail=True)
         workspace.mkdir(mode=0o700, exist_ok=True)
@@ -187,7 +196,7 @@ class Editor:
                 # No client-supplied paths and no private key paths in the response.
                 view = {k: v for k, v in self.policy.items() if k in FIELDS}
                 return dict(settings=view, revision=self.revision, logs=bool(self.log),
-                            port=self.policy["listen_port"],
+                            port=self.initial_port,
                             servers=[self.policy[k]["server_name"] for k in ("local", "remote")])
             if action not in ("/api/save", "/api/preview") or set(body) != {"revision", "settings"}:
                 raise ValueError("invalid request")
@@ -210,6 +219,11 @@ class Editor:
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)
             check_form(candidate)
+            if self.web_port and (candidate["listen_port"] == self.web_port
+                    or candidate["remote_path"] == {"socks5": f"127.0.0.1:{self.web_port}"}
+                    or any(candidate[key].get("dial_ip") == "127.0.0.1"
+                           and candidate[key].get("port") == self.web_port for key in ("local", "remote"))):
+                raise ValueError("管理埠與政策衝突")
             payload = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
             if len(payload) > LIMIT:
                 raise ValueError("policy too large")
@@ -224,7 +238,7 @@ class Editor:
                 self.render("check", policy.absolute(), config.absolute(), language=language)
                 plugins = json.loads(config.read_bytes())["plugins"]
                 counts = {p["tag"]: len(p["args"]["exps"]) for p in plugins if p["type"] == "domain_set"}
-                diff = policy_diff(self.policy, candidate)
+                diff = policy_diff(self.policy, candidate, bool(NETWORK.intersection(settings)))
                 if action == "/api/save":
                     self.revision += 1
                     self.policy = candidate
@@ -325,6 +339,8 @@ class Server(ThreadingHTTPServer):
             raise ValueError("expected a high port or 0")
         self.editor = editor
         super().__init__(("127.0.0.1", port), Handler)
+        if editor is not None:
+            editor.web_port = self.server_port
 
 
 if __name__ == "__main__":

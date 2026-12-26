@@ -165,6 +165,7 @@ def check_languages(tab, editor, tmp):
         assert tab.js("document.title").endswith(title) and tab.text("save") == submit
         login(tab, editor)
         tab.click("#filters summary")
+        tab.click("#connection summary")
         buttons = {"en": ("Choose file to update source", "Undo last import"),
                    "zh-Hans": ("选择文件更新来源", "撤销上次导入"), "zh-Hant": ("選取檔案更新來源", "復原上次匯入")}
         assert (tab.text("updateSource"), tab.text("undoImport")) == buttons[lang]
@@ -192,6 +193,16 @@ def check_languages(tab, editor, tmp):
         tab.wait("!document.getElementById('comparison').hidden")
         label = {"en": "Generate PTR from hosts", "zh-Hans": "从 Hosts 生成 PTR", "zh-Hant": "從 Hosts 產生 PTR"}
         assert label[lang] in tab.text("notice") and "nas.home.arpa" not in tab.text("notice")
+        tab.click("[data-view=routing]")
+        tab.fill("listen_port", "21553")
+        tab.fill("local_transport", "dot")
+        tab.fill("remote_dial_ip", "192.0.2.123")
+        tab.fill("local_port", "8853")
+        tab.fill("local_server_name", "alt.example")
+        tab.click("#preview")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "alt.example" not in tab.text("notice") and "192.0.2.123" not in tab.text("notice")
+        assert {"en":"Loopback DNS port","zh-Hans":"回环 DNS 端口","zh-Hant":"回環 DNS 埠"}[lang] in tab.text("notice")
         candidate = tab.text("after").split()[-1]
         assert len(candidate) == 64 and digest in (None, candidate)
         digest = candidate
