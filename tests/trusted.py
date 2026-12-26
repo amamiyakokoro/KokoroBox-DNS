@@ -437,6 +437,34 @@ def aaaa_policy_check(core, trusted, root, contexts):
     print("PASS upstream AAAA suppression, privacy and filter priority, cached A via direct/SOCKS5")
 
 
+def wildcard_check(core, trusted, root, contexts):
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        rules = ["local full:keep.video.test", "remote wildcard:*.ViDeO.test",
+                 "local wildcard:.video.test", "remote wildcard:+.video.test",
+                 "remote wildcard:cdn.*.lab.test", "remote wildcard:*.home.arpa"]
+        cases = [("keep.video.test",local,1), ("a.video.test",remote,2),
+                 ("a.b.video.test",local,3), ("video.test",remote,4),
+                 ("cdn.x.lab.test",remote,5), ("cdn.a.b.lab.test",local,"-"),
+                 ("a.avideo.test",local,"-")]
+        with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",ordered=rules) as port:
+            plan = "".join(f"{name} A {'local' if server is local else 'remote'} {line}\n"
+                           for name, server, line in cases) + "secret.home.arpa A refused -\n"
+            result = json.loads(subprocess.check_output(
+                [CLI,"route-check",Path(tmp)/"policy.json"],input=plan.encode(),timeout=5))
+            assert result["passed"] == len(cases) + 1
+            for tcp in (False,True):
+                for name, server, _ in cases:
+                    assert answers(port,tcp,name)[0][2] == ip_address(server.ip).packed, name
+                assert not answers(port,tcp,"secret.home.arpa",rcode=5)
+            for upstream in (local,remote):
+                assert upstream.questions == [(n,1) for n,s,_ in cases if s is upstream] * 2
+            assert relay.targets
+    print("PASS wildcard route boundaries, ordered exceptions, no private forwarding, UDP/TCP")
+
+
 def ordered_pair_check(core, trusted, root, contexts):
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
@@ -723,6 +751,7 @@ def run(core, openssl, root, expiry):
     lan_down_check(core, trusted, root, (local, remote))
     hosts_switch_check(core, trusted, root, (local, remote))
     aaaa_policy_check(core, trusted, root, (local, remote))
+    wildcard_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))

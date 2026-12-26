@@ -64,7 +64,7 @@ pub fn parse(kind: &str, bytes: &[u8], expected: &str) -> Result<Value, String> 
             } else {
                 format!("domain:{line}")
             };
-            crate::policy::valid_expression(&expr, &mut regex_count).then_some(expr)
+            crate::policy::compile_expression(&expr, &mut regex_count).map(|_| expr)
         } else {
             crate::networks::valid_entry(line).then(|| line.to_string())
         };

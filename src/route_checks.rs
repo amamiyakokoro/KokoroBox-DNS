@@ -24,7 +24,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         return Err(LIMIT.into());
     }
     let compiled = policy.compile().map_err(|_| "invalid policy, run check")?;
-    let plugins = Plugins::load(&compiled)?;
+    let plugins = Plugins::load(&compiled, policy)?;
     let mut total = 0usize;
     let mut failures = Vec::new();
     for (index, raw) in text.lines().enumerate() {

@@ -236,6 +236,8 @@
     <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
     <p>支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。</p>
     <p><code>local full:keep.example.cn · remote keyword:sample · nxdomain qtype:65 · local domain:cn</code></p>
+    <p>萬用字元用 * 匹配一層，開頭的點匹配所有子網域，+. 也包含本身。</p>
+    <p><code>remote wildcard:*.video.example · local wildcard:+.lab.example</code></p>
     <p><code>gray domain:cdn.example · fallback full:video.example</code></p>
     <textarea autocomplete="off" rows="5" spellcheck="false" id="ordered_rules"></textarea>
     <div class="columns">

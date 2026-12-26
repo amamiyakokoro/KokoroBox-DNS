@@ -8,13 +8,14 @@ use std::collections::BTreeMap;
 pub mod checks;
 
 struct Plugins<'a> {
+    ordered: &'a [String],
     tags: BTreeMap<&'a str, &'a Value>,
     regex: BTreeMap<&'a str, regex::bytes::Regex>,
 }
 
 impl<'a> Plugins<'a> {
     // Share the compiled dispatch and its bounded regexp set across all cases.
-    fn load(compiled: &'a Value) -> Result<Self, &'static str> {
+    fn load(compiled: &'a Value, policy: &'a Policy) -> Result<Self, &'static str> {
         let mut tags = BTreeMap::new();
         let mut regex = BTreeMap::new();
         for plugin in compiled["plugins"].as_array().ok_or("missing plugins")? {
@@ -33,7 +34,11 @@ impl<'a> Plugins<'a> {
                 }
             }
         }
-        Ok(Self { tags, regex })
+        Ok(Self {
+            tags,
+            regex,
+            ordered: &policy.ordered_rules,
+        })
     }
 }
 
@@ -245,7 +250,16 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
                 let pattern = expr.as_str()?;
                 let ty = pattern.split_once(':')?.0;
                 if matcher(p, name, pattern)? {
-                    hit(line, ty);
+                    // Report the user's expression type, not its generated matcher.
+                    let original = p.ordered.get(line - 1)?.split_once(' ')?.1;
+                    hit(
+                        line,
+                        if original.starts_with("wildcard:") {
+                            "wildcard"
+                        } else {
+                            ty
+                        },
+                    );
                 } else if matches!(ty, "full" | "domain") {
                     // Never reinterpret a regexp or feed a possible tag into dispatch.
                     if let Some((bare, _)) = pattern.split_once(":@") {
@@ -395,7 +409,7 @@ fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
 pub fn predict(policy: &Policy, query: &str, kind: &str) -> Result<Value, &'static str> {
     let (query, kind) = parse_query(query, kind)?;
     let compiled = policy.compile().map_err(|_| "invalid policy, run check")?;
-    dispatch(&Plugins::load(&compiled)?, &query, kind).ok_or("unsupported compiled policy")
+    dispatch(&Plugins::load(&compiled, policy)?, &query, kind).ok_or("unsupported compiled policy")
 }
 
 #[cfg(test)]

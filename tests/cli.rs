@@ -137,10 +137,14 @@ fn import_set_uses_stdin_without_echoing_partial_invalid_data() {
         parsed["entries"],
         serde_json::json!(["foo.test 192.0.2.7 2001:db8::7", "bar.test 192.0.2.7"])
     );
-    let result = run("domain_set", "example.test\nkeyword:cdn\n");
+    let result = run(
+        "domain_set",
+        "example.test\nkeyword:cdn\nwildcard:*.Video.test\n",
+    );
     assert!(result.status.success());
     let json: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(json["entries"][0], "domain:example.test");
+    assert_eq!(json["entries"][2], "wildcard:*.Video.test");
     assert_eq!(json["matched"], false);
     for (kind, text) in [
         ("ip_set", "127.0.0.1\n192.0.2.5/24"),

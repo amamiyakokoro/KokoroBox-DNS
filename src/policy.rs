@@ -21,7 +21,7 @@ pub struct Policy {
     #[serde(default)]
     upstream_groups: Vec<groups::Group>,
     #[serde(default)]
-    ordered_rules: Vec<String>,
+    pub(crate) ordered_rules: Vec<String>,
     local_domains: Vec<String>,
     remote_domains: Vec<String>,
     local: Upstream,
@@ -270,8 +270,48 @@ fn literal_domain(value: &str) -> bool {
         })
 }
 
-pub(crate) fn valid_expression(expr: &str, count: &mut usize) -> bool {
-    match expr.split_once(':') {
+// Desktop-style patterns are opt-in. Never reinterpret literal MosDNS sets.
+pub(crate) fn wildcard_expression(value: &str) -> Option<String> {
+    let value = value.to_ascii_lowercase();
+    if let Some(suffix) = value.strip_prefix("+.") {
+        return valid_name(suffix).then(|| format!("domain:{suffix}"));
+    }
+    let pattern = if let Some(suffix) = value.strip_prefix('.') {
+        if !valid_name(suffix) {
+            return None;
+        }
+        format!(r"^([^.]+\.)+{}$", regex::escape(suffix))
+    } else {
+        if !value.contains('*') || !valid_name(&value.replace('*', "x")) {
+            return None;
+        }
+        let mut labels = Vec::new();
+        for label in value.split('.') {
+            labels.push(if label == "*" {
+                "[^.]+".to_owned()
+            } else if label.contains('*') {
+                return None;
+            } else {
+                regex::escape(label)
+            });
+        }
+        if labels.iter().all(|l| l == "[^.]+") {
+            return None;
+        }
+        format!(r"^{}$", labels.join(r"\."))
+    };
+    Some(format!("regexp:{pattern}"))
+}
+
+pub(crate) fn compile_expression(expr: &str, count: &mut usize) -> Option<String> {
+    let expanded;
+    let expr = if let Some(value) = expr.strip_prefix("wildcard:") {
+        expanded = wildcard_expression(value)?;
+        expanded.as_str()
+    } else {
+        expr
+    };
+    let valid = match expr.split_once(':') {
         Some(("domain" | "full", name)) => literal_domain(name),
         Some(("regexp", pattern)) => {
             *count += 1;
@@ -285,7 +325,14 @@ pub(crate) fn valid_expression(expr: &str, count: &mut usize) -> bool {
                     .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
         }
         _ => false,
-    }
+    };
+    valid.then(|| {
+        if expr.starts_with("regexp:") || expr.contains(":@") {
+            expr.to_string()
+        } else {
+            expr.to_ascii_lowercase()
+        }
+    })
 }
 
 // Consecutive expressions with the same outcome are one set. Never merge
@@ -316,15 +363,10 @@ fn ordered(
         let tag = format!("priority_{}", start + 1);
         let mut exps = Vec::new();
         while let Some(expr) = lines.get(start).and_then(|s| s.strip_prefix(&prefix)) {
-            let ok = valid_expression(expr, &mut regex_count);
-            if !ok {
-                return Err(format!("ordered_rules[{start}]: invalid ordered rule"));
-            }
-            exps.push(if expr.starts_with("regexp:") || expr.contains(":@") {
-                expr.to_string()
-            } else {
-                expr.to_ascii_lowercase()
-            });
+            exps.push(
+                compile_expression(expr, &mut regex_count)
+                    .ok_or_else(|| format!("ordered_rules[{start}]: invalid ordered rule"))?,
+            );
             start += 1;
         }
         plugins.push(json!({"tag":tag,"type":"domain_set","args":{"exps":exps}}));

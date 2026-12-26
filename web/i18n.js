@@ -201,6 +201,7 @@ const messages = new Map([
   ["境外第二上游",["Second remote upstream","境外第二上游"]],
   ["啟用同組並行查詢",["Enable parallel queries in this group","启用同组并行查询"]],
   ["兩個端點都可能收到查詢。並行無法驗證答案。",["Both endpoints may receive the query. Parallel requests do not verify answers.","两个端点都可能收到查询。并行无法验证答案。"]],
+  ["萬用字元用 * 匹配一層，開頭的點匹配所有子網域，+. 也包含本身。",["Use * for one label, a leading dot for all subdomains, or +. to include the domain itself.","通配符用 * 匹配一层，开头的点匹配所有子域名，+. 也包含自身。"]],
   ["優先規則",["Ordered rules","优先规则"]],
   ["每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。",["One rule per line, first match wins. Private zones, static records and filters take precedence. The suffix lists below come last.","每行一条，从上往下首次命中即停止。先应用私有区、静态记录及过滤保护，再应用此区，最后使用下方后缀。"]],
   ["依 IP 判斷（灰名單）",["Check reply IPs (gray)","按 IP 判断（灰名单）"]],

@@ -455,6 +455,63 @@ fn regex_and_tagged_rules_do_not_broaden_matches() {
 }
 
 #[test]
+fn wildcard_routes_are_anchored_ordered_and_bounded() {
+    let mut input = policy();
+    input["ordered_rules"] = json!([
+        "remote full:safe.video.test",
+        "local wildcard:*.ViDeO.test",
+        "remote wildcard:.video.test",
+        "local wildcard:+.video.test",
+        "local wildcard:api.*.xn--bcher-kva.test",
+        "local wildcard:*.home.arpa"
+    ]);
+    let model = serde_json::from_value(input.clone()).unwrap();
+    let check = |name| crate::explain::predict(&model, name, "A").unwrap();
+    for (name, route, line) in [
+        ("safe.video.test", "remote", 1),
+        ("x.VIDEO.test.", "local", 2),
+        ("a.b.video.test", "remote", 3),
+        ("video.test", "local", 4),
+        ("api.edge.xn--bcher-kva.test", "local", 5),
+    ] {
+        let result = check(name);
+        assert_eq!(result["route"], route);
+        assert_eq!(result["rule"], line);
+    }
+    assert_eq!(
+        check("x.video.test")["ordered_trace"]["matches"],
+        json!([
+        {"rule":2,"kind":"wildcard"},{"rule":3,"kind":"wildcard"},{"rule":4,"kind":"wildcard"}])
+    );
+    for name in [
+        "x.avideo.test",
+        "video.test.x",
+        "api.a.b.xn--bcher-kva.test",
+    ] {
+        assert!(check(name).get("rule").is_none());
+    }
+    assert_eq!(check("private.home.arpa")["route"], "refused");
+    for pattern in [
+        "*",
+        "*.*",
+        "partial*.test",
+        "*.",
+        "*.test:@tag",
+        "a..*.test",
+        "+.bad.*",
+        "test",
+        "*.test\nreject 0",
+    ] {
+        input["ordered_rules"] = json!([format!("local wildcard:{pattern}")]);
+        assert!(compile(input.clone()).is_err(), "{pattern}");
+    }
+    let mut rules = vec!["local wildcard:*.test"; 256];
+    rules.push("local regexp:^x");
+    input["ordered_rules"] = json!(rules);
+    assert!(compile(input).is_err());
+}
+
+#[test]
 fn ordered_lists_are_bounded_and_cannot_inject_mosdns_actions() {
     let mut p = policy();
     for bad in [

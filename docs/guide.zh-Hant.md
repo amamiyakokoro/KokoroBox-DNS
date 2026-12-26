@@ -133,6 +133,7 @@ mkdir -m 700 runtime
 先執行既有 PTR、保留名稱、靜態紀錄、私有區、過濾與重新導向保護，再對最終名稱套用優先規則，第一條命中即停止分流。接著才用原有後綴清單，最後使用 `default`。因此上例的精確白名單可先於 HTTPS 類型封鎖，灰名單強制境外也先於國內父網域。需要強制境外的名稱應排在可能命中的本地規則之前。使用 `explain` 檢視名稱規則的 `rule`（從 1 開始）及路徑，類型封鎖會顯示 `reason=qtype`。
 
 - `local`、`remote`、`gray`、`fallback` 或 `group:名稱` 後加一個空格，再填 `domain:`（含自身與子網域）、`full:`（精確）或 `keyword:`（不分 ASCII 大小寫的子字串，可跨標籤）。關鍵字限英數、點和連字號，須含英數。相鄰同動作合成一組，最多 256 組，避免為每條清單項目產生外掛。
+- 在優先規則或匯入的 `domain_set` 明列 `wildcard:`。例如 `remote wildcard:*.video.example` 只匹配一層，`local wildcard:api.*.example` 的星號也只能代表一個完整標籤。`wildcard:.video.example` 包含任意深度的子網域，`wildcard:+.video.example` 再包含自身。依原順序首次命中，精確例外請放前面。試算保留原行號和 `wildcard` 類型。此為 KokoroBox 語法，不直接匯入 Mihomo YAML。拒絕全星號、部分標籤星號、標記及裸的 `*.example`。除 `+.` 轉為後綴外，其餘產生的正規式與手寫規則共用下述上限。
 - 特例 `nxdomain qtype:65` 僅拒絕 HTTPS 記錄查詢，不會禁止 DoH 傳輸。此行單獨計為一組。不接受任意 MosDNS 指令或檔案引用。開發版另有 `regexp:` 子集，保留模式大小寫和跳脫。例如 Web 單行填 `remote regexp:^cdn[0-9]+\.example$`，JSON 字串中的反斜線需雙寫。限 256 條、每條最多 512 個可見 ASCII 字元，另限制編譯大小和巢狀深度。拒絕匹配空字串、反向參照、先行斷言及部分跨引擎不一致的寫法。離線檢查使用 Rust regex，實際匹配由 MosDNS 負責。仍應核對兩者對代表性名稱的判定。
 - 對帶有 `:@` 的 domain、full 以及 regexp 保留完整字串。它可能是清單來源的標記，但移除會改變匹配範圍。不把它解讀成篩選指令，也不自動補入去標記後的名稱。
 - **選擇 gray 預設值會先向本地透露未分類 A／AAAA 名稱**，必須提供 `resolution.local_ips`。本地回答通過下述全部位址檢查才會採用，否則循序向境外重查。其他類型走境外。若要重現計時備援，另選下列模式。
