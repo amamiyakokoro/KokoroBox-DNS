@@ -37,6 +37,8 @@ impl Language {
                 "请指定 en、zh-Hant 或 zh-Hans",
             ),
             "cache" => ("快取持久化失敗", "缓存持久化失败"),
+            "incompatible source versions"=>("來源或目標不符，或缺少預期摘要核對","来源或目标不符，或缺少预期摘要核对"),
+            "source block absent or ambiguous"=>("清單區段不存在或有多處符合","列表区段不存在或有多处匹配"),
             "invalid or damaged source version"=>("來源版本無效或已損毀","来源版本无效或已损坏"),
             "cannot store source version"=>("無法保存清單版本","无法保存列表版本"),
             "invalid source ID or target"=>("來源代號或匯入目標無效","来源代号或导入目标无效"),

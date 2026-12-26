@@ -183,3 +183,79 @@ pub fn add(
     info.as_object_mut().unwrap().remove("entries");
     Ok(info)
 }
+
+// Locate a complete ordered block. Count overlapping occurrences in linear
+// time so repeated entries in a large imported list cannot mask ambiguity.
+pub struct Block {
+    target: String,
+    entries: Vec<Value>,
+}
+
+impl Block {
+    pub fn from_version(version: &Value) -> Self {
+        let target = version["target"].as_str().unwrap();
+        let entries = version["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                if target.ends_with("_ips") {
+                    v.clone()
+                } else {
+                    json!(format!("{} {}", target, v.as_str().unwrap()))
+                }
+            })
+            .collect();
+        Self {
+            target: target.into(),
+            entries,
+        }
+    }
+
+    fn lines<'a>(&self, policy: &'a Value) -> &'a [Value] {
+        let field = if self.target.ends_with("_ips") {
+            &policy["resolution"][&self.target]
+        } else {
+            &policy["ordered_rules"]
+        };
+        field.as_array().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn locate(&self, policy: &Value) -> Value {
+        let needle = &self.entries;
+        let mut prefix = vec![0; needle.len()];
+        let advance = |mut i: usize, v: &Value, prefix: &[usize]| {
+            while i > 0 && needle[i] != *v {
+                i = prefix[i - 1]
+            }
+            i + usize::from(needle[i] == *v)
+        };
+        for i in 1..needle.len() {
+            prefix[i] = advance(prefix[i - 1], &needle[i], &prefix);
+        }
+        let (mut n, mut pos, mut i) = (0usize, 0usize, 0usize);
+        for (j, v) in self.lines(policy).iter().enumerate() {
+            i = advance(i, v, &prefix);
+            if i == needle.len() {
+                n += 1;
+                pos = j + 2 - i;
+                i = prefix[i - 1];
+            }
+        }
+        json!({"matches":n,"position":(n==1).then_some(pos)})
+    }
+
+    pub fn replacement(&self, policy: &Value, new: Block) -> Result<Value, &'static str> {
+        let pos = self.locate(policy)["position"]
+            .as_u64()
+            .ok_or("source block absent or ambiguous")? as usize
+            - 1;
+        let mut lines = self.lines(policy).to_vec();
+        lines.splice(pos..pos + self.entries.len(), new.entries);
+        Ok(if self.target.ends_with("_ips") {
+            json!({"resolution":{(self.target.clone()):lines}})
+        } else {
+            json!({"ordered_rules":lines})
+        })
+    }
+}

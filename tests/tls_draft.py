@@ -79,7 +79,7 @@ def exercise(root, core, openssl):
             old = dot.getsockname()[1]
             port = tcp.getsockname()[1]
             source = json.loads((ROOT/"examples/policy.json").read_text())
-            source.update(listen_port=port, remote_path="direct",
+            source.update(listen_port=port, remote_path="direct",ordered_rules=["remote full:old.test"],
                           records=dict(hosts=["probe.remote.example 192.0.2.77"]),
                           client_tls=dict(cert=target["cert"],key=target["key"],dot_port=old))
             policy.write_text(json.dumps(source))
@@ -157,6 +157,18 @@ def exercise(root, core, openssl):
         assert not answers(port,False,"extra.home.arpa",rcode=5)
         assert tls_request(ctx,old,"dot",request).endswith(address)
         print("PASS session draft recovery with original live answers and DoT unchanged")
+        versions = [api(session,"source-add",source="media",target="remote",text=text,sha256="")["version"]
+                    for text in ("full:old.test","full:new.test")]
+        assert api(session,"source-status",version=versions[0])["active"]["position"]==1
+        review=json.loads(subprocess.check_output([CLI,"source-plan",session,*versions]))
+        assert not review["matched"]
+        subprocess.run([CLI,"source-restore",session,*versions,str(review["revision"])],
+                       stdout=subprocess.DEVNULL,check=True)
+        located=api(session,"source-status",version=versions[1])
+        assert located["active"]["matches"]==0 and located["saved"]["position"]==1
+        assert api(session,"status")["active"]["config_sha256"]==plan["active_sha256"]
+        assert not answers(port,True,"extra.home.arpa",rcode=5)
+        print("PASS archive status separates startup and saved content after scoped replacement")
     print("PASS packaged startup -> candidate -> rollback on disposable instances")
 
 

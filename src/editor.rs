@@ -498,6 +498,23 @@ impl Editor {
             }
         }
         match action {
+            "/api/source-status" if req.as_object().map(|o| o.len()) == Some(1) => {
+                let mut version =
+                    crate::sources::show(&self.dir, req["version"].as_str().ok_or(INVALID)?)
+                        .map_err(|e| lang.message(&e))?;
+                let block = crate::sources::Block::from_version(&version);
+                version.as_object_mut().unwrap().remove("entries");
+                version["revision"] = json!(self.revision);
+                version["saved"] = block.locate(&self.policy);
+                version["active"] = self
+                    .runtime
+                    .as_ref()
+                    .map_or(Value::Null, |r| block.locate(&r.policy));
+                return Ok(version);
+            }
+            "/api/source-plan" | "/api/source-restore" => {
+                return self.swap_source(req, action == "/api/source-restore", lang)
+            }
             "/api/sources" if req == json!({}) => {
                 return crate::sources::list(&self.dir).map_err(|e| lang.message(&e))
             }
@@ -639,6 +656,46 @@ impl Editor {
         }
         Ok(json!({"counts":counts,"diff":delta,"revision":self.revision,"folder":folder}))
     }
+    fn swap_source(&mut self, req: Value, save: bool, lang: Language) -> Result<Value, String> {
+        let from = req["from"].as_str().ok_or(INVALID)?;
+        let to = req["to"].as_str().ok_or(INVALID)?;
+        let confirm = json!({"from":from,"to":to,"revision":self.revision});
+        if save {
+            if self.review.as_ref() != Some(&confirm) || req != confirm {
+                return Err(lang.message("draft changed, compare again"));
+            }
+        } else {
+            self.review = None;
+            if req != json!({"from":from,"to":to}) {
+                return Err(INVALID.into());
+            }
+        }
+        let prior = crate::sources::show(&self.dir, from).map_err(|e| lang.message(&e))?;
+        let next = crate::sources::show(&self.dir, to).map_err(|e| lang.message(&e))?;
+        if prior["target"] != next["target"]
+            || prior["source"] != next["source"]
+            || prior["matched"] == true && next["matched"] != true
+        {
+            return Err(lang.message("incompatible source versions"));
+        }
+        let patch = crate::sources::Block::from_version(&prior)
+            .replacement(&self.policy, crate::sources::Block::from_version(&next))
+            .map_err(|e| lang.message(e))?;
+        let body = serde_json::to_vec(&json!({"revision":self.revision,"settings":patch}))
+            .map_err(|_| INVALID)?;
+        if body.len() > LIMIT {
+            return Err("policy too large".into());
+        }
+        let mut out = self.api(if save { "/api/save" } else { "/api/preview" }, &body, lang)?;
+        out["from"] = json!(from);
+        out["to"] = json!(to);
+        out["matched"] = next["matched"].clone();
+        if !save {
+            self.review = Some(confirm);
+        }
+        Ok(out)
+    }
+
     fn prepare(&self, active: &Value, plan: &Value) -> std::io::Result<String> {
         self.publish("change", |stage| {
             let mut manifest = json!({"revision": self.revision, "format": 1});

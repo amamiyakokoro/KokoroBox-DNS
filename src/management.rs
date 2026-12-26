@@ -63,7 +63,15 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
     if head.starts_with("HTTP/1.1 400 ")
         && matches!(
             action,
-            "query" | "cache-next" | "plan" | "prepare" | "draft-plan" | "draft-restore"
+            "query"
+                | "cache-next"
+                | "plan"
+                | "prepare"
+                | "draft-plan"
+                | "draft-restore"
+                | "source-status"
+                | "source-plan"
+                | "source-restore"
         )
     {
         let response: Value = serde_json::from_str(body).ok()?;
@@ -80,6 +88,9 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
                     | "invalid or mismatched saved draft"
                     | "draft changed, compare again"
                     | "saved draft conflicts with web port or TLS files"
+                    | "invalid or damaged source version"
+                    | "incompatible source versions"
+                    | "source block absent or ambiguous"
                     | "cannot restore draft"
                     | "cannot prepare pair"
                     | "版本已變更，請重新載入"

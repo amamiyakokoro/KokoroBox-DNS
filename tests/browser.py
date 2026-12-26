@@ -293,6 +293,13 @@ def check_sets(tab, tmp, editor):
     tab.fill("set_mode","update")
     tab.js("document.getElementById('set_mode').dispatchEvent(new Event('change'))")
     tab.fill("archive_from",prior_id)
+    if hasattr(editor,"api"):
+        tab.fill("archive_to",prior_id)
+        tab.click("#archive_check")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "啟動政策符合 0 處，已儲存草稿符合 0 處" in tab.text("archive_status")
+    else:
+        assert tab.js("document.getElementById('archive_check').hidden")
     for value, marker in [(unrelated,"同一來源"),(unverified,"核對相符"),(incoming_id,"第 1 筆起取代 3 筆")]:
         tab.fill("archive_to",value)
         tab.click("#archive_preview")

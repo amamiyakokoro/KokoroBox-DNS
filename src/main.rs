@@ -50,6 +50,9 @@ kokorobox-dns import-set domain_set|ip_set [SHA256] < FILE
 kokorobox-dns source-add DIR ID TARGET [SHA256] < FILE
 kokorobox-dns sources DIR
 kokorobox-dns source-show DIR VERSION
+kokorobox-dns source-status SESSION.json VERSION
+kokorobox-dns source-plan SESSION.json FROM TO
+kokorobox-dns source-restore SESSION.json FROM TO REVISION
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns web POLICY.json [--web-port PORT] [--web-dir DIR] [--web-log FILE]
 kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS] [--cache-dir DIR [--cold-start]]";
@@ -67,6 +70,7 @@ query sends one real lookup to the managed DNS listener. It may contact upstream
 status shows the managed child and saved draft, or predicts a route using the startup policy.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
 --wait retries startup connection refusals and timeouts for 1 to 60 seconds.
+source-status locates a version in startup and saved policies. source-plan and source-restore replace a unique block in a new draft.
 source-add archives a local list in a private workspace. sources lists versions. source-show verifies and prints the entries.
 import-set checks a local text list from stdin and prints JSON. No policy is changed.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
@@ -89,6 +93,7 @@ query 對受管 DNS 執行一次實際查詢，可能連到上游。
 status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
+source-status 定位啟動及已儲存政策中的版本內容。source-plan 比較後可用 source-restore 僅替換唯一區段，另存新草稿。
 source-add 保存清單到私有工作目錄。sources 列出版本。source-show 核對並輸出內容。
 import-set 從標準輸入核對本機清單，輸出 JSON，不變更政策。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
@@ -110,6 +115,7 @@ query 对受管 DNS 执行一次实际查询，可能连接上游。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
 --wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。
+source-status 定位启动及已保存策略中的版本内容。source-plan 比较后可用 source-restore 仅替换唯一区段，另存新草稿。
 source-add 保存列表到私有工作目录。sources 列出版本。source-show 核对并输出内容。
 import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
@@ -226,6 +232,20 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
         )?,
         [cmd, file, mode] if cmd == "cache-next" && matches!(mode.as_str(), "cold" | "save") => {
             management::print(file, "cache-next", serde_json::json!({"mode":mode}))?
+        }
+        [cmd, file, version] if cmd == "source-status" => {
+            management::print(file, cmd, serde_json::json!({"version":version}))?
+        }
+        [cmd, file, from, to] if cmd == "source-plan" => {
+            management::print(file, cmd, serde_json::json!({"from":from,"to":to}))?
+        }
+        [cmd, file, from, to, rev] if cmd == "source-restore" => {
+            let revision = rev.parse::<u64>().map_err(|_| "invalid draft revision")?;
+            management::print(
+                file,
+                cmd,
+                serde_json::json!({"from":from,"to":to,"revision":revision}),
+            )?
         }
         [cmd, dir] if cmd == "drafts" => println!("{}", editor::history::list(Path::new(dir))?),
         [cmd, dir, id] if cmd == "draft-check" => {

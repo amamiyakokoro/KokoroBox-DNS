@@ -311,6 +311,7 @@ async function loadStatus() {
     const state = await api("status");
     if (session !== generation || id !== statusSequence) return;
     const active = state.active;
+    el("archive_check").hidden = !active;
     el("live_panel").hidden = el("explain_active").hidden = !active;
     el("change_panel").hidden = !active;
     if (state.revision !== data.revision) clearPlan();
@@ -418,6 +419,7 @@ function lock() {
   el("login").hidden = false;
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
+  el("archive_check").hidden = true;
   el("cache_plan").hidden = el("live_panel").hidden = el("explain_active").hidden = true;
   el("change_panel").hidden = true;
   clearPlan();
@@ -687,6 +689,23 @@ el("archive_file").onchange = () => {
   if (file) loadArchive(file);
 };
 el("archive_list").onclick = () => loadArchive();
+el("archive_to").onchange = () => { el("archive_status").textContent = ""; };
+el("archive_check").onclick = async () => {
+  const session = generation, out = el("archive_status"), version = el("archive_to").value;
+  el("workspace").inert = true;
+  try {
+    if (!version) throw Error(t("請選擇版本"));
+    const result = await api("source-status", {version});
+    if (session !== generation) return;
+    if (result.revision !== data.revision) throw Error(t("草稿已變更，請重新比較"));
+    const matches = m => m.position ? t("{0}（第 {1} 筆）",m.matches,m.position) : m.matches;
+    out.textContent = t("啟動政策符合 {0} 處，已儲存草稿符合 {1} 處。只核對內容，不代表來源歸屬。", matches(result.active), matches(result.saved));
+  } catch (e) {
+    if (session === generation) out.textContent = e.message;
+  } finally {
+    if (session === generation) el("workspace").inert = false;
+  }
+};
 el("archive_preview").onclick = () => previewSet(true);
 el("set_file").onchange = () => previewSet(false);
 async function previewSet(archived) {
@@ -980,6 +999,7 @@ for (const action of ["preview", "save"]) {
         forgetImport();
         discardSet();
         forgetSet();
+        el("archive_status").textContent = "";
         data.settings = next;
         for (const k of ["local","remote"]) el(k + "Name").textContent = next[k].server_name;
         clearPlan();

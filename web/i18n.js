@@ -2,6 +2,9 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["核對啟動與已儲存政策",["Check startup and saved policies","核对启动与已保存策略"]],
+  ["啟動政策符合 {0} 處，已儲存草稿符合 {1} 處。只核對內容，不代表來源歸屬。",["Matches in startup policy: {0}. Matches in saved draft: {1}. This compares content only, not provenance.","启动策略匹配 {0} 处，已保存草稿匹配 {1} 处。只核对内容，不代表来源归属。"]],
+  ["{0}（第 {1} 筆）",["{0} (entry {1})","{0}（第 {1} 条）"]],
   ["歷史草稿",["Saved drafts","历史草稿"]],
   ["重讀此工作目錄中的舊草稿，先比較再另存新版本。運行中的設定不會變更。",["Read drafts in this workspace. Review the changes before saving a new copy. The running configuration stays unchanged.","重新读取此工作目录中的旧草稿，先比较再另存新版本。运行中的配置不会更改。"]],
   ["列出草稿",["List drafts","列出草稿"]],

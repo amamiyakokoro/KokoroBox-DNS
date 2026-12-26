@@ -183,6 +183,22 @@ kokorobox-dns source-show "$dir" "$VERSION"
 
 原檔（含註解）以明文保存在私有 `source-<version>.kbox`，不含原檔路徑。相同代號、目標、原檔和核對狀態重複保存共用一份，拒絕覆蓋損毀檔。檔案系統須支援硬連結。請分開保管不同政策的目錄，不要公開或混用。尚無自動下載、到期清理或跨主機同步。
 
+### 核對與切換單一清單
+
+在 `run` 的「本機清單版本」選取要使用的版本，按「核對啟動與已儲存政策」。此操作只讀工作目錄與記憶中的政策，不包含未儲存編輯。沒有重新查詢 DNS，也無法從內容相同的項目推斷實際來源。舊 Python 編輯器沒有受管核心，仍可使用版本預覽與反向更新。
+
+```sh
+session=runtime/policy.web/session.json
+kokorobox-dns source-status "$session" "$FROM"
+kokorobox-dns source-plan "$session" "$FROM" "$TO"
+# 使用剛才 source-plan 回傳的 revision
+kokorobox-dns source-restore "$session" "$FROM" "$TO" "$REVISION"
+```
+
+- FROM 和 TO 取自 `sources` 的完整 `version` 值。`source-status` 比對完整連續區段，保留動作、重複項與標記。結果 `active` 與 `saved` 各有匹配數 `matches`。只有唯一匹配才有從 1 起算的 `position`。獨立 Rust `web` 的 `active` 為 null。
+- `source-plan` 只對已儲存政策試算。原版本必須唯一匹配。來源代號與目標要相同，禁止從已核對的版本降為未核對。請核對 `matched` 和 `diff`，並確認這正是要替換的區段。
+- `source-restore` 重新核對兩份檔案與完整政策，另存新草稿。只修改指定區段，不切換服務。重新開啟工作階段、儲存其他草稿或改用另一個 `source-plan`／`draft-plan` 後應重新比較。反向替換亦須唯一匹配，若替換後產生重複區段，請改用已保留的整份歷史草稿。
+
 ### 具名上游群組
 
 原有 `local`、`remote` 及各自的第二上游維持不變。需要按網域指定不同解析器時，加入 `upstream_groups`，再以 `group:名稱` 作為優先規則的動作或 `default`。例如在原政策加入以下欄位，保留更優先的境外例外。

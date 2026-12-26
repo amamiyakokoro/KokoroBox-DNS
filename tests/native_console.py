@@ -142,6 +142,63 @@ class Native(unittest.TestCase):
         f.workspace.chmod(0o755)
         self.assertNotEqual(subprocess.run([f.cli,"sources",f.workspace],capture_output=True).returncode,0)
 
+    def test_source_location_and_scoped_restore(self):
+        from hashlib import sha256
+        f=self.f
+        original=json.loads(f.source.read_bytes())
+        original.update(ordered_rules=["local full:before.test","remote full:old.test:@cn",
+            "local full:after.test"]+["remote domain:dup.test"]*3,
+            resolution=dict(deny_ips=["192.0.2.0/24","198.51.100.1"]))
+        f.source.write_text(json.dumps(original))
+        f.config.unlink()
+        subprocess.run([f.cli,"render",f.source,f.config],check=True)
+        def version(text,key="media",target="remote",matched=True):
+            return f.api("source-add",dict(source=key,target=target,text=text,
+                          sha256=sha256(text.encode()).hexdigest() if matched else ""))["version"]
+        def invoke(action,*args,fail=False):
+            p=subprocess.run([f.cli,"source-"+action,f.session,*args],capture_output=True)
+            if fail:
+                self.assertNotEqual(p.returncode,0)
+                return
+            self.assertEqual(p.returncode,0,p.stderr)
+            return json.loads(p.stdout)
+        with f.running():
+            old=version("full:old.test:@cn")
+            new=version("other.test\nkeyword:media")
+            repeated=version("dup.test\ndup.test")
+            self.assertEqual(invoke("status",repeated)["active"],dict(matches=2,position=None))
+            status=invoke("status",old)
+            self.assertEqual(status["saved"],dict(matches=1,position=2))
+            self.assertNotIn("old.test",json.dumps(status))
+            for a,b in [(new,old),(repeated,new),(old,version("new.test",matched=False)),
+                        (old,version("new.test","foreign")),(old,version("new.test",target="local"))]:
+                invoke("plan",a,b,fail=True)
+            invoke("restore",old,new,"0",fail=True)
+            plan=invoke("plan",old,new)
+            self.assertEqual(plan["diff"]["changes"],[dict(field="ordered_rules",added=2,removed=1)])
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+            invoke("restore",old,new,"1",fail=True)
+            result=invoke("restore",old,new,"0")
+            self.assertEqual(result["revision"],1)
+            self.assertEqual(invoke("status",old)["saved"]["matches"],0)
+            self.assertEqual(invoke("status",old)["active"]["position"],2)
+            self.assertEqual(invoke("status",new)["saved"]["position"],2)
+            invoke("restore",old,new,"0",fail=True)
+            invoke("plan",new,old)
+            invoke("restore",new,old,"1")
+            self.assertEqual(f.policy["ordered_rules"],original["ordered_rules"])
+            self.assertFalse(f.api("status")["pending"])
+            a=version("192.0.2.0/24","deny","deny_ips")
+            b=version("203.0.113.8","deny","deny_ips")
+            invoke("plan",a,b)
+            f.api("save",dict(revision=2,settings={"query_log":True}))
+            invoke("restore",a,b,"2",fail=True)
+            invoke("plan",a,b)
+            invoke("restore",a,b,"3")
+            self.assertEqual(f.policy["resolution"]["deny_ips"],["203.0.113.8","198.51.100.1"])
+            self.assertTrue(f.policy["query_log"])
+            self.assertEqual(json.loads(f.source.read_bytes()),original)
+
     def test_cli_draft_recovery_after_restart_and_pair_substitution(self):
         f=self.f
         def cli(cmd,*args,fail=False):
