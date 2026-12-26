@@ -188,6 +188,31 @@ bin=./target/debug/kokorobox-dns
 4. **代理出口**　MosDNS v5.3.4 的 SOCKS5 路徑採無帳密 TCP。需要認證的入口不相容，勿停用既有認證。連上代理不保證最終走指定節點，代理可能選 DIRECT，TUN 也可能攔截直連。以受控上游紀錄、代理記錄及隔離環境的流量觀察驗證實際出口與失敗時無外洩。
 5. **後續範圍**　尚未加入動態私有反查、清單自動更新與回退、服務託管或高可用性。目前不適合直接替代兩台主機的完整政策。
 
+### 遷移前離線比對
+
+[比對工具](tools/compare_answers.py) 用 Python 3.10+ 讀取同一主機的兩份去識別 JSON 樣本，不查 DNS、不讀服務設定。請為每台主機分開收集基準與候選結果，使用穩定、無識別資訊的代號，並保留一致的位址或名稱對應。以下是單一輸入檔的合成範例。
+
+```json
+{
+  "host_id": "site-a",
+  "rows": [
+    {"case_id":"c1","transport":"udp","qtype":"A","rcode":0,"route":"remote",
+     "answers":[{"type":"A","value":"192.0.2.1","ttl":30}]},
+    {"case_id":"c2","transport":"tcp","qtype":"AAAA","rcode":3,"route":"blocked","answers":[]}
+  ]
+}
+```
+
+```sh
+python3 -B tools/compare_answers.py --require-route baseline.json candidate.json
+python3 -B tests/compare_answers.py -v
+```
+
+- 只讀一般 UTF-8 JSON 檔，每檔上限 16 MiB。不可使用符號連結。主機、案例和路徑代號使用 1–64 個 ASCII 英數字、底線或連字號，首字必須為英數字。案例代號會出現在差異報告中。
+- 依 `case_id`、`transport`（udp 或 tcp）及 `qtype` 比對。支援 A、AAAA、PTR、CNAME。忽略記錄排列、網域大小寫、尾點與等價的 IPv6 拼法。回報缺件、多出、回覆碼、答案、TTL 增長及路徑差異。TTL 降低視為允許，適合比較快取但無法發現過短 TTL。
+- 結束碼 0 表示所比對的欄位一致，1 表示有差異，2 表示輸入錯誤，包括跨主機、重複鍵和空樣本。缺少一側的 `route` 時會計入 `route_unchecked`，使用 `--require-route` 才會把它記為差異。遷移驗收請開啟此選項。
+- 工具只比較提供的值，請用實際觀測結果填入 `route`。無法驗證路徑真偽、完整 CNAME 鏈、記錄擁有者、SOA 或未收錄的查詢。報告不列出主機代號、路徑值、答案或輸入路徑。請保護原始樣本，勿加入版本控制。
+
 ## 測試
 
 ```sh
