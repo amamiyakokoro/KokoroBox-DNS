@@ -1,4 +1,5 @@
 mod client_tls;
+mod filter;
 mod policy;
 mod proxy;
 

@@ -137,6 +137,20 @@ def check_local_answers(send, attempts):
     assert len(attempts) == before, "localhost query escaped to an upstream"
 
 
+def check_filter(port, attempts):
+    for tcp in [False, True]:
+        before = len(attempts)
+        for name, kind in [("ads.example", 1), ("cdn.ads.example", 28),
+                           ("metrics.example", 65), ("pixel.example", 1)]:
+            assert query(port, tcp, name, kind)[3] & 15 == 3, name
+        assert len(attempts) == before, "blocked name reached upstream"
+        for name in ["allowed.ads.example", "sub.allowed.ads.example",
+                     "notads.example", "a.pixel.example", "a.metrics.example"]:
+            before = len(attempts)
+            assert query(port, tcp, name)[3] & 15 == 2, name
+            assert set(attempts[before:]) == {(2, "resolver.test")}, name
+
+
 def check_untrusted(port, attempts, default):
     # Each refused TLS session must reach just the selected listener. RCODE
     # alone could also be caused by an unrelated failure before dialing.
@@ -164,6 +178,9 @@ def exercise(folder, args, local, remote):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     data["remote_path"] = "direct"
+    if args.untrusted_ca:
+        data["filter"] = dict(enabled=True, rules=(ROOT / "examples/filters.txt").read_text().splitlines())
+        data["query_log"] = True
     # Reserve both upstream addresses even for the mock. No public endpoints.
     for route, listener in [("local", local), ("remote", remote)]:
         listener.bind((HOST, 0))
@@ -253,12 +270,17 @@ def exercise(folder, args, local, remote):
                 with running(args.core, policy, config, env, log) as proc:
                     ready(proc)
                     check_untrusted(port, attempts, default)
+                    if default == "remote":
+                        check_filter(port, attempts)
                     if args.client_tls and default == "remote":
                         exercise_clients(args.openssl, tls, True, attempts)
                     assert proc.poll() is None
                 log.seek(0)
                 messages = log.read()
                 assert b"certificate signed by unknown authority" in messages, messages
+                if default == "remote":
+                    assert messages.count(b"kbox_block") == (12 if args.client_tls else 8)
+                    assert messages.count(b"kbox_query") == (63 if args.client_tls else 39)
         print("PASS: real MosDNS rejected untrusted CA. Trusted DoT answers NOT tested.")
         return
 

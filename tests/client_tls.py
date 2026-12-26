@@ -115,6 +115,10 @@ def exercise_clients(openssl, cfg, untrusted, attempts):
                 assert set(attempts[before:]) == {(route, "resolver.test")}
             else:
                 assert code == 0 and result.endswith(socket.inet_aton(f"192.0.2.{route}"))
+        if untrusted:
+            before = len(attempts)
+            assert send(b"\0\0" + question("ads.example")[2:])[3] & 15 == 3
+            assert len(attempts) == before
         try:
             send(request, "wrong.test")
         except ssl.SSLCertVerificationError as exc:

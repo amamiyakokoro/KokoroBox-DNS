@@ -259,3 +259,39 @@ fn reject_invalid_or_conflicting_client_tls() {
         assert!(compile(input).is_err());
     }
 }
+
+#[test]
+fn block_before_routing_with_allow_override_and_opt_in_summary() {
+    let mut input = policy();
+    input["filter"] =
+        json!({"enabled":true,"rules":["||ads.test^","||ADS.TEST^","@@||ok.ads.test^"]});
+    let cfg = compile(input.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "deny")["args"]["exps"],
+        json!(["domain:ads.test"])
+    );
+    assert_eq!(
+        plugin(&cfg, "blocked")["args"],
+        json!([{"exec":"reject 3"}])
+    );
+    assert_eq!(
+        plugin(&cfg, "dispatch")["args"][3],
+        json!({"matches":["qname $deny","!qname $allow"],"exec":"goto blocked"})
+    );
+    assert!(!cfg.to_string().contains("query_summary"));
+    input["query_log"] = json!(true);
+    input["filter"]["response"] = json!("refused");
+    let cfg = compile(input.clone()).unwrap();
+    assert_eq!(plugin(&cfg, "blocked")["args"][1]["exec"], "reject 5");
+    assert_eq!(
+        plugin(&cfg, "dispatch")["args"][0]["exec"],
+        "query_summary kbox_query"
+    );
+    input["filter"]["enabled"] = json!(false);
+    assert!(!compile(input.clone())
+        .unwrap()
+        .to_string()
+        .contains("blocked"));
+    input["filter"]["rules"] = json!(["good.test", "||bad.test^$client=x"]);
+    assert!(compile(input).unwrap_err().contains("line 2"));
+}

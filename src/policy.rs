@@ -7,6 +7,9 @@ use std::net::{IpAddr, SocketAddr};
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     listen_port: u16,
+    filter: Option<crate::filter::Filter>,
+    #[serde(default)]
+    query_log: bool,
     pub client_tls: Option<crate::client_tls::ClientTls>,
     default: Route,
     local_domains: Vec<String>,
@@ -167,6 +170,13 @@ impl Policy {
             json!({"matches":["qname domain:localhost"],"exec":"goto loopback_route"}),
             json!({"matches":[format!("qname {}",suffixes(&PRIVATE).join(" "))],"exec":"reject 5"}),
         ];
+        if let Some(filter) = &self.filter {
+            filter.append(&mut plugins, &mut rules, self.query_log)?;
+        }
+        if self.query_log {
+            // Outer summary counts every question. Blocked questions also get a marker.
+            rules.insert(0, json!({"exec":"query_summary kbox_query"}));
+        }
         for (name, domains) in [
             ("local", &self.local_domains),
             ("remote", &self.remote_domains),

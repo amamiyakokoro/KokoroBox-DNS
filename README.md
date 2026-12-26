@@ -102,6 +102,25 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 - `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
 - 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 主機名。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
 
+## DNS 過濾與 AdGuard Home 邊界
+
+政策最外層可選欄位如下。預設不開啟過濾及查詢摘要。未內建第三方封鎖資料，請使用自行核實的清單。[範例清單](examples/filters.txt) 僅含測試名稱。
+
+```json
+{
+  "filter": {
+    "enabled": true,
+    "response": "nxdomain",
+    "rules": ["||ads.example^", "@@||allowed.ads.example^", "0.0.0.0 pixel.example", "metrics.example"]
+  },
+  "query_log": false
+}
+```
+
+1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"`。所有查詢類型按原始 QNAME 判斷，不解析網頁或回應中的別名。
+2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
+3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意 hosts 重寫、CNAME 過濾、清單訂閱更新、每客戶端政策、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
+
 ## 啟動自己核實的核心
 
 以官方 [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) 的插件及命令介面為參照。需要含 [標準插件](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/enabled_plugins.go) 的核心。使用前自行核實來源、版本、架構及完整性。工具不搜尋 PATH、不驗證二進位簽章或版本，也不會替你取得核心。
