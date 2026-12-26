@@ -41,6 +41,129 @@ for (const k of ["local", "remote", ...secondary]) {
     el(k + "_path_field").hidden = el(k + "_transport").value !== "doh";
   };
 }
+// Keep group order and endpoint order explicit. These forms never write to
+// the running core. The same settings() drives explain, preview and save.
+const groupList = el("group_list");
+function groupControl(parent, key, caption, value, options) {
+  const label = document.createElement("label");
+  label.textContent = t(caption);
+  const field = document.createElement(options ? "select" : "input");
+  field.autocomplete = "off";
+  field.dataset.field = key;
+  if (options) for (const [v, text] of options) field.append(new Option(t(text), v));
+  field.value = value ?? "";
+  label.append(field);
+  parent.append(label);
+  return field;
+}
+function groupButton(parent, key, text, run) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.action = key;
+  button.textContent = t(text);
+  button.onclick = () => {
+    run();
+    refreshGroups();
+    note(t("草稿已變更，請重新檢查。"));
+  };
+  parent.append(button);
+}
+function refreshGroups(selected = el("fallback").value) {
+  const choice = el("fallback");
+  // Keep missing references visible until explicitly changed.
+  if (!choice.options) return;
+  while (choice.options.length > 4) choice.remove(4);
+  const targets = new Set();
+  for (const row of groupList.children) {
+    const name = row.querySelector('[data-field="name"]').value.trim();
+    if (name) targets.add("group:" + name);
+    for (const [i, item] of [...row.querySelectorAll(".endpoint")].entries()) {
+      item.querySelector("legend").textContent = t("上游 {0}", i + 1);
+      item.querySelector('[data-action="up"]').disabled = !i;
+      item.querySelector('[data-action="down"]').disabled = !item.nextElementSibling;
+    }
+  }
+  for (const target of targets) choice.append(new Option(target, target));
+  if (selected.startsWith("group:") && !targets.has(selected)) {
+    choice.append(new Option(selected + " (?)", selected));
+  }
+  choice.value = selected;
+}
+function addEndpoint(list, server = {}) {
+  const row = document.createElement("fieldset");
+  row.className = "endpoint";
+  row.append(document.createElement("legend"));
+  const fields = document.createElement("div");
+  fields.className = "group-fields";
+  const transport = groupControl(fields, "transport", "傳輸協定", server.transport || "doh",
+    [["doh", "DoH"], ["dot", "DoT"]]);
+  groupControl(fields, "server_name", "TLS 伺服器名稱", server.server_name);
+  groupControl(fields, "dial_ip", "固定 IP", server.dial_ip);
+  groupControl(fields, "port", "上游埠", server.port ?? 443).inputMode = "numeric";
+  const path = groupControl(fields, "doh_path", "DoH 路徑", server.doh_path);
+  path.placeholder = "/dns-query";
+  transport.onchange = () => { path.parentElement.hidden = transport.value !== "doh"; };
+  transport.onchange();
+  const buttons = document.createElement("div");
+  buttons.className = "group-actions";
+  groupButton(buttons, "up", "上移", () => list.insertBefore(row, row.previousElementSibling));
+  groupButton(buttons, "down", "下移", () => list.insertBefore(row.nextElementSibling, row));
+  groupButton(buttons, "remove", "移除上游", () => row.remove());
+  row.append(fields, buttons);
+  list.append(row);
+}
+function addGroup(group = {}) {
+  const row = document.createElement("div");
+  row.className = "group-row";
+  const fields = document.createElement("div");
+  fields.className = "group-fields";
+  const name = groupControl(fields, "name", "群組名稱", group.name);
+  name.placeholder = "media";
+  name.oninput = () => refreshGroups();
+  groupControl(fields, "path", "連線路徑", group.path || "remote",
+    [["remote", "沿用境外路徑"], ["direct", "直連"]]);
+  for (const [key, caption, fallback] of [["concurrent", "每批並行數", "1"], ["threshold_ms", "回退門檻（毫秒）", "500"]]) {
+    const input = groupControl(fields, key, caption, group[key]);
+    input.placeholder = fallback;
+    input.inputMode = "numeric";
+  }
+  const list = document.createElement("div");
+  for (const server of group.upstreams || [{}]) addEndpoint(list, server);
+  const actions = document.createElement("div");
+  actions.className = "group-actions";
+  groupButton(actions, "append", "新增上游", () => addEndpoint(list));
+  groupButton(actions, "delete", "移除群組", () => row.remove());
+  row.append(fields, list, actions);
+  groupList.append(row);
+  return name;
+}
+el("add_group").onclick = () => {
+  addGroup().focus();
+  refreshGroups();
+  note(t("草稿已變更，請重新檢查。"));
+};
+function readGroups() {
+  const read = (row, key) => row.querySelector('[data-field="' + key + '"]').value.trim();
+  function number(text) {
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text))) throw Error(t("請填寫整數。"));
+    return Number(text);
+  }
+  return [...groupList.children].map(row => {
+    const group = {name:read(row, "name"), path:read(row, "path")};
+    for (const key of ["concurrent", "threshold_ms"]) {
+      const text = read(row, key);
+      if (text) group[key] = number(text);
+    }
+    group.upstreams = [...row.querySelectorAll(".endpoint")].map(item => {
+      const server = {port:number(read(item, "port"))};
+      for (const key of ["transport", "server_name", "dial_ip"]) server[key] = read(item, key);
+      const path = read(item, "doh_path");
+      if (server.transport === "doh" && path) server.doh_path = path;
+      return server;
+    });
+    return group;
+  });
+}
 function port(id) {
   const raw = el(id).value.trim();
   if (!/^[0-9]{1,5}$/.test(raw)) throw Error(t("埠號必須為整數。"));
@@ -56,6 +179,9 @@ function fill() {
   el("importStatus").textContent = "";
   el("rules").value = (f.rules || []).join("\n");
   el("response").value = f.response || "nxdomain";
+  groupList.replaceChildren();
+  for (const group of v.upstream_groups || []) addGroup(group);
+  refreshGroups(v.default);
   el("fallback").value = v.default;
   el("ordered_rules").value = (v.ordered_rules || []).join("\n");
   for (const k of secondary) {
@@ -101,6 +227,7 @@ function settings() {
     remote_path: el("proxy").checked ? {[el("lanProxy").checked ? "lan_socks5" : "socks5"]: el("address").value.trim()} : "direct",
     query_log: el("querylog").checked
   };
+  if (groupList.children.length || data.settings.upstream_groups) next.upstream_groups = readGroups();
   next.listen_port = port("listen_port");
   if (el("ordered_rules").value || data.settings.ordered_rules) next.ordered_rules = names("ordered_rules");
   for (const k of ["local", "remote", ...secondary]) {
@@ -176,6 +303,8 @@ function lock() {
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
   el("report").hidden = el("comparison").hidden = true;
+  groupList.replaceChildren();
+  refreshGroups("remote");
   el("rows").replaceChildren();
   for (const field of document.querySelectorAll("input,textarea")) {
     if (field.type === "checkbox") field.checked = false;
@@ -339,7 +468,8 @@ function describeRoute(result) {
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
     hosts:"Hosts", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
-  const lines = [t(routes[result.route] || result.route) + " · " + why];
+  const title = result.route === "group" ? "group:" + result.lookup.group : t(routes[result.route] || result.route);
+  const lines = [title + " · " + why];
   if (result.redirected) lines.push(t("已套用重新導向"));
   if (result.filter_exception) lines.push(t("已套用過濾例外"));
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
@@ -349,10 +479,12 @@ function describeRoute(result) {
     const when = {cache_miss:"快取未命中", always_standby:"同步查詢境外備援",
       primary_failed_or_threshold:"本地失敗或超過門檻", local_answer_rejected:"本地答案未通過"};
     for (const step of lookup.upstreams) {
-      const trigger = when[step.when];
+      const trigger = step.batch > 1 ? "前一批失敗或超過門檻" : when[step.when];
       const paths = (step.parallel || [step]).map(endpoint).join(" + ");
-      lines.push(t(routes[step.route]) + " · " + paths + (trigger ? " · " + t(trigger) : ""));
+      const label = step.batch ? t("第 {0} 批", step.batch) : t(routes[step.route]);
+      lines.push(label + " · " + paths + (trigger ? " · " + t(trigger) : ""));
     }
+    if (lookup.threshold_ms) lines.push(t("回退門檻（毫秒）") + " " + lookup.threshold_ms);
     if (lookup.fallback) {
       const fb = lookup.fallback;
       lines.push(fb.threshold_ms + " ms · " + t(fb.primary_match === "all_local_ips" ? "要求全部 IP 符合本地清單" : "任一 IP 命中即可"));
@@ -386,6 +518,7 @@ el("workspace").oninput = e => {
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));
 };
 const labels = {
+  upstream_groups:"上游群組",
   doh_path:"DoH 路徑", fallback_threshold_ms:"回退門檻（毫秒）",
   fallback_always_standby:"同步查詢境外備援", fallback_require_all:"要求全部 IP 符合本地清單",
   listen_port:"回環 DNS 埠", transport:"傳輸協定", server_name:"TLS 伺服器名稱", dial_ip:"固定 IP", port:"上游埠",

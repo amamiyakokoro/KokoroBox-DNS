@@ -31,7 +31,7 @@ DEFAULTS = {
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
                    "fallback_require_all": None},
 }
-FIELDS = {*NETWORK, "ordered_rules", "query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
+FIELDS = {*NETWORK, "upstream_groups", "ordered_rules", "query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/i18n.js": ("i18n.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
@@ -99,6 +99,13 @@ def check_form(policy):
     for key in SECONDARY:
         if policy.get(key) is not None and not isinstance(policy[key], dict):
             raise ValueError("expected secondary endpoint")
+    groups = policy.get("upstream_groups", [])
+    if not isinstance(groups, list) or any(
+            not isinstance(g, dict) or not isinstance(g.get("path"), str)
+            or not isinstance(g.get("upstreams"), list)
+            or any(not isinstance(s, dict) or not isinstance(s.get("transport"), str)
+                   for s in g["upstreams"]) for g in groups):
+        raise ValueError("invalid group")
     path = policy.get("remote_path")
     if path != "direct" and not (isinstance(path, dict) and set(path) in ({"socks5"}, {"lan_socks5"})):
         raise ValueError("invalid remote_path")
@@ -115,8 +122,9 @@ def projection(policy, network=False):
     for key in SECONDARY:
         if view.get(key) is None:
             view.pop(key, None)
-    if view.get("ordered_rules") == []:
-        del view["ordered_rules"]
+    for key in ("ordered_rules", "upstream_groups"):
+        if view.get(key) == []:
+            del view[key]
     view.setdefault("query_log", False)
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
@@ -148,6 +156,8 @@ def policy_diff(base, draft, network=False):
         change = {"field": field}
         if isinstance(old, list) and isinstance(new, list):
             # Count duplicates and preserve order-only changes as +0/-0.
+            if field == "upstream_groups":
+                old, new = ([json.dumps(g, sort_keys=True) for g in items] for items in (old, new))
             delta = Counter(new)
             delta.subtract(old)
             change.update(added=sum(n for n in delta.values() if n > 0),
@@ -162,7 +172,7 @@ def policy_diff(base, draft, network=False):
             for key in DEFAULTS[field]:
                 compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         else:
-            missing = [] if field == "ordered_rules" else None
+            missing = [] if field in ("ordered_rules", "upstream_groups") else None
             compare(field, before.get(field, missing), after.get(field, missing))
     return dict(before_sha256=fingerprint(before), after_sha256=fingerprint(after), changes=changes)
 
@@ -247,6 +257,8 @@ class Editor:
             check_form(candidate)
             if self.web_port and (candidate["listen_port"] == self.web_port
                     or candidate["remote_path"] == {"socks5": f"127.0.0.1:{self.web_port}"}
+                    or any(s.get("dial_ip") == "127.0.0.1" and s.get("port") == self.web_port
+                           for group in candidate.get("upstream_groups", []) for s in group["upstreams"])
                     or any(candidate[key].get("dial_ip") == "127.0.0.1"
                            and candidate[key].get("port") == self.web_port
                            for key in ("local", "remote", *SECONDARY) if candidate.get(key))):

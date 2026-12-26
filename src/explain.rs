@@ -109,10 +109,38 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         ],
         "gray" => vec![upstream(p, "remote", first)?],
         "remote" | "local" => vec![upstream(p, route, first)?],
+        r if r.starts_with("group_") => {
+            let mut batches = Vec::new();
+            while p.contains_key(format!("{r}_batch{}_tls", batches.len()).as_str()) {
+                let i = batches.len();
+                let mut step = upstream(
+                    p,
+                    &format!("{r}_batch{i}"),
+                    if i == 0 {
+                        first
+                    } else {
+                        "primary_failed_or_threshold"
+                    },
+                )?;
+                step["route"] = json!("group");
+                step["batch"] = json!(i + 1);
+                batches.push(step);
+            }
+            if batches.is_empty() {
+                return None;
+            }
+            batches
+        }
         _ => return None,
     };
     let mut info = json!({"cache_eligible":cache,"ddns_ttl":ttl,
                 "deny_ip_check":p.contains_key("unsafe_ips"),"upstreams":steps});
+    if let Some(group) = route.strip_prefix("group_") {
+        info["group"] = json!(group);
+        if let Some(ms) = p.get(format!("{route}_tls").as_str())?.get("threshold") {
+            info["threshold_ms"] = ms.clone();
+        }
+    }
     if route == "fallback" {
         let strict = p
             .get("fallback_primary")?
@@ -224,7 +252,11 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 (route, reason)
             }
         };
-        report["route"] = json!(route);
+        report["route"] = json!(if route.starts_with("group_") {
+            "group"
+        } else {
+            route
+        });
         report["reason"] = json!(reason);
         return Some(report);
     }

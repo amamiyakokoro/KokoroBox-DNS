@@ -28,6 +28,10 @@ fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
 }
 
 impl Resolution {
+    pub fn has_deny_ips(&self) -> bool {
+        !self.deny_ips.is_empty()
+    }
+
     pub fn prepare(
         &self,
         plugins: &mut Vec<Value>,

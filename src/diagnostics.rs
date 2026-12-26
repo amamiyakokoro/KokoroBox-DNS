@@ -114,6 +114,15 @@ impl Language {
                 "socks5 须使用不冲突的回环端口，最小为 1024",
             ),
             "expected reverse DNS suffix" => ("請填寫反向 DNS 後綴", "请填写反向 DNS 后缀"),
+            "invalid default route or group" => ("預設路徑或群組無效", "默认路径或组无效"),
+            "invalid or duplicate upstream group name" => {
+                ("上游群組名稱無效或重複", "上游组名称无效或重复")
+            }
+            "too many upstream groups" => ("上游群組最多 16 組", "上游组最多 16 组"),
+            "invalid group size, concurrency or threshold" => (
+                "請檢查上游數量、並行數與回退門檻",
+                "请检查上游数量、并发数与回退阈值",
+            ),
             "invalid ordered rule" => ("優先規則的動作或條件無效", "优先规则的动作或条件无效"),
             "too many ordered rule groups" => {
                 ("優先規則分組超過 256 組", "优先规则分组超过 256 组")

@@ -330,7 +330,12 @@ class Native(unittest.TestCase):
         with f.running("--web-log", f.log):
             for action in ("state","logs"):
                 self.assertEqual(f.api(action), reference.request("/api/"+action, {}))
+            endpoint = json.loads(original[0])["local"]
+            group = {"name":"media","path":"remote","upstreams":[endpoint]}
             for revision, settings in enumerate([
+                {"upstream_groups":[group],"default":"group:media"},
+                {"upstream_groups":[dict(group,path="direct")],"ordered_rules":["group:media domain:one.test"]},
+                {"upstream_groups":[],"default":"remote","ordered_rules":[]},
                 {"filter":{"enabled": True,"rules":["private.test","! 備註","private.test",""]},
                  "records":{"hosts":["nas.home.arpa 192.0.2.4"],"ptr_from_hosts":True},
                  "resolution":{"cache_entries":100}},

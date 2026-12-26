@@ -22,7 +22,8 @@ pub const LIMIT: usize = 4 * 1024 * 1024;
 const INVALID: &str = "政策欄位或格式不正確";
 const GROUPS: [&str; 5] = ["records", "resolution", "filter", "local", "remote"];
 const SECONDARY: [&str; 2] = ["local_secondary", "remote_secondary"];
-const FIELDS: [&str; 14] = [
+const FIELDS: [&str; 15] = [
+    "upstream_groups",
     "local_secondary",
     "remote_secondary",
     "ordered_rules",
@@ -94,6 +95,18 @@ fn shape(data: &Value) -> Result<(), String> {
         || SECONDARY
             .iter()
             .any(|k| !data[k].is_null() && !data[k].is_object())
+        || data.get("upstream_groups").is_some_and(|v| {
+            v.as_array().is_none_or(|groups| {
+                groups.iter().any(|g| {
+                    !g.is_object()
+                        || !g["path"].is_string()
+                        || g["upstreams"].as_array().is_none_or(|u| {
+                            u.iter()
+                                .any(|s| !s.is_object() || !s["transport"].is_string())
+                        })
+                })
+            })
+        })
         || !data["default"].is_string()
         || !(data["remote_path"] == "direct"
             || data["remote_path"]["socks5"].is_string()
@@ -130,8 +143,10 @@ fn normalized(policy: &Value, network: bool) -> Value {
             v.as_object_mut().unwrap().remove(field);
         }
     }
-    if v["ordered_rules"] == json!([]) {
-        v.as_object_mut().unwrap().remove("ordered_rules");
+    for key in ["ordered_rules", "upstream_groups"] {
+        if v[key] == json!([]) {
+            v.as_object_mut().unwrap().remove(key);
+        }
     }
     let defaults = json!({"query_log":false,"filter":{"enabled":false,"response":"nxdomain","rules":[]},
         "records":{"hosts":[],"ptr":[],"ptr_from_hosts":false,"redirects":[],"private_domains":[]},
@@ -218,7 +233,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
             for &sub in fields {
                 compare(format!("{k}.{sub}"), &a[k][sub], &b[k][sub]);
             }
-        } else if k == "ordered_rules" {
+        } else if matches!(k, "ordered_rules" | "upstream_groups") {
             let empty = json!([]);
             compare(
                 k.to_string(),
@@ -248,6 +263,12 @@ fn conflicts(v: &Value, port: u16) -> bool {
             .iter()
             .any(|k| same(&v["client_tls"][k]))
         || v["remote_path"]["socks5"] == format!("127.0.0.1:{port}")
+        || v["upstream_groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|g| g["upstreams"].as_array().into_iter().flatten())
+            .any(|s| s["dial_ip"] == "127.0.0.1" && same(&s["port"]))
         || ["local", "remote", "local_secondary", "remote_secondary"]
             .iter()
             .any(|k| v[k]["dial_ip"] == "127.0.0.1" && same(&v[k]["port"]))

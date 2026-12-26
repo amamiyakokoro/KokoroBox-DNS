@@ -617,6 +617,43 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('lanProxy').disabled && !document.getElementById('lanProxy').checked")
         assert tab.text("endpoint") == "127.0.0.1:15353"
         assert native.revision == 2 and native.source.read_bytes() == original
+        tab.click("#groups summary")
+        tab.click("#add_group")
+        def group_field(key, value, index=0):
+            tab.js(f"""(() => {{
+              const field=document.querySelectorAll('#group_list [data-field="{key}"]')[{index}];
+              field.value={json.dumps(value)};
+              field.dispatchEvent(new Event('input',{{bubbles:true}}));
+              field.dispatchEvent(new Event('change',{{bubbles:true}}));
+            }})()""")
+        group_field("name", "media")
+        group_field("threshold_ms", "280")
+        group_field("server_name", "first.test")
+        group_field("dial_ip", "192.0.2.31")
+        tab.click('[data-action="append"]')
+        group_field("server_name", "second.test", 1)
+        group_field("transport", "dot", 1)
+        group_field("port", "853", 1)
+        group_field("dial_ip", "192.0.2.32", 1)
+        tab.click('[data-action="down"]')
+        tab.fill("fallback", "group:media")
+        tab.fill("ordered_rules", "group:media domain:group.test\n" + rules)
+        tab.fill("test_name", "play.group.test")
+        tab.click("#explain")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert all(k in tab.text("test_result") for k in ["group:media", "第 2 批", "280", "DoT", "DoH"]), tab.text("test_result")
+        tab.click("#save")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert native.revision == 3 and "上游群組" in tab.text("notice")
+        tab.click("#logout")
+        assert not tab.js("document.getElementById('group_list').children.length")
+        login(tab, native)
+        assert tab.js("document.getElementById('fallback').value") == "group:media"
+        assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "dot"
+        tab.click('[data-action="delete"]')
+        tab.click("#save")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert native.revision == 3 and native.source.read_bytes() == original
         tab.click("#logout")
         print("PASS embedded console matches Python fingerprints, isolated settings save and unlock")
 

@@ -77,7 +77,7 @@ mkdir -m 700 runtime
 |---|---|
 | `listen_port` | 1024–65535，TCP 與 UDP 必須都可用。測試時選未占用的高埠。 |
 | `local_domains`、`remote_domains` | JSON 字串陣列，可為空。每項匹配自身及完整子網域標籤，忽略大小寫。使用 ASCII 或已轉換的 Punycode，不帶末尾點、萬用字元或 MosDNS 指令。例如 `example.org` 會命中 `a.example.org`，不命中 `notexample.org`。 |
-| `default` | 必填，只處理未命中的名稱。可用 `"local"`、`"remote"`，開發版另可明確選 `"gray"` 或 `"fallback"`。若未知網域也應避免送至本地，選 `"remote"`。 |
+| `default` | 必填，只處理未命中的名稱。可用 `"local"`、`"remote"`，開發版另可明確選 `"gray"`、`"fallback"` 或 `"group:名稱"`。若未知網域也應避免送至本地，選 `"remote"`。 |
 | `local`、`remote` | 各指定一個 TLS 上游，兩條路徑都必須提供。 |
 | `local_secondary`、`remote_secondary` | 開發版可各加一個並行端點，欄位與對應的主上游相同。省略或填 null 即停用。 |
 | `transport` | `"dot"` 或 `"doh"`。DoH 預設使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
@@ -122,10 +122,34 @@ mkdir -m 700 runtime
 
 先執行既有 PTR、保留名稱、靜態紀錄、私有區、過濾與重新導向保護，再對最終名稱套用優先規則，第一條命中即停止分流。接著才用原有後綴清單，最後使用 `default`。因此上例的精確白名單可先於 HTTPS 類型封鎖，灰名單強制境外也先於國內父網域。需要強制境外的名稱應排在可能命中的本地規則之前。使用 `explain` 檢視名稱規則的 `rule`（從 1 開始）及路徑，類型封鎖會顯示 `reason=qtype`。
 
-- `local`、`remote`、`gray` 或 `fallback` 後加一個空格，再填 `domain:`（含自身與子網域）、`full:`（精確）或 `keyword:`（不分 ASCII 大小寫的子字串，可跨標籤）。關鍵字限英數、點和連字號，須含英數。相鄰同動作合成一組，最多 256 組，避免為每條清單項目產生外掛。
+- `local`、`remote`、`gray`、`fallback` 或 `group:名稱` 後加一個空格，再填 `domain:`（含自身與子網域）、`full:`（精確）或 `keyword:`（不分 ASCII 大小寫的子字串，可跨標籤）。關鍵字限英數、點和連字號，須含英數。相鄰同動作合成一組，最多 256 組，避免為每條清單項目產生外掛。
 - 特例 `nxdomain qtype:65` 僅拒絕 HTTPS 記錄查詢，不會禁止 DoH 傳輸。此行單獨計為一組。不接受任意 MosDNS 指令或檔案引用。開發版另有 `regexp:` 子集，保留模式大小寫和跳脫。例如 Web 單行填 `remote regexp:^cdn[0-9]+\.example$`，JSON 字串中的反斜線需雙寫。限 256 條、每條最多 512 個可見 ASCII 字元，另限制編譯大小和巢狀深度。拒絕匹配空字串、反向參照、先行斷言及部分跨引擎不一致的寫法。離線檢查使用 Rust regex，實際匹配由 MosDNS 負責。仍應核對兩者對代表性名稱的判定。
 - 對帶有 `:@` 的 domain、full 以及 regexp 保留完整字串。它可能是清單來源的標記，但移除會改變匹配範圍。不把它解讀成篩選指令，也不自動補入去標記後的名稱。
 - **選擇 gray 預設值會先向本地透露未分類 A／AAAA 名稱**，必須提供 `resolution.local_ips`。本地回答通過下述全部位址檢查才會採用，否則循序向境外重查。其他類型走境外。若要重現計時備援，另選下列模式。
+
+### 具名上游群組
+
+原有 `local`、`remote` 及各自的第二上游維持不變。需要按網域指定不同解析器時，加入 `upstream_groups`，再以 `group:名稱` 作為優先規則的動作或 `default`。例如在原政策加入以下欄位，保留更優先的境外例外。
+
+```json
+{
+  "ordered_rules": ["remote full:private.video.example", "group:media domain:video.example"],
+  "upstream_groups": [{
+    "name": "media", "path": "remote", "concurrent": 2, "threshold_ms": 250,
+    "upstreams": [
+      {"transport":"doh","server_name":"a.example","dial_ip":"192.0.2.11","port":443},
+      {"transport":"dot","server_name":"b.example","dial_ip":"192.0.2.12","port":853},
+      {"transport":"doh","server_name":"c.example","dial_ip":"192.0.2.13","port":443,"doh_path":"/team/dns"}
+    ]
+  }]
+}
+```
+
+- 最多 16 組，名稱為 1–32 個小寫 ASCII 英數或連字號，第一字須為字母。每組 1–6 個加密端點，沿用原有的 TLS、固定 IP、DoH 路徑及埠檢查。同組不可重複 IP 與埠的組合。
+- `path` 必填。`remote` 沿用政策的 `remote_path` 及 `--proxy` 覆寫，可能為直連或 SOCKS5。`direct` 一律直連。同組的所有批次使用相同路徑，不會因代理故障改走直連。
+- `concurrent` 預設 1，最多 3 且不可超過端點數。上例同時向前兩個端點查詢，失敗或超過 250 毫秒才啟動第三個。[MosDNS forward](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L232-L299) 在每批內選擇結果，同批端點無先後保證，競速不能驗證答案。`threshold_ms` 預設 500，範圍 1–5000，每批分別計時。開啟下一批後，前一批仍可能先回覆，整體仍受核心查詢期限限制。
+- 非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。正常 NXDOMAIN、NODATA 可直接採用。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按 `cache_entries` 各自分配快取，設定多組時請留意記憶體。
+- Web「分流與代理 → 上游群組」可新增、移除與調整端點順序。更名或刪除請同步修改優先規則及未分類網域的選擇。未定義的引用會阻止儲存。試算和 CLI `explain` 的 `route` 為 `group`，`lookup.group` 顯示代號，`lookup.upstreams` 按批次列出可能路徑，不顯示端點地址。
 
 ### 計時回退
 

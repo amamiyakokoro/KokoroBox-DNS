@@ -19,6 +19,119 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn ordered_group_batches_reuse_policy_without_leaking_endpoints() {
+    let mut p = policy();
+    let mut third = p["remote"].clone();
+    third["dial_ip"] = json!("192.0.2.33");
+    p["upstream_groups"] = json!([
+        {"name":"media","path":"remote","upstreams":[p["remote"],p["local"],third],"concurrent":2,"threshold_ms":180},
+        {"name":"office","path":"direct","upstreams":[p["local"]]}
+    ]);
+    p["ordered_rules"] = json!([
+        "local full:keep.cn",
+        "group:media keyword:cdn",
+        "group:media domain:cn",
+        "remote domain:cn"
+    ]);
+    p["default"] = json!("group:office");
+    p["resolution"] = json!({"cache_entries":100,"deny_ips":["203.0.113.0/24"],
+        "ddns_domains":["dyn.cn"],"ddns_ttl":4});
+    let c = compile(p.clone()).unwrap();
+    assert_eq!(plugin(&c, "group_media_tls")["args"]["threshold"], 180);
+    assert_eq!(
+        plugin(&c, "group_media_tls")["args"]["always_standby"],
+        false
+    );
+    assert_eq!(
+        plugin(&c, "group_media_batch0_tls")["args"]["concurrent"],
+        2
+    );
+    assert_eq!(
+        plugin(&c, "group_media_batch1_tls")["args"]["concurrent"],
+        1
+    );
+    for tag in [
+        "group_office_cache",
+        "group_media_cache",
+        "remote_cache",
+        "local_cache",
+    ] {
+        assert_eq!(plugin(&c, tag)["args"]["size"], 100);
+    }
+    let m = serde_json::from_value(p).unwrap();
+    let check = |name| crate::explain::predict(&m, name, "AAAA").unwrap();
+    let report = check("dyn.cn");
+    assert_eq!(report["rule"], 3);
+    assert_eq!(report["lookup"]["group"], "media");
+    assert_eq!(report["lookup"]["threshold_ms"], 180);
+    assert_eq!(report["lookup"]["ddns_ttl"], 4);
+    assert_eq!(report["lookup"]["cache_eligible"], false);
+    assert_eq!(
+        report["lookup"]["upstreams"][0]["parallel"][1]["path"],
+        "socks5"
+    );
+    assert_eq!(report["lookup"]["upstreams"][1]["path"], "socks5");
+    assert!(!report.to_string().contains("192.0."));
+    assert_eq!(check("keep.cn")["route"], "local");
+    assert_eq!(check("cdn.test")["lookup"]["cache_eligible"], true);
+    assert_eq!(check("unknown.test")["lookup"]["group"], "office");
+    assert_eq!(
+        check("unknown.test")["lookup"]["upstreams"][0]["path"],
+        "direct"
+    );
+}
+
+#[test]
+fn group_references_bounds_and_conflicts() {
+    let mut p = policy();
+    let old = compile(p.clone()).unwrap();
+    p["upstream_groups"] = json!([]);
+    assert_eq!(compile(p.clone()).unwrap(), old);
+    p["ordered_rules"] = json!(["group:work domain:example"]);
+    assert!(compile(p.clone()).is_err());
+    let group = json!({"name":"work","path":"remote","upstreams":[p["local"]]});
+    p["upstream_groups"] = json!([group, group]);
+    assert!(compile(p.clone()).is_err());
+    p["upstream_groups"] = json!([group]);
+    for (field, value) in [
+        ("concurrent", json!(0)),
+        ("concurrent", json!(2)),
+        ("threshold_ms", json!(5001)),
+        ("upstreams", json!([])),
+        ("upstreams", json!([p["local"], p["local"]])),
+        ("path", json!("auto")),
+        ("extra", json!(true)),
+    ] {
+        let mut bad = p.clone();
+        bad["upstream_groups"][0][field] = value;
+        assert!(compile(bad).is_err());
+    }
+    for id in [
+        "",
+        "A",
+        "1",
+        "_foo",
+        "a b",
+        "bad:name",
+        "a\nb",
+        "abcdefghijklmnopqrstuvwxyz0123456",
+    ] {
+        let mut bad = p.clone();
+        bad["upstream_groups"][0]["name"] = json!(id);
+        bad["ordered_rules"] = json!([]);
+        assert!(compile(bad).is_err());
+    }
+    for port in [15353, 7890, 53] {
+        let mut bad = p.clone();
+        bad["upstream_groups"][0]["upstreams"][0]["dial_ip"] = json!("127.0.0.1");
+        bad["upstream_groups"][0]["upstreams"][0]["port"] = json!(port);
+        assert!(compile(bad).is_err());
+    }
+    p["default"] = json!("group:missing");
+    assert!(compile(p).is_err());
+}
+
+#[test]
 fn ordered_dispatch_is_first_match_after_privacy_and_filtering() {
     let mut p = policy();
     p["records"] = json!({"private_domains":["corp.test"],"redirects":["alias.test x.example.cn"]});

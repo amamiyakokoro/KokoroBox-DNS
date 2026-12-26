@@ -46,7 +46,7 @@ def check_pair(port, suffix, ip=None):
 
 @contextmanager
 def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
-          resolution=None, *, front_test=False, unreachable_lan=False, pair=None, standby=False, ordered=None):
+          resolution=None, *, front_test=False, unreachable_lan=False, pair=None, standby=False, ordered=None, groups=None):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
@@ -77,6 +77,8 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
                              dial_ip=HOST, port=server.addr[1])
             if server.transport == "doh" and server.doh_path != "/dns-query":
                 data[tag]["doh_path"] = server.doh_path
+        if groups:
+            data["upstream_groups"] = groups
         if ordered:
             data["ordered_rules"] = ordered
         if standby:
@@ -96,7 +98,7 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
                        check=True, stdout=subprocess.DEVNULL)
         forwards = {p["tag"]: p["args"] for p in json.loads(config.read_text())["plugins"]
                     if p["type"] == "forward"}
-        assert set(forwards) == {"local_tls", "remote_tls"}
+        assert {k for k in forwards if not k.startswith("group_")} == {"local_tls", "remote_tls"}
         for tag, server in [("local", local), ("remote", remote)]:
             entry = forwards[tag + "_tls"]
             upstream = entry["upstreams"][0]
@@ -467,6 +469,91 @@ def timed_rule_checks(core, trusted, root, contexts):
         print(f"PASS scoped gray/fallback, delayed {elapsed:.3f}s, strict A/AAAA, custom DoH paths, SOCKS5 and outages", flush=True)
 
 
+def group_checks(core, trusted, root, contexts):
+    """Use distinct TLS responders to prove order, fan-out and route isolation."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.10") as first, \
+            Upstream(contexts[0], "doh", "192.0.2.11") as second, \
+            Upstream(contexts[0], "doh", "192.0.2.12") as third, \
+            Upstream(contexts[1], "dot", "198.51.100.20") as remote, \
+            Relay(remote.addr) as relay:
+        def endpoint(s):
+            return dict(transport=s.transport, server_name="resolver.test" if s is remote else "local.test",
+                        dial_ip=HOST, port=s.addr[1])
+        ordered = ["remote full:private.group.test", "group:series domain:group.test",
+                   "group:pair domain:pair.test", "group:tunnel domain:tunnel.test"]
+        groups = [
+            dict(name="series", path="direct", upstreams=list(map(endpoint, (first, second, third))),
+                 concurrent=1, threshold_ms=250),
+            dict(name="pair", path="direct", upstreams=list(map(endpoint, (second, third, first))),
+                 concurrent=2, threshold_ms=250),
+            # The relay will refuse the first destination. Neither may be dialed directly.
+            dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))) ]
+        settings = dict(cache_entries=100, deny_ips=["203.0.113.9"],
+                        ddns_domains=["dyn.group.test"], ddns_ttl=4)
+        with start(Path(tmp), core, trusted, first, remote, relay, True,
+                   "resolver.test", settings, ordered=ordered, groups=groups) as port:
+            def check(name, server, tcp=False):
+                rows = answers(port, tcp, name, rcode=0 if server else 2)
+                if not server:
+                    assert not rows
+                    return
+                assert len(rows) == 1 and rows[0][2] == ip_address(server.ip).packed, name
+                return rows[0][1]
+
+            for tcp in (False, True):
+                check("hot.group.test", first, tcp)
+                assert check("dyn.group.test", first, tcp) == 4
+            assert first.questions.count(("hot.group.test", 1)) == 1
+            assert first.questions.count(("dyn.group.test", 1)) == 2
+            assert not second.questions and not third.questions
+            for name, code in (("nx.group.test", 3), ("empty.group.test", 0)):
+                first.records[name, 1] = (code, 30, [])
+                assert not answers(port, False, name, rcode=code)
+            for name, result in (("bad.group.test", (0, 30, ["203.0.113.9"])),
+                                 ("retry.group.test", (2, 0, [])), ("refused.group.test", (5, 0, []))):
+                first.records[name, 1] = result
+                check(name, second, True)
+            first.records["last.group.test", 1] = (2, 0, [])
+            second.records["last.group.test", 1] = (5, 0, [])
+            check("last.group.test", third)
+            assert third.questions == [("last.group.test", 1)]
+            assert ("nx.group.test", 1) not in second.questions and ("empty.group.test", 1) not in second.questions
+            check("private.group.test", remote)
+            assert ("private.group.test", 1) not in first.questions
+            check("play.tunnel.test", remote, True)
+            assert third.addr in relay.targets and remote.addr in relay.targets
+            assert ("play.tunnel.test", 1) not in third.questions
+            relay.stop()
+            check("out.tunnel.test", None)
+            assert ("out.tunnel.test", 1) not in third.questions + remote.questions + first.questions
+            rows = answers(port, False, "both.pair.test")
+            assert rows[0][2] in (ip_address(second.ip).packed, ip_address(third.ip).packed)
+            for _ in range(50):
+                if all(("both.pair.test", 1) in s.questions for s in (second, third)):
+                    break
+                time.sleep(.01)
+            assert all(("both.pair.test", 1) in s.questions for s in (second, third))
+            assert ("both.pair.test", 1) not in first.questions
+            original = first.answer
+
+            def slow(*args):
+                time.sleep(1)
+                return original(*args)
+
+            first.answer = slow
+            before = time.monotonic()
+            check("late.group.test", second, True)
+            elapsed = time.monotonic() - before
+            assert .19 < elapsed < .95, elapsed
+            first.stop()
+            second.stop()
+            check("fail.group.test", third)
+            third.stop()
+            check("dead.group.test", None, True)
+        print(f"PASS groups: priority, batches, delayed {elapsed:.3f}s, SOCKS5 isolation, cache, DDNS, RCODE and outages", flush=True)
+
+
 def run(core, openssl, root, expiry):
     ip_identity_checks(core, openssl, root)
     local, local_ca = make_identity(root, openssl, "local.test")
@@ -478,6 +565,7 @@ def run(core, openssl, root, expiry):
     ordered_pair_check(core, trusted, root, (local, remote))
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))
+    group_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):
             with tempfile.TemporaryDirectory(dir=root) as tmp:

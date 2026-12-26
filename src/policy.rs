@@ -1,3 +1,5 @@
+#[path = "groups.rs"]
+mod groups;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -15,7 +17,9 @@ pub struct Policy {
     #[serde(default)]
     query_log: bool,
     pub client_tls: Option<crate::client_tls::ClientTls>,
-    default: Route,
+    default: String,
+    #[serde(default)]
+    upstream_groups: Vec<groups::Group>,
     #[serde(default)]
     ordered_rules: Vec<String>,
     local_domains: Vec<String>,
@@ -25,15 +29,6 @@ pub struct Policy {
     local_secondary: Option<Upstream>,
     remote_secondary: Option<Upstream>,
     pub remote_path: RemotePath,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Route {
-    Local,
-    Remote,
-    Gray,
-    Fallback,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +269,7 @@ fn literal_domain(value: &str) -> bool {
 // across an intervening action: overlaps use first-match, not longest-suffix.
 fn ordered(
     lines: &[String],
+    groups_by_name: &HashSet<&str>,
     plugins: &mut Vec<Value>,
     rules: &mut Vec<Value>,
 ) -> Result<(), String> {
@@ -290,20 +286,13 @@ fn ordered(
             start += 1;
             continue;
         }
-        let (prefix, action) = if lines[start].starts_with("local ") {
-            ("local ", "goto local_route")
-        } else if lines[start].starts_with("remote ") {
-            ("remote ", "goto remote_route")
-        } else if lines[start].starts_with("gray ") {
-            ("gray ", "goto gray_route")
-        } else if lines[start].starts_with("fallback ") {
-            ("fallback ", "goto fallback_route")
-        } else {
-            return Err(format!("ordered_rules[{start}]: invalid ordered rule"));
-        };
+        let invalid = || format!("ordered_rules[{start}]: invalid ordered rule");
+        let (verb, _) = lines[start].split_once(' ').ok_or_else(invalid)?;
+        let action = groups::target(verb, groups_by_name).ok_or_else(invalid)?;
+        let prefix = format!("{verb} ");
         let tag = format!("priority_{}", start + 1);
         let mut exps = Vec::new();
-        while let Some(expr) = lines.get(start).and_then(|s| s.strip_prefix(prefix)) {
+        while let Some(expr) = lines.get(start).and_then(|s| s.strip_prefix(&prefix)) {
             let ok = match expr.split_once(':') {
                 Some(("domain" | "full", name)) => literal_domain(name),
                 Some(("regexp", pattern)) => {
@@ -341,6 +330,9 @@ impl Policy {
             return Err("listen_port must be 1024..65535".into());
         }
         let listen = SocketAddr::from(([127, 0, 0, 1], self.listen_port));
+        let names = groups::validate(&self.upstream_groups)?;
+        let default =
+            groups::target(&self.default, &names).ok_or("invalid default route or group")?;
         let mut reserved: Vec<_> = [
             Some(&self.local),
             Some(&self.remote),
@@ -349,6 +341,7 @@ impl Policy {
         ]
         .into_iter()
         .flatten()
+        .chain(self.upstream_groups.iter().flat_map(|g| &g.upstreams))
         .map(Upstream::socket)
         .collect();
         let proxy = match self.remote_path {
@@ -407,10 +400,9 @@ impl Policy {
                 .iter()
                 .any(|rule| rule.starts_with(prefix))
         };
-        let gray = matches!(self.default, Route::Gray)
-            || targeted("gray ")
-            || !self.resolution.gray_domains.is_empty();
-        let fallback = matches!(self.default, Route::Fallback) || targeted("fallback ");
+        let gray =
+            self.default == "gray" || targeted("gray ") || !self.resolution.gray_domains.is_empty();
+        let fallback = self.default == "fallback" || targeted("fallback ");
         self.resolution.prepare(&mut plugins, gray, fallback)?;
         if fallback {
             self.resolution.route("fallback", &mut plugins);
@@ -435,14 +427,15 @@ impl Policy {
                 );
             }
         }
-        ordered(&self.ordered_rules, &mut plugins, &mut rules)?;
+        for (i, group) in self.upstream_groups.iter().enumerate() {
+            group
+                .append(&mut plugins, listen, proxy, self.resolution.has_deny_ips())
+                .map_err(|e| format!("upstream_groups[{i}]: {e}"))?;
+            self.resolution
+                .route(&format!("group_{}", group.name), &mut plugins);
+        }
+        ordered(&self.ordered_rules, &names, &mut plugins, &mut rules)?;
         rules.extend(simple);
-        let default = match self.default {
-            Route::Gray => "goto gray_route",
-            Route::Fallback => "goto fallback_route",
-            Route::Local => "goto local_route",
-            Route::Remote => "goto remote_route",
-        };
         rules.push(json!({"exec":default}));
         plugins.push(json!({"tag":"dispatch","type":"sequence","args":rules}));
         for kind in ["udp_server", "tcp_server"] {

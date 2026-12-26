@@ -2,6 +2,23 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["上游群組",["Upstream groups","上游组"]],
+  ["群組名稱",["Group name","组名"]],
+  ["上游 {0}",["Upstream {0}","上游 {0}"]],
+  ["上移",["Move up","上移"]],
+  ["下移",["Move down","下移"]],
+  ["移除上游",["Remove upstream","移除上游"]],
+  ["新增上游",["Add upstream","新增上游"]],
+  ["移除群組",["Remove group","移除组"]],
+  ["新增群組",["Add group","新增组"]],
+  ["連線路徑",["Connection path","连接路径"]],
+  ["沿用境外路徑",["Use remote path","沿用境外路径"]],
+  ["每批並行數",["Queries per batch","每批并发数"]],
+  ["第 {0} 批",["Batch {0}","第 {0} 批"]],
+  ["前一批失敗或超過門檻",["Previous batch failed or threshold reached","上一批失败或超过阈值"]],
+  ["群組名稱以小寫字母開頭，可用小寫英數及連字號，最長 32 字元。",["Start with a lowercase letter. Use up to 32 lowercase letters, digits or hyphens.","组名以小写字母开头，可用小写字母、数字及连字符，最长 32 字符。"]],
+  ["每組 1–6 個上游，按順序分批。每批並行 1–3 個，預設 1。失敗或超過門檻才啟動下一批，預設 500 毫秒。",["Order 1–6 upstreams in batches of 1–3 (default 1). The next batch starts on failure or after the threshold (default 500 ms).","每组 1–6 个上游，按顺序分批。每批并发 1–3 个，默认 1。失败或超过阈值才启动下一批，默认 500 毫秒。"]],
+  ["在優先規則填入群組代號，或從未分類網域選擇。更名時請同步更新引用。",["Use the group in ordered rules or as the default. Update references when renaming.","在优先规则填入组名，或从未分类域名选择。更名时请同步更新引用。"]],
   ["試算草稿分流", ["Test draft routing","试算草稿分流"]],
   ["使用目前表單，包含未儲存的變更。只預測規則與可能路徑，不會送出 DNS 查詢。", ["Check the current form, including unsaved edits. This predicts possible routes without sending a DNS query.","使用当前表单，包含未保存的更改。只预测规则与可能路径，不会发出 DNS 查询。"]],
   ["試算", ["Test route","试算"]],

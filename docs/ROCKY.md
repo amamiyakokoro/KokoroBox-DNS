@@ -74,6 +74,10 @@ Compare the offline prediction with **both** replies. Expect A `192.0.2.17`, AAA
 
 Stop only the test foreground process with Ctrl-C. Confirm the two DNS listeners and the management listener are gone with `ss -lnutp`. Confirm `policy.web/session.json` disappeared. Inspect the private directory, remove only the two generated files `probe/policy.json` and `probe/mosdns.json` and remove `probe/policy.web` and `probe` only when empty. Keep the core, original policies and existing services untouched.
 
+## Named upstream groups
+
+An isolated GNU build with MosDNS v5.3.4 used three controlled DoH endpoints and a DoT endpoint behind a loopback SOCKS5 relay. Ordered rules, two concurrent queries, a third batch after successive failures, NXDOMAIN and NODATA, DDNS bypass and repeated UDP/TCP hits passed. A 250 ms threshold yielded a secondary answer at 251 ms in one run. No direct query was observed at the controlled endpoints after the relay stopped. These timings are synthetic and exclude production traffic.
+
 ## Migration gates
 
 The development policy format adds optional parallel TLS endpoints, ordered rules, a gray default and reverse-zone NXDOMAIN responses. Release 0.1.1 cannot load those features. Test the exact future musl archive again before any change. The Rocky development check used a locally linked GNU executable with a separate, verified MosDNS v5.3.4 process.
