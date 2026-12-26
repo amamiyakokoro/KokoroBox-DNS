@@ -49,6 +49,22 @@ mkdir -m 700 runtime
 
 本地、境外、灰名單、私有區及保留後綴之間不允許重複或父子重疊。例如已有 `cn` 時，不能再加入 `example.cn`。未指定進階欄位的政策沿用原行為。
 
+### 離線解釋查詢政策
+
+```sh
+bin=./target/debug/kokorobox-dns
+"$bin" explain examples/advanced.json cdn.gray.example AAAA
+"$bin" explain examples/advanced.json files.home.arpa A
+"$bin" explain examples/advanced.json 5.2.0.192.in-addr.arpa PTR
+"$bin" explain examples/advanced.json remote.example HTTPS --proxy off
+```
+
+[explain](src/explain.rs) 先編譯政策，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用政策的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、HTTPS 或 1–65535 的十進位編號。
+
+- JSON 固定標示 `mode: offline`。`route` 和 `reason` 分別指出處理路徑及原因，另列 `redirected`、`filter_exception` 和明確拒絕時的 `rcode`。靜態路徑不保證該記錄類型有答案。
+- 需轉送時，`lookup` 列出快取資格、DDNS TTL 上限、拒絕 IP 檢查及可能上游的協定和代理方式。灰名單 A／AAAA 的第二條 `local_answer_rejected` 表示本地回覆未通過接受條件才重查，本地連線失敗仍會失敗。其他灰名單類型直接使用境外路徑。
+- 不查 DNS、不讀取 TLS 檔案、不測試連線或快取，也看不到 AGH 前端。請另以 `check` 檢查政策和設定。預測結果不能當成遷移樣本中的實測 `route`。輸出省略查詢名稱、上游及代理位址，但命令列參數可能出現在 shell 歷史或程序清單。
+
 ### 本地紀錄與私有網域
 
 [完整範例](examples/advanced.json) 使用文件保留位址，僅供離線檢查。可執行 `./target/debug/kokorobox-dns check examples/advanced.json`。新增的 `records` 與 `resolution` 都是最外層的選填物件，字串陣列每項一行，不能填入路徑或 MosDNS 指令。
@@ -124,7 +140,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 "$bin" render "$policy" runtime/direct.json --proxy off
 ```
 
-- 三個命令均支援此參數。未指定時使用政策的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列，並移除灰名單及其 `local_ips`、`remote_ips`。
+- `check`、`render`、`run` 及 `explain` 均支援此參數。未指定時使用政策的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列，並移除灰名單及其 `local_ips`、`remote_ips`。
 - 使用相同選項產生、檢查和啟動。設定不同時拒絕啟動，請另存新檔。沒有背景自動切換或重載。若需持久保存位址，修改政策的 `remote_path` 或用 Web 儲存新版本。
 - `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
 - 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 主機名。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
@@ -202,7 +218,7 @@ python3 -B tests/rollback.py --core "$core" --openssl "$openssl" --doq
 ```
 
 - 已核對 [MosDNS v5.3.4 Darwin arm64 官方 ZIP](https://github.com/IrineSistiana/mosdns/releases/expanded_assets/v5.3.4) 的 SHA-256 `5aab6391ef1735ee35ee3c6f6b4e1518d38c2643ca4cb6fb4d537c7f617dd1f5`。在 macOS arm64 完成含 DoQ 和不含 DoQ 的兩輪測試。每輪只啟停臨時前景核心。A、B 分別使用不同的 hosts、封鎖回應及預設分流。
-- 每次重啟前核對政策與設定，啟動後執行 `doctor`，以 UDP／TCP 確認 CNAME、A 和封鎖回應。另以信任臨時伺服器憑證的用戶端檢查 DoT、DoH GET／POST 及選用的 DoQ 回覆。錯配設定、與 A 衝突的代理覆寫、私鑰權限過寬皆被拒絕。
+- 每次重啟前核對政策與設定，另讀取 `explain` 對封鎖、別名及預設路徑的預測。啟動後獨立執行 `doctor`，以 UDP／TCP 確認 CNAME、A 和封鎖回應。另以信任臨時伺服器憑證的用戶端檢查 DoT、DoH GET／POST 及選用的 DoQ 回覆。錯配設定、與 A 衝突的代理覆寫、私鑰權限過寬皆被拒絕。
 - 測試上游使用刻意不受核心信任的憑證。依 SNI、SOCKS5 數字目標、連線來源及核心錯誤確認 A 嘗試經測試代理連到 DoH，B 直連 DoT，回退後恢復 A。兩種用戶端傳輸都收到 SERVFAIL，測試上游未收到 DNS 內容。未驗證這次回退後的可信上游成功解析、真實代理、正式出口或無中斷切換。
 
 演練時保留舊版本的完整檔案、依賴、代理選項及信任條件，先核對舊版本，再停止自有測試程序、明確啟動舊版本並重新驗收。切換會短暫中斷。若舊版本檢查失敗，請中止切換。Web 沒有重啟或自動回退權限。

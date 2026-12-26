@@ -1,0 +1,283 @@
+//! Predict the path of one IN query using only our own compiled dispatch.
+//! Neither the caller nor a MosDNS configuration can supply arbitrary actions.
+use crate::policy::{valid_name, Policy};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+type Plugins<'a> = BTreeMap<&'a str, &'a Value>;
+
+fn qtype(text: &str) -> Option<u16> {
+    match text.to_ascii_uppercase().as_str() {
+        "A" => Some(1),
+        "CNAME" => Some(5),
+        "PTR" => Some(12),
+        "MX" => Some(15),
+        "TXT" => Some(16),
+        "AAAA" => Some(28),
+        "HTTPS" => Some(65),
+        s if s.bytes().all(|b| b.is_ascii_digit()) => s.parse().ok().filter(|n| *n > 0),
+        _ => None,
+    }
+}
+
+fn matcher(name: &str, pattern: &str) -> Option<bool> {
+    match pattern.split_once(':')? {
+        ("full", exact) => Some(name == exact),
+        ("domain", suffix) => {
+            Some(name == suffix || name.strip_suffix(suffix).is_some_and(|p| p.ends_with('.')))
+        }
+        _ => None,
+    }
+}
+
+fn matches_name(p: &Plugins, name: &str, expr: &str) -> Option<bool> {
+    if let Some(tag) = expr.strip_prefix('$') {
+        for pattern in p.get(tag)?["exps"].as_array()? {
+            if matcher(name, pattern.as_str()?)? {
+                return Some(true);
+            }
+        }
+    } else {
+        for pattern in expr.split_ascii_whitespace() {
+            if matcher(name, pattern)? {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
+    let key = format!("{route}_tls");
+    let server = &p.get(key.as_str())?["upstreams"][0];
+    let transport = match server["addr"].as_str()?.split_once(':')?.0 {
+        "tls" => "dot",
+        "https" => "doh",
+        _ => return None,
+    };
+    let path = if server.get("socks5").is_some() {
+        "socks5"
+    } else {
+        "direct"
+    };
+    Some(json!({"route":route,"transport":transport,"path":path,"when":when}))
+}
+
+fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
+    let dynamic = p.contains_key("dynamic_names") && matches_name(p, name, "$dynamic_names")?;
+    let ttl = if dynamic {
+        let steps = p.get(format!("{route}_route").as_str())?.as_array()?;
+        let max = steps
+            .iter()
+            .find_map(|step| step["exec"].as_str()?.strip_prefix("ttl 0-"))?;
+        Some(max.parse::<u32>().ok()?)
+    } else {
+        None
+    };
+    let cache = !dynamic && p.contains_key(format!("{route}_cache").as_str());
+    let first = if cache { "cache_miss" } else { "lookup" };
+    let steps = match route {
+        "gray" if matches!(kind, 1 | 28) => vec![
+            upstream(p, "local", first)?,
+            upstream(p, "remote", "local_answer_rejected")?,
+        ],
+        "gray" => vec![upstream(p, "remote", first)?],
+        "remote" | "local" => vec![upstream(p, route, first)?],
+        _ => return None,
+    };
+    Some(json!({"cache_eligible":cache,"ddns_ttl":ttl,
+                "deny_ip_check":p.contains_key("unsafe_ips"),"upstreams":steps}))
+}
+
+// Follow dispatch in compiler order, including both passes through the filter.
+// An unknown condition or terminal action invalidates the prediction.
+fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
+    let mut name = query;
+    let mut ptr = false;
+    let mut exception = false;
+    'step: for step in p.get("dispatch")?.as_array()? {
+        if let Some(conditions) = step.get("matches") {
+            for condition in conditions.as_array()? {
+                let cond = condition.as_str()?;
+                let matched = match cond {
+                    "qtype 12" => kind == 12,
+                    "has_resp" => ptr,
+                    _ => {
+                        let positive = cond.strip_prefix('!').unwrap_or(cond);
+                        let hit = matches_name(p, name, positive.strip_prefix("qname ")?)?;
+                        // The deny predicate must have matched before this exception.
+                        exception |= hit && cond == "!qname $allow";
+                        hit != cond.starts_with('!')
+                    }
+                };
+                if !matched {
+                    continue 'step;
+                }
+            }
+        }
+        let mut report = json!({"mode":"offline","qtype":kind,"redirected":name != query,
+            "filter_exception":exception});
+        let action = step["exec"].as_str()?;
+        let (route, reason) = match action {
+            "query_summary kbox_query" => continue,
+            "$static_ptr" => {
+                let owner = format!("{name}. ");
+                let rules = p.get("static_ptr")?["rules"].as_array()?;
+                ptr = rules
+                    .iter()
+                    .any(|rr| rr.as_str().is_some_and(|s| s.starts_with(&owner)));
+                continue;
+            }
+            "accept" if ptr => ("static_ptr", "ptr"),
+            "reject 5" => {
+                report["rcode"] = json!(5);
+                let reason = if kind == 12 {
+                    "unlisted_ptr"
+                } else {
+                    "private_zone"
+                };
+                ("refused", reason)
+            }
+            "goto loopback_route" => ("loopback", "localhost"),
+            "goto static_route" => ("static", "hosts"),
+            "goto blocked" => {
+                let reject = p.get("blocked")?.as_array()?.last()?;
+                report["rcode"] = match reject["exec"].as_str()? {
+                    "reject 3" => json!(3),
+                    "reject 5" => json!(5),
+                    _ => return None,
+                };
+                ("blocked", "filter")
+            }
+            "$aliases" => {
+                for rule in p.get("aliases")?["rules"].as_array()? {
+                    let (pattern, target) = rule.as_str()?.split_once(' ')?;
+                    if matcher(name, pattern)? {
+                        name = target;
+                        break;
+                    }
+                }
+                continue;
+            }
+            _ => {
+                let route = action.strip_prefix("goto ")?.strip_suffix("_route")?;
+                report["lookup"] = lookup(p, route, name, kind)?;
+                let reason = if step.get("matches").is_some() {
+                    "suffix"
+                } else {
+                    "default"
+                };
+                (route, reason)
+            }
+        };
+        report["route"] = json!(route);
+        report["reason"] = json!(reason);
+        return Some(report);
+    }
+    None
+}
+
+pub fn predict(policy: &Policy, query: &str, kind: &str) -> Result<Value, &'static str> {
+    let query = query
+        .strip_suffix('.')
+        .unwrap_or(query)
+        .to_ascii_lowercase();
+    if !valid_name(&query) {
+        return Err("invalid query name");
+    }
+    let kind = qtype(kind).ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, HTTPS or 1..65535")?;
+    let compiled = policy.compile().map_err(|_| "invalid policy, run check")?;
+    let mut plugins = Plugins::new();
+    for plugin in compiled["plugins"].as_array().ok_or("missing plugins")? {
+        plugins.insert(
+            plugin["tag"].as_str().ok_or("missing tag")?,
+            &plugin["args"],
+        );
+    }
+    dispatch(&plugins, &query, kind).ok_or("unsupported compiled policy")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example(name: &str, kind: &str) -> Value {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        input["query_log"] = json!(true);
+        input["filter"] = json!({"enabled":true,"rules":[
+            "||ads.test^","@@||allowed.ads.test^","exact.test","||office.example^"]});
+        input["records"]["redirects"] = json!([
+            "files.home.arpa nas.home.arpa",
+            "one.test ads.test",
+            "two.test news.cn",
+            "exact.test news.cn"
+        ]);
+        predict(&serde_json::from_value(input).unwrap(), name, kind).unwrap()
+    }
+
+    #[test]
+    fn dispatch_order_and_alias_filtering() {
+        for (query, kind, route) in [
+            ("5.2.0.192.in-addr.arpa.", "PTR", "static_ptr"),
+            ("6.2.0.192.in-addr.arpa", "12", "refused"),
+            ("test.localhost", "A", "loopback"),
+            ("files.home.arpa", "TXT", "static"),
+            ("printer.office.example", "A", "blocked"),
+            ("other.office.example", "A", "refused"),
+            ("EXACT.test", "A", "blocked"),
+            ("x.exact.test", "A", "remote"),
+            ("two.test", "AAAA", "local"),
+        ] {
+            assert_eq!(example(query, kind)["route"], route, "{query}");
+        }
+        let blocked = example("one.test", "A");
+        assert_eq!(blocked["redirected"], true);
+        assert_eq!(blocked["rcode"], 3);
+        assert!(blocked.get("lookup").is_none());
+        assert_eq!(example("exact.test", "A")["redirected"], false);
+        let allowed = example("allowed.ads.test", "A");
+        assert_eq!(allowed["filter_exception"], true);
+        assert_eq!(allowed["reason"], "default");
+    }
+
+    #[test]
+    fn conditional_paths_and_cache() {
+        let gray = example("cdn.GRAY.Example.", "aaaa");
+        assert_eq!(
+            gray["lookup"]["upstreams"],
+            json!([
+                {"route":"local","transport":"doh","path":"direct","when":"cache_miss"},
+                {"route":"remote","transport":"dot","path":"socks5","when":"local_answer_rejected"}
+            ])
+        );
+        let other = example("gray.example", "TXT");
+        assert_eq!(other["lookup"]["upstreams"][0]["route"], "remote");
+        assert_eq!(other["lookup"]["upstreams"].as_array().unwrap().len(), 1);
+        let dynamic = example("x.dyn.example", "A");
+        assert_eq!(dynamic["lookup"]["cache_eligible"], false);
+        assert_eq!(dynamic["lookup"]["ddns_ttl"], 20);
+        for secret in ["example", "198.51", "127.0.0.1", "7890", "resolver"] {
+            assert!(!dynamic.to_string().contains(secret));
+        }
+    }
+
+    #[test]
+    fn direct_override_and_invalid_inputs() {
+        let mut policy: Policy =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        policy.remote_path = crate::policy::RemotePath::Direct;
+        let r = predict(&policy, "foo.remote.example", "A").unwrap();
+        assert_eq!(r["reason"], "suffix");
+        assert_eq!(r["lookup"]["upstreams"][0]["path"], "direct");
+        assert_eq!(r["lookup"]["cache_eligible"], false);
+        for (name, kind) in [
+            ("bad..name", "A"),
+            ("test", "0"),
+            ("test", "65536"),
+            ("test", "BAD"),
+        ] {
+            assert!(predict(&policy, name, kind).is_err());
+        }
+    }
+}

@@ -72,6 +72,21 @@ def exercise(folder, core, openssl, doq):
             old_active = pair == old
             ip = socket.inet_aton("192.0.2.7" if old_active else "192.0.2.8")
             code = 3 if old_active else 5
+            # These are only predictions. The checks below independently
+            # confirm actual replies and TLS connection attempts.
+            def explain(name):
+                value = subprocess.check_output([CLI, "explain", pair[0], name, "A"], timeout=4)
+                assert name.encode() not in value and HOST.encode() not in value
+                return json.loads(value)
+
+            assert explain("blocked.test")["rcode"] == code
+            alias = explain("alias.home.arpa")
+            assert alias["route"] == "static" and alias["redirected"]
+            expected = explain(f"probe-{index}-0.test")
+            assert expected["mode"] == "offline" and expected["reason"] == "default"
+            upstream, = expected["lookup"]["upstreams"]
+            assert (upstream["path"], upstream["transport"]) == (
+                ("socks5", "doh") if old_active else ("direct", "dot"))
             before = len(local.peers), len(remote.peers), len(proxy.targets)
             with tempfile.TemporaryFile(dir=folder) as log:
                 with running(core, *pair, env, log) as proc:

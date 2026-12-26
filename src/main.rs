@@ -1,5 +1,6 @@
 mod client_tls;
 mod doctor;
+mod explain;
 mod filter;
 mod networks;
 mod policy;
@@ -20,10 +21,12 @@ use std::process::{Command, ExitCode};
 
 const USAGE: &str = "kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json
+kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns
 
-For check, render and run, append --proxy on|off|IP:PORT to override the remote route only.
+explain predicts an IN query offline. It does not send a query or observe a live route.
+For check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
 on reads kokorobox status --json from stdin. off selects direct TLS.
 Use the same override when rendering, checking and running.
 
@@ -100,7 +103,7 @@ fn execute(args: &[String]) -> Result<(), String> {
             if flag == "--proxy"
                 && matches!(
                     rest.first().map(String::as_str),
-                    Some("check" | "render" | "run")
+                    Some("check" | "explain" | "render" | "run")
                 ) =>
         {
             (rest, Some(proxy::parse(value)?))
@@ -113,6 +116,10 @@ fn execute(args: &[String]) -> Result<(), String> {
             let policy = load_policy(policy, None)?;
             policy.compile()?;
             println!("{}", doctor::probe(policy.listen_port)?);
+        }
+        [cmd, policy, name, kind] if cmd == "explain" => {
+            let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;
+            println!("{}", explain::predict(&policy, name, kind)?);
         }
         [cmd, policy] if cmd == "check" => {
             compile(policy, via)?;
