@@ -138,6 +138,33 @@ class OfflineComparison(unittest.TestCase):
         result = self.cli(1, "--plan", path, self.old, self.new)
         self.assertEqual(result["differences"][0]["fields"], ["route_unknown"])
 
+    def test_alias_owners_distinguish_links_and_plan_requires_evidence(self):
+        path = self.old.with_name("aliases.json")
+        case = dict(case_id="c1", qtype="A", routes={"udp":"hidden-local", "tcp":"hidden-local"}, rcode=0)
+        path.write_text(json.dumps(dict(host_id="hidden-site", cases=[case])))
+        links = [{**rr("CNAME", "edge.test"), "owner":"alias.test"},
+                 {**rr("CNAME", "cdn.test"), "owner":"edge.test"},
+                 {**rr("A", "192.0.2.3"), "owner":"cdn.test"}]
+
+        def both(records):
+            return sample(row(answers=records), row(transport="tcp", answers=records))
+
+        same = [{**r, "owner":r["owner"].upper() + "."} for r in reversed(links)]
+        self.compare(both(links), both(same), 0)
+        self.cli(0, "--plan", path, self.old, self.new)
+        # Identical targets and terminal IP, different owners.
+        changed = [{**r, "owner":"other.test"} if i == 0 else r for i, r in enumerate(links)]
+        result = self.compare(both(links), both(changed), 1)
+        self.assertEqual(result["differences"][0]["fields"], ["answers"])
+        self.assertNotIn(".test", str(result))
+        partial = both(links[:2] + [rr("A", "192.0.2.3")])
+        self.compare(partial, partial, 0)
+        result = self.cli(1, "--plan", path, self.old, self.new)
+        self.assertEqual(result["different"], 2)
+        self.assertEqual(result["differences"][0]["fields"], ["owner_unknown"])
+        for owner in (None, 123, "x..test", "bad name"):
+            self.compare(both(links), both([{**links[0], "owner":owner}]), 2)
+
     def test_plan_validation(self):
         path = self.old.with_name("plan.json")
         case = dict(case_id="c1", qtype="AAAA", routes={"udp":"local", "tcp":"cache"}, rcode=0)

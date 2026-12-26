@@ -29,11 +29,18 @@ def token(value):
     return value
 
 
+def dns_name(value):
+    require(isinstance(value, str) and value.isascii())
+    name = value.removesuffix(".").lower()
+    require(len(name) <= 253 and all(LABEL.fullmatch(s) for s in name.split(".")))
+    return name
+
+
 def records(answers):
     require(isinstance(answers, list))
     output = {}
     for rr in answers:
-        require(isinstance(rr, dict) and rr.keys() == {"type", "value", "ttl"})
+        require(isinstance(rr, dict) and rr.keys() - {"owner"} == {"type", "value", "ttl"})
         kind, value, ttl = rr["type"], rr["value"], rr["ttl"]
         require(kind in TYPES and isinstance(value, str) and value.isascii())
         require(type(ttl) is int and 0 <= ttl <= 2**31 - 1)
@@ -41,9 +48,9 @@ def records(answers):
             require("%" not in value)  # no scoped IPv6 addresses in DNS answers
             value = (ipaddress.IPv4Address if kind == "A" else ipaddress.IPv6Address)(value)
         else:
-            value = value.removesuffix(".").lower()
-            require(len(value) <= 253 and all(LABEL.fullmatch(s) for s in value.split(".")))
-        key = kind, value
+            value = dns_name(value)
+        owner = dns_name(rr["owner"]) if "owner" in rr else None
+        key = kind, owner, value
         require(key not in output)
         output[key] = ttl
     return output
@@ -57,6 +64,11 @@ def document(path):
         raw = stream.read(MAX_BYTES + 1)
     require(len(raw) <= MAX_BYTES)
     return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+
+
+def incomplete_alias(answers):
+    return (any(kind == "CNAME" for kind, _, _ in answers)
+            and any(owner is None for _, owner, _ in answers))
 
 
 def load(path):
@@ -125,6 +137,9 @@ def compare(baseline, candidate, require_route=False, plan=None):
                 fields.append("rcode")
             if answers.keys() != new_answers.keys():
                 fields.append("answers")
+            # Equal value sets alone cannot show which alias points where.
+            if targets and (incomplete_alias(answers) or incomplete_alias(new_answers)):
+                fields.append("owner_unknown")
             # A shorter remaining cache lifetime is fine. Compare only identical RRs.
             if any(new_answers[k] > answers[k] for k in answers.keys() & new_answers.keys()):
                 fields.append("ttl")
