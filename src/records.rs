@@ -40,7 +40,7 @@ fn under(name: &str, suffix: &str) -> bool {
     name == suffix || name.strip_suffix(suffix).is_some_and(|s| s.ends_with('.'))
 }
 
-fn hostname(value: &str) -> Result<String, &'static str> {
+pub(crate) fn hostname(value: &str) -> Result<String, &'static str> {
     let name = value.to_ascii_lowercase();
     if !valid_name(&name)
         || ["localhost", "in-addr.arpa", "ip6.arpa"]
@@ -52,7 +52,7 @@ fn hostname(value: &str) -> Result<String, &'static str> {
     Ok(name)
 }
 
-fn address(value: &str) -> Result<IpAddr, &'static str> {
+pub(crate) fn address(value: &str) -> Result<IpAddr, &'static str> {
     let ip: IpAddr = value.parse().map_err(|_| "invalid IP address")?;
     if ip.is_unspecified()
         || ip.is_multicast()

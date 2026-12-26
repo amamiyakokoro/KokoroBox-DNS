@@ -255,7 +255,7 @@ class Editor:
                               language=language, content=body["text"].encode() if write else None))
         if action == "/api/import-set":
             if (set(body) != {"kind", "text", "sha256"} or not all(isinstance(v, str) for v in body.values())
-                    or body["kind"] not in ("domain_set", "ip_set") or len(body["sha256"]) > 64):
+                    or body["kind"] not in ("domain_set", "ip_set", "hosts") or len(body["sha256"]) > 64):
                 raise ValueError("invalid set request")
             return json.loads(self.render("import-set", body["kind"], body["sha256"],
                                           language=language, content=body["text"].encode("utf-8")))

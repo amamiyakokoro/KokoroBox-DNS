@@ -153,6 +153,7 @@ mkdir -m 700 runtime
 | 類型 | 支援範圍 |
 |---|---|
 | `domain_set` | [MosDNS 文字清單](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/matcher/domain/load_helper.go) 的無前綴網域轉為 `domain:`。支援優先規則已接受的 `domain:`、`full:`、`keyword:` 與 `regexp:` 子集，保留順序、重複項、模式大小寫及原有 `:@` 標記。不解析 YAML、檔案引用或任意外掛。 |
+| `hosts` | 選擇「Hosts 檔（IP 在前）」，每行一個 IPv4 或 IPv6，後接一或多個主機名，寫入 `records.hosts`。支援來源版本與區段更新。 |
 | `ip_set` | IPv4、IPv6、網段起點對齊的 CIDR。政策保留原始順序，編譯時依既有邏輯合併網段。 |
 
 CLI 也可從標準輸入讀取本機檔案。以下命令只輸出轉換結果，不會改寫政策或啟動服務。
@@ -160,9 +161,19 @@ CLI 也可從標準輸入讀取本機檔案。以下命令只輸出轉換結果�
 ```sh
 "$bin" import-set domain_set < domains.txt
 "$bin" import-set ip_set "$TRUSTED_SHA256" < networks.txt
+"$bin" import-set hosts "$TRUSTED_SHA256" < hosts.txt
 ```
 
 輸出 JSON 的 `entries` 包含實際清單內容，請避免公開輸出。`sha256` 是原始檔摘要，`matched` 僅在提供且符合預期值時為 true。網域項目還需在寫入 `ordered_rules` 時加上分流動作，完整政策請再執行 `check`。Rust 和 Python 管理頁共用此解析器，Python 入口須配合新版 CLI。
+
+**Hosts 轉換**　只處理手動選取或經標準輸入提供的檔案。舉例來說，以下兩行會產生 `nas.home.arpa 192.0.2.7 2001:db8::7` 和 `backup.test 192.0.2.7` 兩筆獨立記錄，沒有 CNAME。
+
+```text
+192.0.2.7 NAS.home.arpa backup.test
+2001:db8::7 nas.home.arpa
+```
+
+名稱轉小寫，位址正規化，依首次出現順序合併同名記錄及略過重複位址。展開後的各行含換行合計上限 3,000,000 位元組。請只提供預備匯入的主機記錄。保留名稱（如 localhost）、萬用字元、未指定位址及錯誤格式會拒絕整份清單。回環 IP 用於固定解析，不會轉成廣告封鎖規則。與既有名稱重複或啟用衍生 PTR 時共用 IP 未指定反查，均會在整份政策檢查時拒絕。匯入不會改動停用開關，也不會持續讀取或同步系統 Hosts。
 
 ### 保存本機清單版本
 
@@ -170,7 +181,7 @@ CLI 也可從標準輸入讀取本機檔案。以下命令只輸出轉換結果�
 
 使用相同私有工作目錄重開管理頁，選目標、重新讀取版本。可附加已保存的版本。若要換版或復原，請選「只更新舊清單區段」，選擇現在的版本與要使用的版本，按「預覽所選版本」。兩者必須有相同代號與目標。已核對預期摘要的版本不能用未核對的版本進行這種替換。確認區段和差異後再加入表單、儲存新草稿。管理頁不會自動選擇哪一份是現行版本，也不會啟動或重載核心。請自行確認唯一匹配區段確實來自該清單。
 
-CLI 可在服務停止時使用。DIR 是已存在、由自己擁有的私有目錄（0700），可沿用 `--web-dir`。TARGET 為 `local`、`remote`、`gray`、`fallback`、`group:名稱` 或 `local_ips`、`remote_ips`、`deny_ips`。存檔時檢查清單語法，與具名群組及其餘政策的相容性由整份預覽檢查。
+CLI 可在服務停止時使用。DIR 是已存在、由自己擁有的私有目錄（0700），可沿用 `--web-dir`。TARGET 為 `local`、`remote`、`gray`、`fallback`、`group:名稱`、`hosts` 或 `local_ips`、`remote_ips`、`deny_ips`。存檔時檢查清單語法，與具名群組及其餘政策的相容性由整份預覽檢查。
 
 ```sh
 dir=runtime/policy.web

@@ -752,7 +752,9 @@ async function previewSet(archived) {
   const status = el("set_status"), target = el("set_target").value;
   const mode = el("set_mode").value, sha256 = el("set_hash").value.trim();
   const ip = ["local_ips","remote_ips","deny_ips"].includes(target);
-  const field = ip ? target : "ordered_rules";
+  const section = target === "hosts" ? "records" : ip ? "resolution" : null;
+  const field = section ? target : "ordered_rules";
+  const kind = target === "hosts" ? "hosts" : ip ? "ip_set" : "domain_set";
   const before = el(field).value;
   status.classList.toggle("bad", false);
   status.textContent = t("正在讀取本機清單…");
@@ -761,10 +763,10 @@ async function previewSet(archived) {
     const text = archived ? null : await readText(file);
     if (session !== generation) return;
     const result = archived ? await api("source-show",{version:file})
-      : await api("import-set", {kind:ip ? "ip_set" : "domain_set", text, sha256});
+      : await api("import-set", {kind, text, sha256});
     if (archived && result.target !== target) throw Error(t("請選擇同一來源及目標的版本。"));
     if (session !== generation) return;
-    const entries = ip ? result.entries : result.entries.map(expr => target + " " + expr);
+    const entries = section ? result.entries : result.entries.map(expr => target + " " + expr);
     const digest = result.matched ? t("原始檔 SHA-256 相符，來源真偽未驗證。") : t("未提供預期 SHA-256，清單未驗證。");
     return {entries, digest, source:result.source, matched:result.matched};
   };
@@ -788,14 +790,14 @@ async function previewSet(archived) {
     const match = prior && replaceBlock(old, prior.entries, incoming);
     const lines = match ? match.lines : mode === "replace" ? incoming : mode === "prepend" ? incoming.concat(old) : old.concat(incoming);
     const next = settings();
-    if (ip) next.resolution = {...next.resolution, [field]:lines};
+    if (section) next[section] = {...next[section], [field]:lines};
     else next.ordered_rules = lines;
     // Validate the complete result, including group references and combined limits.
     const preview = await api("preview", {revision:data.revision, settings:next});
     if (session !== generation) return;
     const digest = prior ? [t("舊檔 · {0}", prior.digest), t("新檔 · {0}", result.digest),
       t("從第 {0} 筆起取代 {1} 筆。", match.index + 1, prior.entries.length)].join("\n") : result.digest;
-    const change = preview.diff.changes.find(c => c.field === (ip ? "resolution." + field : field));
+    const change = preview.diff.changes.find(c => c.field === (section ? section + "." + field : field));
     const delta = change ? t("與已載入政策相比新增 {0}，移除 {1}。", change.added, change.removed) : t("沒有差異");
     status.textContent = [digest, t("讀取 {0} 筆，欄位原有 {1} 筆，套入後 {2} 筆。", incoming.length, old.length, lines.length),
       delta, ...incoming.slice(0, 4), ...(incoming.length > 4 ? ["…"] : [])].join("\n");

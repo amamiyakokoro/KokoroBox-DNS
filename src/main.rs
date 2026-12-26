@@ -50,7 +50,7 @@ kokorobox-dns diagnose SESSION.json NAME
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns route-check POLICY.json < CASES.txt
-kokorobox-dns import-set domain_set|ip_set [SHA256] < FILE
+kokorobox-dns import-set domain_set|ip_set|hosts [SHA256] < FILE
 kokorobox-dns source-add DIR ID TARGET [SHA256] < FILE
 kokorobox-dns sources DIR
 kokorobox-dns source-show DIR VERSION

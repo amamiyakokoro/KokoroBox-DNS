@@ -377,9 +377,13 @@ def hosts_switch_check(core, trusted, root, contexts):
     with Upstream(contexts[0], "doh", "192.0.2.17") as local, \
             Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
             Relay(remote.addr) as relay:
+        raw = b"192.0.2.5 NAS.home.arpa\r\n2001:db8::5 nas.home.arpa\r\n192.0.2.6 site.remote.example\n"
+        parsed = json.loads(subprocess.check_output(
+            [CLI, "import-set", "hosts", hashlib.sha256(raw).hexdigest()], input=raw, timeout=5))
+        assert parsed["matched"] and len(parsed["entries"]) == 2
         for disabled in (False, True):
             records = dict(disable_hosts=disabled, ptr_from_hosts=True,
-                           hosts=["nas.home.arpa 192.0.2.5", "site.remote.example 192.0.2.6"],
+                           hosts=parsed["entries"],
                            ptr=["192.0.2.6 explicit.test"])
             with tempfile.TemporaryDirectory(dir=root) as tmp, \
                     start(Path(tmp), core, trusted, local, remote, relay, True,
@@ -389,12 +393,17 @@ def hosts_switch_check(core, trusted, root, contexts):
                     for name, kind in [("nas.home.arpa",1), ("5.2.0.192.in-addr.arpa",12)]:
                         rows = answers(port,tcp,name,kind,rcode=5 if disabled else 0)
                         assert bool(rows) != disabled
+                    v6 = answers(port, tcp, "nas.home.arpa", 28, rcode=5 if disabled else 0)
+                    if disabled:
+                        assert not v6
+                    else:
+                        assert v6[0][2] == ip_address("2001:db8::5").packed
                     expected = remote.ip if disabled else "192.0.2.6"
                     assert answers(port,tcp,"site.remote.example")[0][2] == ip_address(expected).packed
             assert not local.questions
             assert remote.questions == [("site.remote.example",1)] * (2 if disabled else 0)
             assert bool(relay.targets) == disabled
-    print("PASS Hosts switch, manual and derived PTR, private refusal, UDP/TCP via SOCKS5")
+    print("PASS IP-first dual-stack import, Hosts switch, manual and derived PTR, private refusal, UDP/TCP via SOCKS5")
 
 
 def aaaa_policy_check(core, trusted, root, contexts):

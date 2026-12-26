@@ -43,6 +43,7 @@ Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](pack
 - P0 [計時回退](docs/guide.zh-Hant.md#計時回退) 已支援逐條指定 gray／fallback、調整門檻、按需啟動備援及全部 IP 比對。每個 DoH 端點可指定路徑。Web 與離線解釋已同步。[隔離測試](tests/trusted.py) 在 Rocky x86_64 GNU 開發版和 MosDNS v5.3.4 觀察兩組 DoH 與 SOCKS5，驗證 250 ms 按需回退、快速命中不查境外、混合 A／AAAA 及中斷。正式政策仍須確認雙路查詢的隱私與混合 IP 接受條件。補驗另一個端點的最終出口、長時穩定性、尖峰延遲及恢復，核對非回環客戶端與正式 AGH 快取、前端封鎖和反查。
 - P0 重驗新版 musl 成品及對應的 AGH 版本，使用代表性政策、快取和權限測試切換及回退。保留兩個現有服務，直到另行授權。
 - P0 [雙棧回覆診斷](docs/guide.zh-Hant.md#雙棧回覆診斷) 提供受管實例的 CLI 與 Web 手動檢查。分開比較 A、AAAA 的 UDP／TCP 回覆及 TTL，保留各項失敗，不讀寫系統 DNS 或自動修復。實際出口與正式政策仍待授權。
+- P1 [手動匯入 Hosts](docs/guide.zh-Hant.md#匯入本機-mosdns-清單) 可從 IP 在前的文字檔建立雙棧固定解析，支援 CLI、Web 差異預覽、摘要核對和來源版本復原。與 Desktop 的 `use-system-hosts` 有別，沒有讀取主機設定或自動同步。
 - P1 對應 Desktop 的 `use-hosts`，可在[本地紀錄](docs/guide.zh-Hant.md#本地紀錄與私有網域)停用自訂 Hosts 並保留內容，CLI、Web 與分流試算共用政策。合成資料驗證私有名稱保護、手動及衍生 PTR，公開名稱可重新走原有上游。
 - P1 參照 Desktop DNS 的 IPv6 選項，獨立服務已可[停止向上游查詢 AAAA](docs/guide.zh-Hant.md#控制上游-aaaa-查詢)。預設保留雙棧，保留本地解析與過濾優先序，CLI 和 Web 試算共用政策。未修改 Mihomo 或作業系統的 IPv6 設定。
 - P1 已完成開發版[選用快取持久化](docs/guide.zh-Hant.md#開發版的快取持久化)。[隔離驗證](tests/persistence.py) 使用 Rocky Linux x86_64 GNU 開發版、獨立 MosDNS v5.3.4 與合成 DoH。UDP／TCP 及 A／AAAA 跨重啟命中，30 秒 A 記錄兩次重啟實測剩 27、25 秒。過期、DDNS、負面回覆、損毀及拒絕 IP 政策變更均重新處理。上游停止時有效項仍命中，過期和未命中皆回 SERVFAIL。已測目錄鎖、管理頁生命週期及設定不變。[離線檢查快照](docs/guide.zh-Hant.md#離線檢查快照) 可在不消耗快照的情況下統計可用筆數與剩餘 TTL。CLI 和 Web 另顯示啟動當時的統計和冷啟動原因。重編碼可拆分超過 1 MiB 的區塊，並核對每路輸出上限。已補 16 MiB 邊界與部分寫入後模擬空間不足的測試，另有 1,024 筆本地 DoT 合成資料的停止計時與逐筆重啟命中驗證。待驗接近容量上限的關機耗時、實際磁碟耗盡、斷電、musl 和 AGH 雙層跨重啟行為。

@@ -122,6 +122,8 @@ const messages = new Map([
   ["草稿與啟動設定不同，尚未套用。",["Saved changes have not been applied.","草稿与启动配置不同，尚未应用。"]],
   ["草稿與啟動設定相同。",["Saved and startup configurations match.","草稿与启动配置相同。"]],
   ["運行中政策",["Active policy","运行中策略"]],
+  ["Hosts 檔（IP 在前）",["Hosts file (IP first)","Hosts 文件（IP 在前）"]],
+  ["Hosts 檔每行填一個 IP 和一或多個名稱，轉入本地紀錄。只讀取手動選取的檔案。",["Each hosts line maps one IP to one or more names in local records. Only the selected file is read.","Hosts 文件每行填写一个 IP 和一个或多个名称，转入本地记录。仅读取手动选择的文件。"]],
   ["匯入 MosDNS 清單",["Import a MosDNS list","导入 MosDNS 列表"]],
   ["匯入目標",["Import into","导入目标"]],
   ["加入位置",["Placement","加入位置"]],

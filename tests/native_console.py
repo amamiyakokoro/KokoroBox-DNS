@@ -146,6 +146,42 @@ class Native(unittest.TestCase):
         from source_versions import exercise
         exercise(self.f.root, self.f.cli)
 
+    def test_hosts_source_recovery_preserves_local_records(self):
+        from hashlib import sha256
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        with f.running():
+            def archive(text):
+                return f.api("source-add", dict(source="lan", target="hosts", text=text,
+                             sha256=sha256(text.encode()).hexdigest()))["version"]
+
+            old = archive("192.0.2.1 NAS.home.arpa\r\n2001:db8::1 nas.home.arpa\r\n")
+            new = archive("192.0.2.2 nas.home.arpa\n")
+            conflict = archive("192.0.2.3 other.test")
+            records = dict(hosts=["other.test 192.0.2.4","nas.home.arpa 192.0.2.1 2001:db8::1"],
+                           ptr=["192.0.2.4 other.test"], disable_hosts=True)
+            f.api("save", dict(revision=0, settings=dict(records=records)))
+            def invoke(action, *args, fail=False):
+                result = subprocess.run([f.cli, "source-" + action, f.session, *args],
+                                        capture_output=True, timeout=8)
+                if fail:
+                    self.assertNotEqual(result.returncode, 0)
+                    return
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return json.loads(result.stdout)
+            self.assertEqual(invoke("status",old)["saved"]["position"],2)
+            invoke("plan",old,conflict,fail=True)
+            self.assertEqual(f.policy["records"], records)
+            for rev, (prior, target) in enumerate(((old,new),(new,old)),1):
+                plan = invoke("plan",prior,target)
+                self.assertEqual(plan["diff"]["changes"],[dict(field="records.hosts",added=1,removed=1)])
+                invoke("restore",prior,target,str(rev))
+                self.assertEqual(invoke("status",target)["saved"]["position"],2)
+                self.assertEqual(f.policy["records"]["ptr"], records["ptr"])
+                self.assertTrue(f.policy["records"]["disable_hosts"])
+            self.assertEqual(f.policy["records"],records)
+            self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_source_location_and_scoped_restore(self):
         from hashlib import sha256
         f=self.f

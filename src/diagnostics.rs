@@ -151,6 +151,8 @@ impl Language {
                 "請檢查上游數量、並行數與回退門檻",
                 "请检查上游数量、并发数与回退阈值",
             ),
+            "expanded hosts exceed 3000000 bytes" => ("展開後的 Hosts 超過 3000000 位元組","展开后的 Hosts 超过 3000000 字节"),
+            "expected domain_set, ip_set or hosts" => ("請指定 domain_set、ip_set 或 hosts","请指定 domain_set、ip_set 或 hosts"),
             "unsupported set lines" => ("不支援的清單行號", "不支持的列表行号"),
             "invalid expected SHA-256" => ("預期 SHA-256 格式錯誤", "预期 SHA-256 格式错误"),
             "set SHA-256 mismatch" => ("清單 SHA-256 不符", "列表 SHA-256 不符"),

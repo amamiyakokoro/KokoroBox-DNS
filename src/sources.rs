@@ -43,6 +43,7 @@ fn kind(source: &str, target: &str) -> Result<&'static str, &'static str> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
         match target {
+            "hosts" => return Ok("hosts"),
             "deny_ips" | "local_ips" | "remote_ips" => return Ok("ip_set"),
             "local" | "remote" | "gray" | "fallback" => return Ok("domain_set"),
             _ if target
@@ -199,7 +200,7 @@ impl Block {
             .unwrap()
             .iter()
             .map(|v| {
-                if target.ends_with("_ips") {
+                if target == "hosts" || target.ends_with("_ips") {
                     v.clone()
                 } else {
                     json!(format!("{} {}", target, v.as_str().unwrap()))
@@ -213,7 +214,9 @@ impl Block {
     }
 
     fn lines<'a>(&self, policy: &'a Value) -> &'a [Value] {
-        let field = if self.target.ends_with("_ips") {
+        let field = if self.target == "hosts" {
+            &policy["records"]["hosts"]
+        } else if self.target.ends_with("_ips") {
             &policy["resolution"][&self.target]
         } else {
             &policy["ordered_rules"]
@@ -252,7 +255,9 @@ impl Block {
             - 1;
         let mut lines = self.lines(policy).to_vec();
         lines.splice(pos..pos + self.entries.len(), new.entries);
-        Ok(if self.target.ends_with("_ips") {
+        Ok(if self.target == "hosts" {
+            json!({"records":{"hosts":lines}})
+        } else if self.target.ends_with("_ips") {
             json!({"resolution":{(self.target.clone()):lines}})
         } else {
             json!({"ordered_rules":lines})

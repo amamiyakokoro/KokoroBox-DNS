@@ -171,6 +171,7 @@
     <details id="set_import">
       <summary>匯入 MosDNS 清單</summary>
       <p>網域清單會寫入優先規則，IP 清單會寫入解析策略。取代會清空整個目標欄位。</p>
+      <p>Hosts 檔每行填一個 IP 和一或多個名稱，轉入本地紀錄。只讀取手動選取的檔案。</p>
       <div class="fields">
         <div>
           <label for="set_target">匯入目標</label>
@@ -180,6 +181,7 @@
               <option value="gray">灰名單</option><option value="fallback">計時回退</option>
             </optgroup>
             <optgroup id="set_groups" label="domain_set · group"></optgroup>
+            <option value="hosts">Hosts 檔（IP 在前）</option>
             <optgroup label="ip_set">
               <option value="local_ips">local_ips</option><option value="remote_ips">remote_ips</option>
               <option value="deny_ips">deny_ips</option>

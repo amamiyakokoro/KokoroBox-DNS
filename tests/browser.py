@@ -372,6 +372,27 @@ def check_sets(tab, tmp, editor):
     tab.fill("deny_ips","192.0.2.2")
     tab.js("document.getElementById('deny_ips').dispatchEvent(new Event('input',{bubbles:true}))")
     assert tab.js("!lastSet && document.getElementById('set_undo').hidden")
+    tab.fill("set_target", "hosts")
+    tab.fill("set_mode", "append")
+    hosts = b"\xef\xbb\xbf192.0.2.7 NAS.home.arpa alt.test\r\n2001:db8::7 nas.home.arpa\r\n"
+    choose(hosts, hashlib.sha256(hosts[3:]).hexdigest(), "不符", False)
+    choose(b"192.0.2.8 bad.test localhost", "", "1", False)
+    assert "bad.test" not in tab.text("set_status")
+    choose(hosts, hashlib.sha256(hosts).hexdigest(), "相符", True)
+    assert not tab.js("document.getElementById('hosts').value")
+    tab.click("#set_apply")
+    imported = "nas.home.arpa 192.0.2.7 2001:db8::7\nalt.test 192.0.2.7"
+    assert tab.js("document.getElementById('hosts').value") == imported
+    choose(b"192.0.2.9 NAS.home.arpa", "", "重複", False)
+    assert tab.js("document.getElementById('hosts').value") == imported
+    select_previous(hosts, hashlib.sha256(hosts).hexdigest())
+    choose(b"192.0.2.9 nas.home.arpa", "", "第 1 筆起取代 2 筆", True)
+    tab.click("#set_apply")
+    assert tab.js("document.getElementById('hosts').value") == "nas.home.arpa 192.0.2.9"
+    tab.click("#set_undo")
+    assert tab.js("document.getElementById('hosts').value") == imported
+    assert tab.js("document.getElementById('deny_ips').value") == "192.0.2.2"
+    print("PASS IP-first hosts digest, normalization, conflict, scoped update and undo")
     tab.click("#route_test summary")
     tab.fill("test_name", "cdn7.test")
     tab.click("#explain")
