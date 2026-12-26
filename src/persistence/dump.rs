@@ -115,6 +115,28 @@ pub(super) struct Stats {
     max_remaining_secs: Option<i64>,
 }
 
+// Repairing the omitted stored time can make an otherwise valid block grow.
+// Split on entry boundaries, preserving order and accounting for every header.
+fn write_block(mut block: Block, out: &mut impl Write, budget: &mut usize) -> io::Result<()> {
+    if block.entries.is_empty() {
+        return Ok(());
+    }
+    let n = block.encoded_len();
+    if n > BLOCK_LIMIT {
+        if block.entries.len() == 1 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let entries = block.entries.split_off(block.entries.len() / 2);
+        write_block(block, out, budget)?;
+        return write_block(Block { entries }, out, budget);
+    }
+    *budget = budget
+        .checked_sub(8 + n)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    out.write_all(&(n as u64).to_be_bytes())?;
+    out.write_all(&block.encode_to_vec())
+}
+
 pub fn fresh(data: &[u8], now: i64) -> io::Result<Vec<u8>> {
     filter(data, now, &mut Stats::default())
 }
@@ -129,6 +151,7 @@ pub(super) fn filter(data: &[u8], now: i64, stats: &mut Stats) -> io::Result<Vec
         .filename(FORMAT)
         .write(Vec::new(), Compression::fast());
     let mut remaining = LIMIT;
+    let mut output_budget = LIMIT;
     let mut size = [0; 8];
     while input.read(&mut size[..1])? != 0 {
         input.read_exact(&mut size[1..])?;
@@ -151,19 +174,16 @@ pub(super) fn filter(data: &[u8], now: i64, stats: &mut Stats) -> io::Result<Vec
             stats.max_remaining_secs = Some(left.max(stats.max_remaining_secs.unwrap_or(left)));
             true
         });
-        if !block.entries.is_empty() {
-            let encoded = block.encode_to_vec();
-            if encoded.len() > BLOCK_LIMIT {
-                return Err(invalid.into());
-            }
-            output.write_all(&(encoded.len() as u64).to_be_bytes())?;
-            output.write_all(&encoded)?;
-        }
+        write_block(block, &mut output, &mut output_budget)?;
     }
     if !input.into_inner().is_empty() {
         return Err(invalid.into());
     }
-    output.finish()
+    let bytes = output.finish()?;
+    if bytes.len() > LIMIT {
+        return Err(invalid.into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -280,6 +300,70 @@ mod tests {
             ),
             (0, 3, None)
         );
+    }
+
+    // Synthetic padding keeps these wire-size tests independent of real names.
+    fn padded(n: usize) -> Block {
+        let mut block = Block {
+            entries: vec![entry(), entry()],
+        };
+        for (i, e) in block.entries.iter_mut().enumerate() {
+            e.key = vec![i as u8; n / 2 - 128];
+        }
+        let spare = n - block.encoded_len();
+        let key = &mut block.entries[0].key;
+        key.resize(key.len() + spare, 0);
+        assert_eq!(block.encoded_len(), n);
+        block
+    }
+
+    #[test]
+    fn repaired_full_block_splits_and_round_trips_in_order() {
+        let mut data = Vec::new();
+        let mut budget = BLOCK_LIMIT + 8;
+        write_block(padded(BLOCK_LIMIT), &mut data, &mut budget).unwrap();
+        assert_eq!(budget, 0);
+        let repaired = fresh(&pack(&data), 110).unwrap();
+        let mut stats = Stats::default();
+        let second = filter(&repaired, 129, &mut stats).unwrap();
+        assert_eq!(stats.eligible, 2);
+        let mut reader = GzDecoder::new(second.as_slice());
+        for i in 0..2 {
+            let mut header = [0; 8];
+            reader.read_exact(&mut header).unwrap();
+            let mut payload = vec![0; u64::from_be_bytes(header) as usize];
+            reader.read_exact(&mut payload).unwrap();
+            let block = Block::decode(&payload[..]).unwrap();
+            assert_eq!(block.entries.len(), 1);
+            let e = &block.entries[0];
+            assert_eq!((e.key[0], e.stored, e.expires), (i, 100, 130));
+        }
+        assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+        assert_eq!(fresh(&second, 130).unwrap(), empty().unwrap());
+    }
+
+    #[test]
+    fn expanded_route_and_oversized_single_entry_fail_before_publication() {
+        let mut block = padded(BLOCK_LIMIT - 8);
+        let mut raw = Vec::new();
+        let mut budget = LIMIT;
+        for _ in 0..LIMIT / BLOCK_LIMIT {
+            write_block(block.clone(), &mut raw, &mut budget).unwrap();
+        }
+        assert_eq!((raw.len(), budget), (LIMIT, 0));
+        // Input fits exactly. Reconstructed timestamps exceed the route limit.
+        let data = pack(&raw);
+        assert!(data.len() < LIMIT);
+        assert_eq!(
+            fresh(&data, 110).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        block.entries.truncate(1);
+        block.entries[0].key.resize(BLOCK_LIMIT, 1);
+        let mut out = Vec::new();
+        let mut space = LIMIT;
+        assert!(write_block(block, &mut out, &mut space).is_err());
+        assert!(out.is_empty());
     }
 
     #[test]

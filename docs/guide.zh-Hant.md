@@ -473,11 +473,11 @@ mkdir -m 700 runtime/cache
 - **安排下次冷啟動**　已啟用持久化的受管實例可在 Web「運行狀態」按「下次冷啟動」，或用 `kokorobox-dns cache-next runtime/policy.web/session.json cold`。該次停止前可用 `save` 取消。只影響本程序正常停止時是否寫入快照，不會停止服務、清空現有記憶體或變更草稿。操作完成後再停止，請勿同時操作。下次啟動回到預設儲存。狀態欄位 `snapshot_loaded` 表示讀入有效快照，可能完全沒有剩餘有效記錄。`cache_next` 表示正常停止時計畫，不能保證寫檔成功。
 - 每條路由各有獨立快取。只保留未過期、沒有截斷且僅含同類 IN A 或 AAAA 答案的回覆。跳過 CNAME、額外區段、零 TTL、NXDOMAIN、NODATA、SERVFAIL 和其他類型。DDNS 繼續繞過快取並受 TTL 上限約束。運行中的負面快取仍由核心控制，v5.3.4 的 NXDOMAIN 可保留 30 秒，SERVFAIL 可保留 5 秒。AGH 與客戶端有各自的快取。
 - [MosDNS v5.3.4 的寫檔程式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/cache.go#L348-L364) 保留絕對期限，省略了 [格式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/dump.proto) 中的原始存入秒數。[命中處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/utils.go) 需要這個值。程式以到期秒數減去最短 TTL 還原，存取快照時均檢查期限，停機也扣時，秒級取整可能提早失效。保持 `lazy_cache_ttl: 0`。上游中斷時僅在有效期內命中，失效後走原分流和錯誤政策。
-- 目錄使用互斥鎖。啟動時消耗 `kokorobox-cache-v1`，在私人 `runtime-*` 目錄中產生核心設定副本及分路檔案。監督程序收到停止信號且核心正常結束後才以原子改名發布下一份快照。強制終止、寫檔失敗或遺失快照時須能冷啟動。每份快照最多 16 MiB，每條路由的壓縮檔與解壓資料各限 16 MiB，單一區塊上限 1 MiB。這些檢查不限制核心運行中暫存檔的成長。
+- 目錄使用互斥鎖。啟動時消耗 `kokorobox-cache-v1`，在私人 `runtime-*` 目錄中產生核心設定副本及分路檔案。監督程序收到停止信號且核心正常結束後才以原子改名發布下一份快照。改名前若寫入失敗，不會發布半份快照，也不會退回已消耗的舊版。改名後若目錄同步失敗，檔案可能已存在，仍無法保證斷電後保留。收到儲存或同步警告時，用 `cache-check` 核對，並預備冷啟動。每份快照最多 16 MiB，每條路由的壓縮檔與解壓資料各限 16 MiB，單一區塊上限 1 MiB。補回存入時間後若區塊超過上限，會依原順序分成小區塊。單筆過大或重編碼後整條路由超限會放棄整份快照，避免產生無法重讀的檔案。這些檢查不限制核心運行中暫存檔的成長。
 - SHA-256 涵蓋核心檔案、已核對的產生設定及快照內容。摘要不符、資料損毀或系統時間早於存檔秒數會放棄快照。目錄不安全、檔案為連結、權限異常或鎖定失敗時拒絕啟動。仍需正確系統時間、可信本機帳號與檔案系統。無法識別所有時鐘偏移、同帳號竄改或外部代理設定變更。更換信任環境請使用新空目錄。
 - 快照和執行中核心的原始檔案未加密，可包含查詢名稱、地址和設定，原始檔案也可能含負面答案。請勿上傳、納入備份或放進 Web 目錄。異常終止後只在確認實例及子程序都已退出時，檢查並移除該實例遺留的 `runtime-*` 私人子目錄。程序不會載入這些殘留檔。
 
-可在只有回環網卡的 Linux 測試環境執行 `python3 -B tests/persistence.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl`。測試使用已建置的 `target/debug/kokorobox-dns`、臨時 CA 和本地 DoH，不需要正式政策或 AGH。
+可在只有回環網卡的 Linux 測試環境執行 `python3 -B tests/persistence.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl`。測試使用已建置的 `target/debug/kokorobox-dns`、臨時 CA 和本地 DoH、DoT，不需要正式政策或 AGH。另以 1,024 個合成名稱逐筆填入，量測從要求停止到監督程序結束並確認快照存在的耗時，再交替透過 UDP、TCP 逐筆驗證重啟命中及上游請求總數。結果只反映當次測試環境。
 
 ### 離線檢查快照
 

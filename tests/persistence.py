@@ -155,6 +155,34 @@ def exercise(root, core, openssl):
         assert not answers(port, True, "miss.example", rcode=2)
     print("PASS: upstream down, fresh hit only, expired and miss fail closed")
 
+    # Bounded, sequential synthetic load. Check every key after a real restart.
+    ctx.set_alpn_protocols(["dot"])
+    with Upstream(ctx, "dot", a) as server:
+        tls = dict(endpoint, transport="dot", port=server.addr[1])
+        data.update(local=tls, remote=tls, resolution=dict(cache_entries=4096))
+        render()
+        names = [f"bulk-{i}.remote.example" for i in range(1024)]
+        for name in names:
+            server.records[name, 1] = (0, 300, [a])
+        with session(cold=True):
+            for name in names:
+                assert check(name, a) == 300
+            assert len(server.questions) == len(names)
+            stopping = time.monotonic()
+        elapsed = time.monotonic() - stopping
+        size = snapshot.stat().st_size
+        stats = json.loads(subprocess.check_output(inspect, timeout=10))
+        assert stats["eligible"] == len(names) and stats["skipped"] == 0, stats
+        # Any upstream re-query would now return a different address.
+        server.records.clear()
+        server.ip = new
+        with session():
+            for i, name in enumerate(names):
+                assert 0 < check(name, a, tcp=bool(i % 2)) <= 300
+        assert len(server.questions) == len(names) and not server.errors
+        print(f"PASS: {len(names)} cache hits after restart, UDP/TCP, no re-query, "
+              f"{size} snapshot bytes, stop and save {elapsed:.3f}s", flush=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

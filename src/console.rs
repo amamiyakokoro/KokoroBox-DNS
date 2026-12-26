@@ -257,7 +257,7 @@ fn supervise(
             && !skip_save.load(Ordering::SeqCst)
             && state.save().is_err()
         {
-            eprintln!("could not save cache snapshot, next start will be cold");
+            eprintln!("cache snapshot save or sync failed, use cache-check before startup");
         }
     }
     Ok(())

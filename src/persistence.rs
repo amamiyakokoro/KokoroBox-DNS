@@ -262,6 +262,10 @@ impl Cache {
     }
 
     pub fn save(&self) -> io::Result<()> {
+        self.save_with(private_file)
+    }
+
+    fn save_with(&self, write: impl FnOnce(&Path, &[u8]) -> io::Result<()>) -> io::Result<()> {
         let mut snapshot = Snapshot {
             saved: now()?,
             routes: Vec::new(),
@@ -276,7 +280,7 @@ impl Cache {
         }
         let bytes = snapshot.encode_to_vec();
         let tmp = self.work.join("next");
-        private_file(
+        write(
             &tmp,
             &[self.store.checksum(&bytes).as_slice(), &bytes].concat(),
         )?;
@@ -365,6 +369,32 @@ mod tests {
             assert!(!cache.store.snapshot.exists());
             cache.save().unwrap();
         }
+    }
+
+    #[test]
+    fn partial_write_does_not_republish_consumed_state() {
+        let (_root, core, dir) = setup();
+        Cache::open(&dir, &core, CONFIG, false)
+            .unwrap()
+            .save()
+            .unwrap();
+        let cache = Cache::open(&dir, &core, CONFIG, false).unwrap();
+        assert!(cache.report.valid());
+        let err = cache
+            .save_with(|tmp, bytes| {
+                private_file(tmp, &bytes[..bytes.len() / 2])?;
+                Err(io::Error::from_raw_os_error(libc::ENOSPC))
+            })
+            .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::ENOSPC));
+        assert!(!cache.store.snapshot.exists());
+        drop(cache);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let cold = Cache::open(&dir, &core, CONFIG, false).unwrap();
+        assert_eq!(cold.report.state, "missing");
+        cold.save().unwrap();
+        drop(cold);
+        assert!(inspect(&dir, &core, CONFIG).unwrap().valid());
     }
 
     #[test]
