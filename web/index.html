@@ -208,8 +208,8 @@
         <textarea autocomplete="off" id="gray_domains" rows="3" spellcheck="false" placeholder="cdn.example"></textarea>
       </div>
       <div>
-        <label for="local_ips">灰名單可接受的本地 IP</label>
-        <p>使用灰名單時必填。每行填一個 IP 或 CIDR，清單外的回應會向境外重查。</p>
+        <label for="local_ips">灰名單和常備回退的本地 IP</label>
+        <p>每行一個 IP 或 CIDR。灰名單要求所有位址命中，常備回退只需任一位址命中。</p>
         <textarea autocomplete="off" id="local_ips" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
       </div>
       <div>

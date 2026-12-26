@@ -554,7 +554,9 @@ def exercise(tab, tmp):
         tab.fill("local_server_name", "192.0.2.10")
         tab.click("#lanProxy")
         tab.fill("address", "10.1.2.3:1080")
-        rules = "remote full:keep.example.cn\nlocal domain:cn"
+        rules = "remote full:keep.example.cn\nremote regexp:^api\\d+\\.test$\nlocal domain:foo.test:@tag\nlocal domain:cn"
+        tab.fill("fallback", "fallback")
+        tab.fill("local_ips", "192.0.2.0/24")
         tab.fill("ordered_rules", rules)
         tab.click("#remote_secondary_enabled")
         tab.fill("remote_secondary_server_name", "other.example")
@@ -572,6 +574,8 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('local_server_name').value") == "192.0.2.10"
         assert tab.js("document.getElementById('lanProxy').checked")
         assert tab.js("document.getElementById('ordered_rules').value") == rules
+        assert tab.js("document.getElementById('fallback').value") == "fallback"
+        assert tab.js("document.getElementById('local_ips').value") == "192.0.2.0/24"
         assert tab.js("document.getElementById('remote_secondary_enabled').checked")
         assert tab.js("document.getElementById('remote_secondary_dial_ip').value") == "198.51.100.21"
         assert tab.js("document.getElementById('address').value") == "10.1.2.3:1080"
