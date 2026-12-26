@@ -31,20 +31,21 @@ def listeners():
 
 
 @contextmanager
-def frontend(root, binary, backend, *, cache=False):
+def frontend(root, binary, backend, *, cache=False, schema=35, bind=0):
     work = root / "agh"
     work.mkdir(mode=0o700)
     config = work / "AdGuardHome.yaml"
     with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, \
             socket.socket() as http:
-        tcp.bind((HOST, 0))
+        tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        tcp.bind((HOST, bind))
         udp.bind(tcp.getsockname())
         http.bind((HOST, 0))
         port, ui = tcp.getsockname()[1], http.getsockname()[1]
         endpoint = f"{HOST}:{backend}"
         # JSON is a subset of YAML. Explicit bootstrap avoids the public defaults.
         data = dict(
-            schema_version=35, http=dict(address=f"{HOST}:{ui}"), users=[],
+            schema_version=schema, http=dict(address=f"{HOST}:{ui}"), users=[],
             dns=dict(bind_hosts=[HOST], port=port, upstream_dns=[endpoint],
                      bootstrap_dns=[endpoint], fallback_dns=[], use_private_ptr_resolvers=False,
                      local_ptr_upstreams=[], cache_enabled=cache, cache_size=4194304,
@@ -85,6 +86,60 @@ def frontend(root, binary, backend, *, cache=False):
         except Exception:
             print((work / "console.log").read_text(errors="replace")[-1200:])
             raise
+
+
+def rollback(root, core, agh, openssl, schema=35):
+    """Exercise a disposable front end on a stable DNS port, with no real upstreams."""
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    # A stands in for a previous backend. It can only answer a static marker.
+    with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        tcp.bind((HOST, 0))
+        udp.bind(tcp.getsockname())
+        old = tcp.getsockname()[1]
+    listeners_a = [dict(tag=kind, type=kind, args=dict(listen=f"{HOST}:{old}", entry="static"))
+                   for kind in ("udp_server", "tcp_server")]
+    config = root / "prior.json"
+    config.write_text(json.dumps(dict(plugins=[
+        dict(tag="hosts", type="hosts", args=dict(entries=["full:cutover.test 192.0.2.80"])),
+        dict(tag="static", type="sequence", args=[{"exec":"$hosts"}]), *listeners_a])))
+    before = listeners()
+    with (root / "old.log").open("wb") as log, \
+            managed([core, "start", "-c", config], root, dict(HOME=str(root), PATH=os.defpath), log) as prior, \
+            Upstream(lctx, "doh", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay, ExitStack() as candidate:
+        new = candidate.enter_context(start(root, core, trusted, local, remote, relay, True,
+                                           "resolver.test", standby=True))
+        public_port = 0
+        for stage, target, marker in [("A",old,"192.0.2.80"), ("B",new,local.ip),
+                                      ("restore",old,"192.0.2.80")]:
+            folder = root / stage
+            folder.mkdir(mode=0o700)
+            with frontend(folder, agh, target, schema=schema, bind=public_port) as port:
+                assert not public_port or port == public_port
+                public_port = port
+                for tcp_mode in (False, True):
+                    def check(name, ip):
+                        assert [r[2] for r in answers(port, tcp_mode, name)] == [ip_address(ip).packed]
+                    check("cutover.test", marker)
+                    check("rewrite.example", "192.0.2.81")
+                    assert not answers(port, tcp_mode, "ads.remote.example", rcode=3)
+                    if stage == "B":
+                        check("allow.ads.remote.example", remote.ip)
+                        check("cdn7.test", remote.ip)
+                if stage == "B":
+                    assert not any(n == "cdn7.test" for n, _ in local.questions)
+                    candidate.close()
+                    for tcp_mode in (False, True):
+                        assert not answers(port, tcp_mode, "unavailable.test", rcode=2)
+                assert prior.poll() is None
+            print("PASS isolated AGH", stage, "UDP/TCP, marker, filter, rewrite", flush=True)
+    assert listeners() == before
+    print("PASS AGH backend outage and A -> B -> A on one loopback DNS port", flush=True)
 
 
 def exercise(root, core, agh, openssl):
@@ -249,6 +304,8 @@ if __name__ == "__main__":
     require_isolated(parser)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         exercise(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        rollback(Path(tmp), args.core, args.agh, args.openssl)
     for stacked in (False, True):
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
             cache_checks(Path(tmp), args.core, args.agh, args.openssl, stacked=stacked)
