@@ -407,7 +407,8 @@ impl Policy {
         let gray =
             self.default == "gray" || targeted("gray ") || !self.resolution.gray_domains.is_empty();
         let fallback = self.default == "fallback" || targeted("fallback ");
-        self.resolution.prepare(&mut plugins, gray, fallback)?;
+        self.resolution
+            .prepare(&mut plugins, gray, fallback, self.query_log)?;
         if fallback {
             self.resolution.route("fallback", &mut plugins);
         }

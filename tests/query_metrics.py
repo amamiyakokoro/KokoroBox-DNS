@@ -42,10 +42,21 @@ class QueryMetrics(unittest.TestCase):
                              + entry(6, 1, None))
         self.assertEqual(self.cli(0, self.log), {
             "status": "ok", "window_full": False, "total": 6, "blocked": 1, "failed": 2,
+            "cache": {"hit":0, "miss":0, "bypass":0, "unknown":6},
             "qtype": {"A": 2, "AAAA": 1, "PTR": 1, "HTTPS": 1, "other": 1},
             "rcode": {"NOERROR": 1, "SERVFAIL": 1, "NXDOMAIN": 1, "REFUSED": 1,
                       "unknown": 1, "other": 1},
         })
+
+    def test_cache_pairing_and_window(self):
+        def mark(uid, kind):
+            return entry(uid).replace(b"kbox_query", b"kbox_cache_"+kind)
+        self.log.write_bytes(mark(0,b"hit")+entry(0)+entry(10)*496
+                             +mark(1,b"hit")+entry(1)+mark(2,b"miss")+entry(2,code=2)
+                             +mark(3,b"bypass")+entry(3)+mark(4,b"hit")+mark(4,b"miss")+entry(4))
+        stats = self.cli(0,self.log)
+        self.assertEqual(stats["cache"],dict(hit=1,miss=1,bypass=1,unknown=497))
+        self.assertNotIn("private",json.dumps(stats))
 
     def test_empty_malformed_and_mixed(self):
         bad = (b"private error\n\xff\n" + entry(1, block=True)

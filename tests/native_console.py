@@ -149,6 +149,19 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.request("/api/query",{**req,**field})[0],400)
             self.assertEqual(f.request("/api/query",req,Origin="http://example.org")[0],403)
 
+    def test_cache_stats_exclude_query_details_and_unpaired_markers(self):
+        f = self.f
+        entry = f.log.read_bytes()
+        marker = entry.replace(b"kbox_query",b"kbox_cache_hit").replace(b"query.private",b"redirect.private")
+        f.log.write_bytes(marker+entry+entry+marker+marker+entry+
+                          marker.replace(b"_hit",b"_miss")+entry.replace(b'"rcode":3',b'"rcode":2'))
+        with f.running("--web-log",f.log):
+            stats=json.loads(subprocess.check_output([f.cli,"metrics",f.session]))
+            self.assertEqual(stats["cache"],dict(hit=1,miss=1,bypass=0,unknown=2))
+            self.assertNotIn("private",json.dumps(stats))
+            self.assertEqual([r["cache"] for r in f.api("logs")["rows"]],["miss","unknown","unknown","hit"])
+            self.assertEqual(f.request("/api/metrics",{"file":"bad"})[0],400)
+
     def test_editor_has_no_running_policy(self):
         f = self.f
         with f.running(standalone=True):
@@ -403,7 +416,7 @@ class Native(unittest.TestCase):
         original = f.source.read_bytes(),f.config.read_bytes()
         reference = Editor(f.source, f.cli, f.root/"python", f.log)
         with f.running("--web-log", f.log):
-            for action in ("state","logs"):
+            for action in ("state","logs","metrics"):
                 self.assertEqual(f.api(action), reference.request("/api/"+action, {}))
             endpoint = json.loads(original[0])["local"]
             group = {"name":"media","path":"remote","upstreams":[endpoint]}
@@ -413,13 +426,13 @@ class Native(unittest.TestCase):
                 {"upstream_groups":[],"default":"remote","ordered_rules":[]},
                 {"filter":{"enabled": True,"rules":["private.test","! 備註","private.test",""]},
                  "records":{"hosts":["nas.home.arpa 192.0.2.4"],"ptr_from_hosts":True},
-                 "resolution":{"cache_entries":100}},
+                 "query_log":True,"resolution":{"cache_entries":100,"cache_log":True}},
                 {"local":{"doh_path":"/profile/resolver"},"ordered_rules":["gray keyword:cdn","fallback domain:cn"],
                  "resolution":{"fallback_threshold_ms":250,"fallback_always_standby":False,
                                "fallback_require_all":True,"local_ips":["192.0.2.0/24"]}},
                 {"listen_port":21553,"local":{"transport":"dot","port":8853,"doh_path":None},
                  "remote":{"dial_ip":"192.0.2.123","server_name":"alt.example"},
-                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None,"fallback_threshold_ms":None,
+                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None,"cache_log":None,"fallback_threshold_ms":None,
                  "fallback_always_standby":None,"fallback_require_all":None},
                  "filter":{"enabled":True,"rules":["! 備註","private.test"]}},
             ]):

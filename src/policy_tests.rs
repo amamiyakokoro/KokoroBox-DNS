@@ -19,6 +19,39 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn cache_markers_are_opt_in_and_separate_ddns_from_misses() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":5,"ddns_domains":["dynamic.example"],"ddns_ttl":7});
+    p["query_log"] = json!(true);
+    assert!(!compile(p.clone())
+        .unwrap()
+        .to_string()
+        .contains("kbox_cache_"));
+    p["resolution"]["cache_log"] = json!(true);
+    let c = compile(p.clone()).unwrap();
+    let steps = &plugin(&c, "remote_lookup")["args"];
+    assert_eq!(steps[0]["exec"], "$remote_cache");
+    assert_eq!(steps[1]["matches"], json!(["has_resp"]));
+    assert_eq!(steps[2]["matches"], json!(["qname $dynamic_names"]));
+    assert_eq!(
+        steps[3]["matches"],
+        json!(["!has_resp", "!qname $dynamic_names"])
+    );
+    let model = serde_json::from_value(p.clone()).unwrap();
+    for (name, expected) in [("dynamic.example", "bypass"), ("other.example", "lookup")] {
+        assert_eq!(
+            crate::explain::predict(&model, name, "A").unwrap()["lookup"]["cache_log"],
+            expected
+        );
+    }
+    p["query_log"] = json!(false);
+    assert!(compile(p.clone()).is_err());
+    p["query_log"] = json!(true);
+    p["resolution"]["cache_entries"] = json!(0);
+    assert!(compile(p).is_err());
+}
+
+#[test]
 fn ordered_group_batches_reuse_policy_without_leaking_endpoints() {
     let mut p = policy();
     let mut third = p["remote"].clone();

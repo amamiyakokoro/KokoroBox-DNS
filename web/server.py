@@ -26,7 +26,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
     "records": {"hosts": [], "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
-    "resolution": {"cache_entries": 0, "ddns_ttl": None, "ddns_domains": [],
+    "resolution": {"cache_entries": 0, "cache_log": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
                    "fallback_require_all": None},
@@ -59,11 +59,12 @@ def read_file(path, tail=False):
 
 
 def summarize(raw):
-    """Parse only the two opt-in MosDNS summaries. Omit client IP and errors."""
-    blocked, rows = set(), []
+    """Pair opt-in markers with original requests. Omit client IP and errors."""
+    blocked, rows, cache_marks = set(), [], {}
+    markers = {b"kbox_cache_hit":"hit", b"kbox_cache_miss":"miss", b"kbox_cache_bypass":"bypass"}
     for line in raw.splitlines():
         parts = line.split(b"\t", 4)
-        if len(parts) != 5 or parts[1] != b"INFO" or parts[3] not in (b"kbox_query", b"kbox_block"):
+        if len(parts) != 5 or parts[1] != b"INFO" or parts[3] not in (b"kbox_query", b"kbox_block", *markers):
             continue
         try:
             msg = json.loads(parts[4])
@@ -74,17 +75,23 @@ def summarize(raw):
                 continue
             code = msg.get("rcode")
             key = (uid, kind, code if type(code) is int else None)
+            if parts[3] in markers:
+                # The outer route may convert a rejected answer to SERVFAIL.
+                cache_marks[uid,kind] = "unknown" if (uid,kind) in cache_marks else markers[parts[3]]
+                continue
             if parts[3] == b"kbox_block":
                 blocked.add(key)
                 continue
             rows.append(dict(time=parts[0][:19].decode(), name=name[:255], kind=kind,
-                             code=key[2], blocked=key in blocked))
+                             cache=cache_marks.pop((uid,kind),"unknown"), code=key[2], blocked=key in blocked))
             blocked.discard(key)
         except (ValueError, TypeError, KeyError, RecursionError):
             continue
     rows = rows[-500:]
     hits = Counter(row["name"] for row in rows if row["blocked"])
-    return dict(total=len(rows), blocked=sum(hits.values()), top=hits.most_common(5),
+    cache = Counter(row["cache"] for row in rows)
+    return dict(cache={k:cache[k] for k in ("hit","miss","bypass","unknown")},
+                total=len(rows), blocked=sum(hits.values()), top=hits.most_common(5),
                 failed=sum(r["code"] in (None, 2) for r in rows), rows=rows[::-1])
 
 
@@ -129,7 +136,7 @@ def projection(policy, network=False):
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
         view[group] = {k: values.get(k, default) for k, default in defaults.items()}
-    for key in ("fallback_threshold_ms", "fallback_always_standby", "fallback_require_all"):
+    for key in ("fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log"):
         if view["resolution"][key] is None:
             del view["resolution"][key]
     # Keep pre-existing fingerprints stable when automatic PTR is disabled.
@@ -220,14 +227,17 @@ class Editor:
                 raise ValueError("invalid set request")
             return json.loads(self.render("import-set", body["kind"], body["sha256"],
                                           language=language, content=body["text"].encode("utf-8")))
-        if action in ("/api/logs", "/api/state", "/api/status") and body:
+        if action in ("/api/logs", "/api/state", "/api/status", "/api/metrics") and body:
             raise ValueError("unexpected fields")
         if action == "/api/status":
             return {"mode":"editor"}
-        if action == "/api/logs":
+        if action in ("/api/logs", "/api/metrics"):
             if not self.log:
                 raise ValueError("未指定日誌檔案")
-            return summarize(read_file(self.log, tail=True))
+            summary = summarize(read_file(self.log, tail=True))
+            if action == "/api/metrics":
+                return {k:summary[k] for k in ("total","blocked","failed","cache")}
+            return summary
         with self.lock:
             if action == "/api/state":
                 # No client-supplied paths and no private key paths in the response.
@@ -260,7 +270,7 @@ class Editor:
                     candidate[group].pop("doh_path", None)
                 if group == "resolution":
                     for key in ("ddns_ttl", "cache_entries", "fallback_threshold_ms",
-                                "fallback_always_standby", "fallback_require_all"):
+                                "fallback_always_standby", "fallback_require_all", "cache_log"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)
             check_form(candidate)

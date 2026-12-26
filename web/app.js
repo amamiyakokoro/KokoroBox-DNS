@@ -30,7 +30,7 @@ const lists = {
   resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const numbers = ["cache_entries", "ddns_ttl", "fallback_threshold_ms"];
-const fallbackFlags = {fallback_always_standby:true, fallback_require_all:false};
+const resolutionFlags = {fallback_always_standby:true, fallback_require_all:false, cache_log:false};
 const upstreamFields = ["transport", "server_name", "dial_ip", "port"];
 const secondary = ["local_secondary", "remote_secondary"];
 for (const k of secondary) {
@@ -218,7 +218,7 @@ function fill() {
     el(k + "_doh_path").value = v[k]?.doh_path ?? "";
     el(k + "_transport").onchange();
   }
-  for (const [key, initial] of Object.entries(fallbackFlags)) el(key).checked = v.resolution?.[key] ?? initial;
+  for (const [key, initial] of Object.entries(resolutionFlags)) el(key).checked = v.resolution?.[key] ?? initial;
   for (const key of numbers) el(key).value = String(v.resolution?.[key] ?? "");
   el("hint").textContent = data.logs ? t("按重新整理讀取日誌。") : t("未指定日誌來源。");
   el("refresh").disabled = !data.logs;
@@ -261,7 +261,7 @@ function settings() {
       values.ptr_from_hosts = el("ptr_from_hosts").checked;
     }
     if (group === "resolution") {
-      for (const [key, initial] of Object.entries(fallbackFlags)) {
+      for (const [key, initial] of Object.entries(resolutionFlags)) {
         if (el(key).checked !== (values[key] ?? initial)) {
           values[key] = el(key).checked === initial ? null : el(key).checked;
         }
@@ -616,6 +616,7 @@ function describeRoute(result) {
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
   const lookup = result.lookup;
   if (lookup) {
+    if (lookup.cache_log) lines.push(t(lookup.cache_log === "bypass" ? "動態 DNS 略過快取" : "將記錄快取判定"));
     const endpoint = s => ({doh:"DoH", dot:"DoT"}[s.transport] + " / " + (s.path === "socks5" ? "SOCKS5" : t("直連")));
     const when = {cache_miss:"快取未命中", always_standby:"同步查詢境外備援",
       primary_failed_or_threshold:"本地失敗或超過門檻", local_answer_rejected:"本地答案未通過"};
@@ -679,7 +680,7 @@ const labels = {
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
   ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
-  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數"
+  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數", cache_log:"記錄快取分支"
 };
 function showDiff(result, base) {
   const {changes, before_sha256:before, after_sha256:after} = result.diff;
@@ -727,7 +728,8 @@ function rows() {
   for (const r of recent.filter(x => x.name.toLowerCase().includes(el("search").value.toLowerCase()))) {
     const tr = document.createElement("tr");
     const status = r.blocked ? t("已封鎖") : ({0:"NOERROR",2:"SERVFAIL",3:"NXDOMAIN",5:"REFUSED"})[r.code] || t("其他或錯誤");
-    for (const value of [r.time, r.name, ({1:"A",28:"AAAA",12:"PTR",65:"HTTPS"})[r.kind] || r.kind, status]) {
+    const cache = {hit:"命中",miss:"未命中",bypass:"略過",unknown:"未記錄"};
+    for (const value of [r.time, r.name, ({1:"A",28:"AAAA",12:"PTR",65:"HTTPS"})[r.kind] || r.kind, status, t(cache[r.cache] || "未記錄")]) {
       const td = document.createElement("td");
       td.textContent = value;
       tr.append(td);
@@ -743,6 +745,8 @@ el("refresh").onclick = async () => {
     if (session !== generation) return;
     recent = info.rows;
     el("stats").textContent = t("查詢 {0}　封鎖 {1}　失敗 {2}", info.total, info.blocked, info.failed);
+    const c = info.cache;
+    if (c) el("stats").textContent += "　" + t("快取命中 {0}　未命中 {1}　略過 {2}　未記錄 {3}",c.hit,c.miss,c.bypass,c.unknown);
     el("top").textContent = t("常見封鎖") + "　" + (info.top.map(([name,n]) => name + " × " + n).join("　") || t("尚無資料"));
     rows();
     el("hint").textContent = "";

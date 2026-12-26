@@ -666,11 +666,17 @@ def exercise(tab, tmp):
         tab.fill("remote_secondary_port", "443")
         tab.fill("remote_secondary_doh_path", "/group/two")
         tab.click("#route_test summary")
+        tab.click("[data-view=history]")
+        tab.click("#querylog")
+        tab.click("#cache_log")
+        tab.click("[data-view=resolution]")
+        tab.fill("cache_entries","256")
+        tab.click("[data-view=routing]")
         tab.fill("test_name", "stream.example")
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
         route = tab.text("test_result")
-        for value in ("計時回退", "第 6 行", "250 ms", "本地失敗或超過門檻", "SOCKS5", "DoH", "DoT"):
+        for value in ("將記錄快取判定", "計時回退", "第 6 行", "250 ms", "本地失敗或超過門檻", "SOCKS5", "DoH", "DoT"):
             assert value in route, route
         assert "stream.example" not in route and "group/two" not in route
         assert native.revision == 1

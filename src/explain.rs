@@ -135,6 +135,17 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     };
     let mut info = json!({"cache_eligible":cache,"ddns_ttl":ttl,
                 "deny_ip_check":p.contains_key("unsafe_ips"),"upstreams":steps});
+    if ["lookup", "route"].iter().any(|suffix| {
+        p.get(format!("{route}_{suffix}").as_str())
+            .and_then(|steps| steps.as_array())
+            .is_some_and(|steps| {
+                steps
+                    .iter()
+                    .any(|s| s["exec"] == "query_summary kbox_cache_hit")
+            })
+    }) {
+        info["cache_log"] = json!(if dynamic { "bypass" } else { "lookup" });
+    }
     if let Some(group) = route.strip_prefix("group_") {
         info["group"] = json!(group);
         if let Some(ms) = p.get(format!("{route}_tls").as_str())?.get("threshold") {

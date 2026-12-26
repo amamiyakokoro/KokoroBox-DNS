@@ -218,6 +218,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 ],
                 "resolution" => &[
                     "cache_entries",
+                    "cache_log",
                     "ddns_ttl",
                     "ddns_domains",
                     "deny_ips",
@@ -394,6 +395,13 @@ impl Editor {
                     "servers":[self.policy["local"]["server_name"],self.policy["remote"]["server_name"]]}),
                 );
             }
+            if action == "/api/metrics" {
+                let summary = logs(self.log.as_deref().ok_or("未指定日誌檔案")?)
+                    .map_err(|_| LOG_UNAVAILABLE.to_string())?;
+                return Ok(
+                    json!({"total":summary["total"],"failed":summary["failed"],"blocked":summary["blocked"],"cache":summary["cache"]}),
+                );
+            }
             if action == "/api/logs" {
                 return logs(self.log.as_deref().ok_or("未指定日誌檔案")?)
                     .map_err(|_| LOG_UNAVAILABLE.to_string());
@@ -429,6 +437,7 @@ impl Editor {
                                 field.as_str(),
                                 "ddns_ttl"
                                     | "cache_entries"
+                                    | "cache_log"
                                     | "fallback_threshold_ms"
                                     | "fallback_always_standby"
                                     | "fallback_require_all"
@@ -542,19 +551,30 @@ fn logs(path: &Path) -> Result<Value, String> {
         .read_to_end(&mut raw)
         .map_err(|_| INVALID)?;
     let mut blocks = HashSet::new();
+    let mut cache_marks = BTreeMap::new();
     let mut rows = Vec::new();
     for bytes in raw.split(|b| *b == b'\n') {
         let Ok(line) = std::str::from_utf8(bytes) else {
             continue;
         };
         let mut parts = line.splitn(5, '\t');
-        let (Some(time), Some("INFO"), _, Some(tag @ ("kbox_query" | "kbox_block")), Some(msg)) = (
+        let (
+            Some(time),
+            Some("INFO"),
+            _,
+            Some(
+                tag @ ("kbox_query" | "kbox_block" | "kbox_cache_hit" | "kbox_cache_miss"
+                | "kbox_cache_bypass"),
+            ),
+            Some(msg),
+        ) = (
             parts.next(),
             parts.next(),
             parts.next(),
             parts.next(),
             parts.next(),
-        ) else {
+        )
+        else {
             continue;
         };
         let Ok(v) = serde_json::from_str::<Value>(msg) else {
@@ -567,12 +587,20 @@ fn logs(path: &Path) -> Result<Value, String> {
         };
         let code = v["rcode"].as_u64();
         let key = (uid, kind, code);
+        if let Some(mark) = tag.strip_prefix("kbox_cache_") {
+            // A later deny-IP rule can change the final RCODE to SERVFAIL.
+            cache_marks
+                .entry((uid, kind))
+                .and_modify(|m| *m = "unknown")
+                .or_insert(mark);
+            continue;
+        }
         if tag == "kbox_block" {
             blocks.insert(key);
             continue;
         }
         rows.push(json!({"name":name.chars().take(255).collect::<String>(),"time":time.chars().take(19).collect::<String>(),
-            "code":code,"kind":kind,"blocked":blocks.remove(&key)}));
+            "code":code,"kind":kind,"blocked":blocks.remove(&key),"cache":cache_marks.remove(&(uid,kind)).unwrap_or("unknown")}));
     }
     rows.reverse();
     rows.truncate(500);
@@ -596,5 +624,12 @@ fn logs(path: &Path) -> Result<Value, String> {
         .iter()
         .filter(|r| r["code"].is_null() || r["code"] == 2)
         .count();
-    Ok(json!({"total":rows.len(),"blocked":blocked,"failed":failed,"top":top,"rows":rows}))
+    let mut cache = json!({"hit":0,"miss":0,"bypass":0,"unknown":0});
+    for r in &rows {
+        let mark = r["cache"].as_str().unwrap();
+        cache[mark] = json!(cache[mark].as_u64().unwrap() + 1);
+    }
+    Ok(
+        json!({"total":rows.len(),"cache":cache,"blocked":blocked,"failed":failed,"top":top,"rows":rows}),
+    )
 }

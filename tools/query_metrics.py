@@ -25,7 +25,7 @@ def metrics(path):
     status = "ok" if rows else ("no_queries" if raw else "empty")
     # Reaching a bound suggests possible truncation, not proof of lost records.
     return dict(status=status, window_full=len(raw) >= 512 * 1024 or len(rows) >= 500,
-                total=summary["total"], blocked=summary["blocked"], failed=summary["failed"],
+                total=summary["total"], cache=summary["cache"], blocked=summary["blocked"], failed=summary["failed"],
                 qtype=counts(rows, "kind", QTYPES), rcode=counts(rows, "code", RCODES))
 
 

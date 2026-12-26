@@ -58,6 +58,8 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         data["records"] = dict(hosts=["private.home.arpa 192.0.2.82"])
     if resolution:
         data["resolution"] = resolution
+        if resolution.get("cache_log"):
+            data["query_log"] = True
     endpoint = f"{HOST}:{relay.addr[1]}"
     data["remote_path"] = "direct" if proxied else {"socks5": endpoint}
     flags = ("--proxy", "on" if proxied else "off")
@@ -115,6 +117,8 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
     env = dict(SSL_CERT_FILE=str(trusted), SSL_CERT_DIR=str(empty), HOME=str(folder),
                TMPDIR=str(folder), PATH=os.defpath)
     with (folder / "core.log").open("wb") as log:
+        if resolution and resolution.get("cache_log"):
+            flags=("--web-log", folder / "core.log", *flags)
         with running(core, policy, config, env, log, flags, status) as proc:
             ready(proc, port)
             yield port
@@ -177,7 +181,7 @@ def policy_checks(folder, core, trusted, contexts, transport):
     # replace the forward plugins, and the core sees only its test CA bundle.
     opts = dict(gray_domains=["gray.example"], local_ips=["192.0.2.0/24"],
                 deny_ips=["203.0.113.0/24"], cache_entries=128,
-                ddns_domains=["dynamic.example"], ddns_ttl=7)
+                ddns_domains=["dynamic.example"], ddns_ttl=7, cache_log=True)
     with Upstream(contexts[0], transport, "192.0.2.17") as local, \
             Upstream(contexts[1], transport, "198.51.100.29") as remote, \
             Relay(remote.addr) as relay:
@@ -206,6 +210,12 @@ def policy_checks(folder, core, trusted, contexts, transport):
             assert lookup("dynamic.example", local.ip) == 7
             local.ip = "192.0.2.18"
             assert lookup("dynamic.example", local.ip, True) == 7
+            # A hit needs no upstream request. Each DDNS query bypasses the cache.
+            def counters():
+                return json.loads(subprocess.check_output([CLI,"metrics",session]))["cache"]
+            cache=counters()
+            print("cache branch counts",transport,cache,flush=True)
+            assert cache == dict(hit=1, bypass=2, miss=4, unknown=1)  # localhost is unmarked
             # Disconnect the local branch. Neither strict local nor gray may
             # fail over on transport errors, even when the remote is healthy.
             local.stop()

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 #[serde(default, deny_unknown_fields)]
 pub struct Resolution {
     cache_entries: u32,
+    cache_log: bool,
     fallback_threshold_ms: Option<u16>,
     fallback_always_standby: Option<bool>,
     fallback_require_all: bool,
@@ -37,12 +38,16 @@ impl Resolution {
         plugins: &mut Vec<Value>,
         gray: bool,
         fallback: bool,
+        query_log: bool,
     ) -> Result<(), String> {
         if self
             .fallback_threshold_ms
             .is_some_and(|ms| !(1..=5000).contains(&ms))
         {
             return Err("fallback_threshold_ms must be in 1..5000".into());
+        }
+        if self.cache_log && (!query_log || self.cache_entries == 0) {
+            return Err("cache_log requires query_log and cache_entries > 0".into());
         }
         if self.cache_entries > 1_000_000 {
             return Err("cache_entries exceeds 1000000 per route".into());
@@ -132,6 +137,17 @@ impl Resolution {
                 call["matches"] = json!(["!qname $dynamic_names"]);
             }
             steps.push(call);
+            // Observe the response before any forwarding. A miss only means
+            // the continuation needs a lookup, not that a record will be stored.
+            if self.cache_log {
+                steps.push(json!({"matches":["has_resp"],"exec":"query_summary kbox_cache_hit"}));
+                let mut miss = vec!["!has_resp"];
+                if self.ddns_ttl.is_some() {
+                    steps.push(json!({"matches":["qname $dynamic_names"],"exec":"query_summary kbox_cache_bypass"}));
+                    miss.push("!qname $dynamic_names");
+                }
+                steps.push(json!({"matches":miss,"exec":"query_summary kbox_cache_miss"}));
+            }
             // MosDNS cache runs its continuation even on hits.
             steps.push(json!({"matches":["has_resp"],"exec":"accept"}));
         }

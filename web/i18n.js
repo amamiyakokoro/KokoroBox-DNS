@@ -2,6 +2,16 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["記錄快取分支",["Log cache decisions","记录缓存分支"]],
+  ["需啟用查詢摘要並設定快取筆數。每次經過快取的查詢會多記一行，可能含轉址後的名稱。",["Requires query summaries and a positive cache size. Each routed lookup adds a log line that may include a redirected name.","需启用查询摘要并设置缓存条数。每次经过缓存的查询会多记一行，可能包含重定向后的名称。"]],
+  ["快取",["Cache","缓存"]],
+  ["動態 DNS 略過快取",["Dynamic DNS bypasses cache","动态 DNS 跳过缓存"]],
+  ["將記錄快取判定",["Cache decisions will be logged","将记录缓存判定"]],
+  ["命中",["Hit","命中"]],
+  ["未命中",["Miss","未命中"]],
+  ["略過",["Bypass","跳过"]],
+  ["未記錄",["Unknown","未记录"]],
+  ["快取命中 {0}　未命中 {1}　略過 {2}　未記錄 {3}",["Cache hits {0} · misses {1} · bypassed {2} · unknown {3}","缓存命中 {0}　未命中 {1}　跳过 {2}　未记录 {3}"]],
   ["實際 DNS 查詢",["Live DNS lookup","实际 DNS 查询"]],
   ["查詢運行中服務，可能聯絡上游、寫入快取及日誌。請勿輸入敏感名稱。",["A live lookup can contact upstreams, populate caches and appear in logs. Avoid sensitive names.","查询运行中服务，可能连接上游、写入缓存及日志。请勿输入敏感名称。"]],
   ["送出查詢",["Send query","发送查询"]],

@@ -30,6 +30,7 @@ kokorobox-dns --help [en|zh-Hant|zh-Hans]
 kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
+kokorobox-dns metrics SESSION.json
 kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns explain POLICY.json NAME QTYPE
@@ -42,6 +43,7 @@ fn help(lang: Language) -> String {
     let text = match lang {
         Language::En => {
             "check validates a policy offline and optionally compares a generated configuration.
+metrics aggregates recent queries and cache decisions from --web-log.
 query sends one real lookup to the managed DNS listener. It may contact upstreams.
 status shows the managed child and saved draft, or predicts a route using the startup policy.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
@@ -58,6 +60,7 @@ Use the same override when rendering, checking and running."
         }
         Language::Hant => {
             "check 離線檢查政策，可同時比對已產生的設定。
+metrics 彙整 --web-log 中的近期查詢與快取分支。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
 status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
@@ -73,6 +76,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
         }
         Language::Hans => {
             "check 离线检查策略，可同时比对已生成的配置。
+metrics 汇总 --web-log 中的近期查询与缓存分支。
 query 对受管 DNS 执行一次实际查询，可能连接上游。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
@@ -190,6 +194,9 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             "query",
             serde_json::json!({"name":name,"qtype":kind,"transport":transport}),
         )?,
+        [cmd, file] if cmd == "metrics" => {
+            management::print(file, "metrics", serde_json::json!({}))?
+        }
         [cmd, file] if cmd == "status" => management::print(file, "status", serde_json::json!({}))?,
         [cmd, file, name, kind] if cmd == "status" => management::print(
             file,
