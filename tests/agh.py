@@ -31,7 +31,7 @@ def listeners():
 
 
 @contextmanager
-def frontend(root, binary, backend):
+def frontend(root, binary, backend, *, cache=False):
     work = root / "agh"
     work.mkdir(mode=0o700)
     config = work / "AdGuardHome.yaml"
@@ -47,7 +47,8 @@ def frontend(root, binary, backend):
             schema_version=35, http=dict(address=f"{HOST}:{ui}"), users=[],
             dns=dict(bind_hosts=[HOST], port=port, upstream_dns=[endpoint],
                      bootstrap_dns=[endpoint], fallback_dns=[], use_private_ptr_resolvers=False,
-                     local_ptr_upstreams=[], cache_enabled=False, hostsfile_enabled=False,
+                     local_ptr_upstreams=[], cache_enabled=cache, cache_size=4194304,
+                     cache_optimistic=False, cache_ttl_min=0, hostsfile_enabled=False,
                      ratelimit=0, enable_dnssec=False),
             filtering=dict(protection_enabled=True, filtering_enabled=True,
                            safebrowsing_enabled=False, parental_enabled=False,
@@ -154,6 +155,74 @@ def exercise(root, core, agh, openssl):
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 
 
+def cache_checks(root, core, agh, openssl):
+    """Only AGH caches here. Distinguish a cached answer from a new lookup."""
+    local_ctx, lca = make_identity(root, openssl, "local.test")
+    remote_ctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    name, v6 = "cached.remote.example", "2001:db8::11"
+    with Upstream(local_ctx, "dot", "192.0.2.17") as local, \
+            Upstream(remote_ctx, "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay, ExitStack() as clients:
+        remote.records[name, 1] = (0, 2, [remote.ip])
+        remote.records[name, 28] = (0, 60, [v6])
+        ddns = "dynamic.remote.example"
+        negative = [("missing.remote.example", 3), ("empty.remote.example", 0)]
+        remote.records[ddns, 1] = (0, 60, [remote.ip])
+        opts = dict(ddns_domains=[ddns], ddns_ttl=2)
+        with start(root, core, trusted, local, remote, relay, True, "resolver.test", opts) as backend:
+            port = clients.enter_context(frontend(root, agh, backend, cache=True))
+
+            def check(tcp, kind, value, *, hit, ttl=60, owner=name, code=0):
+                sent = udp_sent()
+                result = answers(port, tcp, owner, kind, code)
+                # AGH forwards via UDP only on a miss, including failed lookups.
+                delta = udp_sent() - sent
+                assert delta == (0 if tcp else 2) + (0 if hit else 2), (owner, kind, hit, delta)
+                if value:
+                    (row,) = result
+                    assert row[0] == kind and 0 < row[1] <= ttl and row[2] == ip_address(value).packed, row
+                else:
+                    assert not result
+
+            check(False, 1, remote.ip, hit=False, ttl=2)
+            remote.records[name, 1] = (0, 2, ["198.51.100.30"])
+            check(True, 1, remote.ip, hit=True, ttl=2)
+            check(True, 28, v6, hit=False)
+            check(False, 28, v6, hit=True)
+            # Only the generated policy caps this 60s upstream TTL.
+            check(False, 1, remote.ip, owner=ddns, hit=False, ttl=2)
+            remote.records[ddns, 1] = (0, 60, ["198.51.100.31"])
+            check(True, 1, remote.ip, owner=ddns, hit=True, ttl=2)
+            for owner, code in negative:
+                remote.records[owner, 28] = (code, 2, [])
+                check(False, 28, None, owner=owner, hit=False, code=code)
+                remote.records[owner, 28] = (0, 60, [v6])
+                check(True, 28, None, owner=owner, hit=True, code=code)
+            time.sleep(3)
+            for owner, _ in negative:
+                check(True, 28, v6, owner=owner, hit=False)
+            check(True, 1, "198.51.100.31", owner=ddns, hit=False, ttl=2)
+            check(False, 1, "198.51.100.30", hit=False, ttl=2)
+            assert answers(port, True, "healthy.local.example")[0][2] == ip_address(local.ip).packed
+            relay.stop()
+            check(True, 1, "198.51.100.30", hit=True, ttl=2)
+            time.sleep(3)
+            check(False, 1, None, hit=False, code=2)
+            check(True, 28, v6, hit=True)
+        # Backend has exited. A previously cached AAAA still works. New names fail.
+        check(False, 28, v6, hit=True)
+        missed = udp_counter("NoPorts")
+        assert not answers(port, True, "cold.remote.example", rcode=2)
+        assert udp_counter("NoPorts") - missed == 2
+    check_connections(local, remote, relay, True)
+    negatives = [(owner, 28) for owner, _ in negative]
+    assert remote.questions == [(name, 1), (name, 28), (ddns, 1)] + negatives * 2 + [(ddns, 1), (name, 1)]
+    assert local.questions == [("healthy.local.example", 1)]
+    print("PASS AGH cache: A/AAAA isolation, DDNS, NXDOMAIN/NODATA expiry, proxy loss, backend outage", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("core", "agh", "openssl"):
@@ -164,3 +233,5 @@ if __name__ == "__main__":
     require_isolated(parser)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         exercise(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        cache_checks(Path(tmp), args.core, args.agh, args.openssl)

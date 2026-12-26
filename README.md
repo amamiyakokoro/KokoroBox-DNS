@@ -407,10 +407,12 @@ Linux arm64 官方 v5.3.4 的 [整合測試](tests/trusted.py) 通過 14 組路�
 bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-bookworm /absolute/path/to/AdGuardHome_linux_arm64.tar.gz
 ```
 
-[串接測試](tests/agh.py) 在同一個無外網容器內建立臨時 AGH 政策，先執行 `--check-config`，再以前景方式啟動。檢查 UDP、TCP 與管理 HTTP 僅監聽 `127.0.0.1` 的臨時埠。唯一上游與 bootstrap 都指向同一數字回環位址的 MosDNS，未配置備援。AGH 快取、訂閱更新、私有反查、查詢日誌、統計與 DHCP 均關閉。此測試沒有管理帳號，請勿將設定用於其他環境。
+[串接測試](tests/agh.py) 在同一個無外網容器內建立臨時 AGH 政策，先執行 `--check-config`，再以前景方式啟動。檢查 UDP、TCP 與管理 HTTP 僅監聽 `127.0.0.1` 的臨時埠。唯一上游與 bootstrap 都指向同一數字回環位址的 MosDNS，未配置備援。兩輪都關閉訂閱更新、私有反查、查詢日誌、統計與 DHCP。第一輪關閉 AGH 快取，第二輪只啟用 AGH 快取。此測試沒有管理帳號，請勿將設定用於其他環境。
 
 - UDP 與 TCP 用戶端均驗證前端廣告封鎖、例外、重寫，以及後端封鎖、私有 hosts、本地 DoT、經 SOCKS5 測試代理的境外 DoH 和 A／AAAA 回覆。用後端臨時查詢摘要、兩端上游收到的名稱及連線核對各層處理位置。
 - 關閉代理後，新境外查詢回 SERVFAIL，受控上游未收到直連，本地 DoT 繼續運作。停止後端但保留前端時，新查詢回 SERVFAIL，前端封鎖與重寫仍生效。每次轉送失敗時 Linux UDP `NoPorts` 增加兩次，符合 [dnsproxy 遇到連線錯誤重試一次](https://github.com/AdguardTeam/dnsproxy/blob/v0.87.1/upstream/plain.go#L127-L142) 的行為。
+- 第二輪使用 4 MiB 前端快取，關閉過期回覆（`cache_optimistic`），最低 TTL 為 0。以 UDP 送出數和上游查詢紀錄區分命中與重新轉送。同名 A 和 AAAA 分開快取，可跨 UDP／TCP 命中。上游 TTL 60 秒的 DDNS 記錄經政策限制到 2 秒，與普通 2 秒 A 記錄都在 3 秒後取得新位址。SOA TTL 和 MINIMUM 都為 2 秒的 NXDOMAIN 與 NODATA 也先命中，3 秒後取得新 AAAA。此輪 MosDNS 快取關閉，兩層同時啟用時仍需另測。
+- 測試代理中斷後，A 尚未到期時仍可命中，到期後回 SERVFAIL。後端停止後，尚有效的 AAAA 仍可使用，全新名稱回 SERVFAIL。驗收出口或回退時請另用未快取的名稱，對照上游實收查詢，勿只依據一次成功回覆。
 - 計數只描述隔離命名空間內的觀測結果，未逐包擷取。仍需另驗現用 AGH 的快取、客戶端例外、過濾清單、私有反查、日誌與統計，以及正式代理和實際網路出口。
 
 ## 授權
