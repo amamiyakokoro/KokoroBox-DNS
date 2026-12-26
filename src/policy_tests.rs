@@ -19,6 +19,98 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn ordered_dispatch_is_first_match_after_privacy_and_filtering() {
+    let mut p = policy();
+    p["records"] = json!({"private_domains":["corp.test"],"redirects":["alias.test x.example.cn"]});
+    p["filter"] = json!({"enabled":true,"rules":["block.cn"]});
+    p["ordered_rules"] = json!([
+        "local full:Keep.Example.Cn",
+        "local keyword:White",
+        "nxdomain qtype:65",
+        "remote domain:example.cn",
+        "local domain:cn",
+        "remote full:foo.cn",
+        "remote keyword:corp",
+        "local domain:example.cn"
+    ]);
+    let report = |name, kind| {
+        crate::explain::predict(&serde_json::from_value(p.clone()).unwrap(), name, kind).unwrap()
+    };
+    for (name, kind, route, rule) in [
+        ("keep.example.cn", "HTTPS", "local", 1),
+        ("xWHITE.example.cn", "AAAA", "local", 2),
+        ("child.keep.example.cn", "A", "remote", 4),
+        ("foo.cn", "A", "local", 5),
+        ("alias.test", "AAAA", "remote", 4),
+        ("example.cn", "A", "remote", 4),
+    ] {
+        let r = report(name, kind);
+        assert_eq!(r["route"], route);
+        assert_eq!(r["rule"], rule);
+    }
+    assert_eq!(report("x.cn", "HTTPS")["rcode"], 3);
+    assert_eq!(report("x.corp.test", "A")["route"], "refused");
+    assert_eq!(report("block.cn", "A")["route"], "blocked");
+    assert_eq!(report("white.localhost", "A")["route"], "loopback");
+    assert_eq!(report("white.test", "PTR")["route"], "refused");
+    assert_eq!(report("other.test", "A")["reason"], "default");
+}
+
+#[test]
+fn ordered_lists_are_bounded_and_cannot_inject_mosdns_actions() {
+    let mut p = policy();
+    for bad in [
+        "",
+        "allow domain:x",
+        "local domain:",
+        "remote keyword:",
+        "remote keyword:.",
+        "local keyword:$private",
+        "local domain:ok.test full:bad.test",
+        "remote full:x\nreject 0",
+        "local regexp:.*",
+        "nxdomain qtype:12",
+        "remote keyword:白",
+        "local domain:*.test",
+    ] {
+        p["ordered_rules"] = json!([bad]);
+        assert!(compile(p.clone()).is_err(), "{bad}");
+    }
+    p["ordered_rules"] = json!(vec!["nxdomain qtype:65"; 257]);
+    assert!(compile(p.clone()).is_err());
+    p["ordered_rules"] = json!((0..20000)
+        .map(|i| format!("remote domain:d{i}.test"))
+        .collect::<Vec<_>>());
+    let c = compile(p).unwrap();
+    assert_eq!(
+        plugin(&c, "priority_1")["args"]["exps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        20000
+    );
+    assert_eq!(c["plugins"].as_array().unwrap().len(), 12);
+}
+
+#[test]
+fn explicit_gray_default_requires_ip_policy_and_only_sends_unknown_addresses_local_first() {
+    let mut p = policy();
+    p["default"] = json!("gray");
+    assert!(compile(p.clone()).is_err());
+    p["resolution"] = json!({"local_ips":["192.0.2.0/24"]});
+    let model: Policy = serde_json::from_value(p).unwrap();
+    for (name, kind, first) in [
+        ("example.net", "A", "local"),
+        ("example.net", "AAAA", "local"),
+        ("example.net", "TXT", "remote"),
+        ("remote.example", "A", "remote"),
+    ] {
+        let r = crate::explain::predict(&model, name, kind).unwrap();
+        assert_eq!(r["lookup"]["upstreams"][0]["route"], first);
+    }
+}
+
+#[test]
 fn loopback_only_and_same_entry_for_both_protocols() {
     let cfg = compile(policy()).unwrap();
     for kind in ["udp_server", "tcp_server"] {

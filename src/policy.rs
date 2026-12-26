@@ -16,6 +16,8 @@ pub struct Policy {
     query_log: bool,
     pub client_tls: Option<crate::client_tls::ClientTls>,
     default: Route,
+    #[serde(default)]
+    ordered_rules: Vec<String>,
     local_domains: Vec<String>,
     remote_domains: Vec<String>,
     local: Upstream,
@@ -30,6 +32,7 @@ pub struct Policy {
 enum Route {
     Local,
     Remote,
+    Gray,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +194,58 @@ pub(crate) fn suffixes(names: &[impl AsRef<str>]) -> Vec<String> {
         .collect()
 }
 
+// Consecutive expressions with the same outcome are one set. Never merge
+// across an intervening action: overlaps use first-match, not longest-suffix.
+fn ordered(
+    lines: &[String],
+    plugins: &mut Vec<Value>,
+    rules: &mut Vec<Value>,
+) -> Result<(), String> {
+    let mut start = 0;
+    let mut groups = 0;
+    while start < lines.len() {
+        groups += 1;
+        if groups > 256 {
+            return Err("too many ordered rule groups".into());
+        }
+        if lines[start] == "nxdomain qtype:65" {
+            rules.push(json!({"matches":["qtype 65"], "exec":"reject 3"}));
+            start += 1;
+            continue;
+        }
+        let (prefix, action) = if lines[start].starts_with("local ") {
+            ("local ", "goto local_route")
+        } else if lines[start].starts_with("remote ") {
+            ("remote ", "goto remote_route")
+        } else {
+            return Err(format!("ordered_rules[{start}]: invalid ordered rule"));
+        };
+        let tag = format!("priority_{}", start + 1);
+        let mut exps = Vec::new();
+        while let Some(expr) = lines.get(start).and_then(|s| s.strip_prefix(prefix)) {
+            let ok = match expr.split_once(':') {
+                Some(("domain" | "full", name)) => valid_name(name),
+                Some(("keyword", word)) => {
+                    (1..=253).contains(&word.len())
+                        && word.bytes().any(|b| b.is_ascii_alphanumeric())
+                        && word
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                }
+                _ => false,
+            };
+            if !ok {
+                return Err(format!("ordered_rules[{start}]: invalid ordered rule"));
+            }
+            exps.push(expr.to_ascii_lowercase());
+            start += 1;
+        }
+        plugins.push(json!({"tag":tag,"type":"domain_set","args":{"exps":exps}}));
+        rules.push(json!({"matches":[format!("qname ${tag}")],"exec":action}));
+    }
+    Ok(())
+}
+
 impl Policy {
     pub fn compile(&self) -> Result<Value, String> {
         if self.listen_port < 1024 {
@@ -258,13 +313,15 @@ impl Policy {
         }
         self.records
             .append(&mut plugins, &mut rules, &filter_rules, hosts)?;
-        self.resolution.prepare(&mut plugins)?;
+        let gray_default = matches!(self.default, Route::Gray);
+        self.resolution.prepare(&mut plugins, gray_default)?;
+        let mut simple = Vec::new();
         for (name, domains) in [
             ("local", &self.local_domains),
             ("remote", &self.remote_domains),
             ("gray", &self.resolution.gray_domains),
         ] {
-            if name == "gray" && domains.is_empty() {
+            if name == "gray" && domains.is_empty() && !gray_default {
                 continue;
             }
             let chain = format!("{name}_route");
@@ -273,12 +330,15 @@ impl Policy {
                 let set = format!("{name}_domains");
                 plugins
                     .push(json!({"tag":set,"type":"domain_set","args":{"exps":suffixes(domains)}}));
-                rules.push(
+                simple.push(
                     json!({"matches":[format!("qname ${set}")],"exec":format!("goto {chain}")}),
                 );
             }
         }
+        ordered(&self.ordered_rules, &mut plugins, &mut rules)?;
+        rules.extend(simple);
         let default = match self.default {
+            Route::Gray => "goto gray_route",
             Route::Local => "goto local_route",
             Route::Remote => "goto remote_route",
         };

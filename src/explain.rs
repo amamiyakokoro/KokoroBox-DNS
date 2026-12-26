@@ -22,6 +22,7 @@ fn qtype(text: &str) -> Option<u16> {
 
 fn matcher(name: &str, pattern: &str) -> Option<bool> {
     match pattern.split_once(':')? {
+        ("keyword", word) => Some(name.contains(word)),
         ("full", exact) => Some(name == exact),
         ("domain", suffix) => {
             Some(name == suffix || name.strip_suffix(suffix).is_some_and(|p| p.ends_with('.')))
@@ -111,6 +112,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 let cond = condition.as_str()?;
                 let matched = match cond {
                     "qtype 12" => kind == 12,
+                    "qtype 65" => kind == 65,
                     "has_resp" => ptr,
                     _ => {
                         let positive = cond.strip_prefix('!').unwrap_or(cond);
@@ -139,6 +141,10 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 continue;
             }
             "accept" if ptr => ("static_ptr", "ptr"),
+            "reject 3" => {
+                report["rcode"] = json!(3);
+                ("nxdomain", "qtype")
+            }
             "reject 5" => {
                 report["rcode"] = json!(5);
                 let reason = if kind == 12 {
@@ -172,7 +178,18 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             _ => {
                 let route = action.strip_prefix("goto ")?.strip_suffix("_route")?;
                 report["lookup"] = lookup(p, route, name, kind)?;
-                let reason = if step.get("matches").is_some() {
+                let reason = if let Some(tag) = step["matches"][0]
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("qname $priority_"))
+                {
+                    let first = tag.parse::<usize>().ok()?;
+                    let exps = p.get(format!("priority_{tag}").as_str())?["exps"].as_array()?;
+                    let pos = exps
+                        .iter()
+                        .position(|v| v.as_str().and_then(|s| matcher(name, s)) == Some(true))?;
+                    report["rule"] = json!(first + pos);
+                    "ordered"
+                } else if step.get("matches").is_some() {
                     "suffix"
                 } else {
                     "default"

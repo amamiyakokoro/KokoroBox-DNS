@@ -46,7 +46,7 @@ def check_pair(port, suffix, ip=None):
 
 @contextmanager
 def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
-          resolution=None, *, front_test=False, unreachable_lan=False):
+          resolution=None, *, front_test=False, unreachable_lan=False, pair=None):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
@@ -75,6 +75,13 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         for tag, server, name in [("local", local, "local.test"), ("remote", remote, expected_name)]:
             data[tag] = dict(transport=server.transport, server_name=name,
                              dial_ip=HOST, port=server.addr[1])
+        if pair:
+            for tag, other in zip(("local", "remote"), pair):
+                data[tag + "_secondary"] = dict(data[tag], port=other.addr[1])
+            data.update(default="gray", resolution={"local_ips": ["192.0.2.0/24"]},
+                        ordered_rules=["local full:keep.remote.example", "local keyword:trustme",
+                                       "nxdomain qtype:65", "remote domain:remote.example",
+                                       "local domain:example"])
         policy.write_text(json.dumps(data))
         subprocess.run([CLI, "render", policy, config, *flags], input=status, check=True)
         subprocess.run([CLI, "check", policy, config, *flags], input=status,
@@ -84,9 +91,10 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         assert set(forwards) == {"local_tls", "remote_tls"}
         for tag, server in [("local", local), ("remote", remote)]:
             entry = forwards[tag + "_tls"]
-            [upstream] = entry["upstreams"]
+            upstream = entry["upstreams"][0]
+            assert len(entry["upstreams"]) == (2 if pair else 1)
             scheme = "tls://" if server.transport == "dot" else "https://"
-            assert entry["concurrent"] == 1 and upstream["addr"].startswith(scheme)
+            assert entry["concurrent"] == len(entry["upstreams"]) and upstream["addr"].startswith(scheme)
             assert upstream["insecure_skip_verify"] is False and "bootstrap" not in upstream
             assert upstream["dial_addr"] == f"{HOST}:{server.addr[1]}"
             assert upstream.get("socks5") == (endpoint if (proxied or unreachable_lan) and tag == "remote" else None)
@@ -307,6 +315,42 @@ def lan_down_check(core, trusted, root, contexts):
     print("PASS unreachable LAN SOCKS5, no direct or local fallback, UDP+TCP", flush=True)
 
 
+def ordered_pair_check(core, trusted, root, contexts):
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[0], "doh", local.ip) as local2, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Upstream(contexts[1], "doh", remote.ip) as remote2, \
+            Relay(remote.addr) as relay:
+        with start(Path(tmp), core, trusted, local, remote, relay, False, "resolver.test",
+                   pair=(local2, remote2)) as port:
+            for tcp in (False, True):
+                for name, ip in [("keep.remote.example", local.ip),
+                                 ("xtrustme.remote.example", local.ip),
+                                 ("child.keep.remote.example", remote.ip),
+                                 ("unknown.test", local.ip)]:
+                    assert answers(port, tcp, name)[0][2] == socket.inet_aton(ip)
+                assert not answers(port, tcp, "child.remote.example", 65, 3)
+            # A single fast response does not establish fan-out. Require each
+            # controlled upstream to have seen the matching names only.
+            for _ in range(50):
+                if all(s.requests for s in (local, local2, remote, remote2)):
+                    break
+                time.sleep(.02)
+            for s in (local, local2):
+                assert s.requests and {r[1] for r in s.requests} <= {
+                    "keep.remote.example", "xtrustme.remote.example", "unknown.test"}
+            for s in (remote, remote2):
+                assert {r[1] for r in s.requests} == {"child.keep.remote.example"}
+            remote.stop()
+            check_pair(port, "remote.example", remote2.ip)
+            remote2.stop()
+            before = len(local.requests), len(local2.requests)
+            check_pair(port, "fresh.remote.example")
+            assert (len(local.requests), len(local2.requests)) == before
+    print("PASS parallel DoH, ordered rules, qtype, gray default, one/both down", flush=True)
+
+
 def run(core, openssl, root, expiry):
     ip_identity_checks(core, openssl, root)
     local, local_ca = make_identity(root, openssl, "local.test")
@@ -315,6 +359,7 @@ def run(core, openssl, root, expiry):
     trusted = root / "trusted.pem"
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
     lan_down_check(core, trusted, root, (local, remote))
+    ordered_pair_check(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):
             with tempfile.TemporaryDirectory(dir=root) as tmp:

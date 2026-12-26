@@ -25,7 +25,7 @@ fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
 }
 
 impl Resolution {
-    pub fn prepare(&self, plugins: &mut Vec<Value>) -> Result<(), String> {
+    pub fn prepare(&self, plugins: &mut Vec<Value>, gray_default: bool) -> Result<(), String> {
         if self.cache_entries > 1_000_000 {
             return Err("cache_entries exceeds 1000000 per route".into());
         }
@@ -46,13 +46,13 @@ impl Resolution {
             "unsafe_ips",
             cidrs(&self.deny_ips, false).map_err(|e| format!("deny_ips: {e}"))?,
         );
-        if self.gray_domains.is_empty() {
+        if self.gray_domains.is_empty() && !gray_default {
             if !self.remote_ips.is_empty() || !self.local_ips.is_empty() {
-                return Err("local_ips and remote_ips require explicit gray_domains".into());
+                return Err("local_ips and remote_ips require gray_domains or gray default".into());
             }
         } else {
             if self.local_ips.is_empty() {
-                return Err("gray_domains requires local_ips".into());
+                return Err("gray route requires local_ips".into());
             }
             // resp_ip is existential, so reject ANY address outside the allowed union.
             let outside = cidrs(&self.local_ips, true).map_err(|e| format!("local_ips: {e}"))?;
@@ -85,7 +85,7 @@ impl Resolution {
         }
 
         if name == "gray" {
-            // No race: only explicitly opted-in A/AAAA names go to local first.
+            // No race: only explicitly opted-in A/AAAA routes go to local first.
             steps.push(json!({"matches":["qtype 1 28"],"exec":"$local_tls"}));
             let mut checks = vec![
                 "qtype 1 28",

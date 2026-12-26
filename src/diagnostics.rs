@@ -112,6 +112,10 @@ impl Language {
                 "socks5 須使用不衝突的回環連接埠，最小為 1024",
                 "socks5 须使用不冲突的回环端口，最小为 1024",
             ),
+            "invalid ordered rule" => ("優先規則的動作或條件無效", "优先规则的动作或条件无效"),
+            "too many ordered rule groups" => {
+                ("優先規則分組超過 256 組", "优先规则分组超过 256 组")
+            }
             "invalid, reserved or duplicate suffix" => {
                 ("網域後綴無效、保留或重複", "域名后缀无效、保留或重复")
             }
@@ -157,13 +161,13 @@ impl Language {
                 "DDNS 須指定有效網域後綴和 1..3600 的 ddns_ttl",
                 "DDNS 须指定有效域名后缀和 1..3600 的 ddns_ttl",
             ),
-            "local_ips and remote_ips require explicit gray_domains" => (
-                "使用 local_ips 或 remote_ips 須指定 gray_domains",
-                "使用 local_ips 或 remote_ips 须指定 gray_domains",
+            "local_ips and remote_ips require gray_domains or gray default" => (
+                "使用 local_ips 或 remote_ips 須指定 gray_domains 或 gray 預設路徑",
+                "使用 local_ips 或 remote_ips 须指定 gray_domains 或 gray 默认路径",
             ),
-            "gray_domains requires local_ips" => (
-                "使用 gray_domains 須指定 local_ips",
-                "使用 gray_domains 须指定 local_ips",
+            "gray route requires local_ips" => (
+                "使用 gray 路徑須指定 local_ips",
+                "使用 gray 路径须指定 local_ips",
             ),
             "gray local_ips cannot cover all addresses" => (
                 "灰名單 local_ips 不可涵蓋所有位址",
