@@ -313,7 +313,7 @@ python3 -B tests/compare_answers.py -v
 - 只讀一般 UTF-8 JSON 檔，每檔上限 16 MiB。不可使用符號連結。主機、案例和路徑代號使用 1–64 個 ASCII 英數字、底線或連字號，首字必須為英數字。案例代號會出現在差異報告中。
 - 依 `case_id`、`transport`（udp 或 tcp）及 `qtype` 比對。支援 A、AAAA、PTR、CNAME。忽略記錄排列、網域大小寫、尾點與等價的 IPv6 拼法。回報缺件、多出、回覆碼、答案、TTL 增長及路徑差異。預設允許 TTL 降低。冷快取採樣可在驗收清單加上下限。
 - 結束碼 0 表示所比對的欄位一致，1 表示有差異，2 表示輸入錯誤，包括跨主機、重複鍵和空樣本。未觀測時請省略 `route`。任一側缺少此欄位，或使用保留代號 `unknown`、`route_unknown`、`unobserved`、`unchecked`（不分大小寫）時，都計入 `route_unchecked`，使用 `--require-route` 才會把它記為差異。遷移驗收請開啟此選項。
-- 工具只比較提供的值，請用實際觀測結果填入 `route`。無法驗證路徑真偽、未提供的記錄、完整 CNAME 鏈、SOA 或未收錄的查詢。報告不列出主機代號、路徑值、答案或輸入路徑。請保護原始樣本，勿加入版本控制。
+- 工具只比較提供的值，請用實際觀測結果填入 `route`。無法驗證路徑真偽、未提供的記錄、完整 CNAME 鏈、完整 SOA 內容或未收錄的查詢。報告不列出主機代號、路徑值、答案或輸入路徑。請保護原始樣本，勿加入版本控制。
 
 ### 按驗收清單比對
 
@@ -338,11 +338,31 @@ python3 -B tools/compare_answers.py --plan plan.json baseline.json candidate.jso
 ```
 
 - 答案可加去識別的記錄所屬名稱，例如 `{"type":"CNAME","owner":"alias.test","value":"edge.test","ttl":20}`。比對會保留所屬名稱與目標的對應，忽略大小寫和末尾點。使用 `--plan` 時，任一側含 CNAME 的答案必須在每筆記錄都填入 `owner`，否則回報 `owner_unknown`。兩邊都未提供名稱的舊樣本仍可做一般比對。這只比較已提供的關係，無法確認整條鏈是否完整。
-- 每個案例預期兩種傳輸，範例共六筆。`--plan` 自動要求路徑證據，保留原有的逐筆比對。候選的回覆碼與路徑須符合清單，選填的 `min_ttl` 與 `max_ttl` 限制每筆答案（含 CNAME）的 TTL，包含兩端，限 0 到 2147483647 的整數秒。低於下限回報 `ttl_below_min`，高於上限回報 `ttl_limit`。下限適合冷快取，熱快取可能接近到期。空答案沒有可檢查的 TTL。同樣的錯誤即使出現在兩份樣本中也會被標記。沒有清單時維持既有格式。
+- 每個案例預期兩種傳輸，範例共六筆。`--plan` 自動要求路徑證據，保留原有的逐筆比對。候選的回覆碼與路徑須符合清單，選填的 `min_ttl` 與 `max_ttl` 限制每筆答案（含 CNAME）的 TTL，包含兩端，限 0 到 2147483647 的整數秒。低於下限回報 `ttl_below_min`，高於上限回報 `ttl_limit`。下限適合冷快取，熱快取可能接近到期。空答案的 SOA 另見下節。同樣的錯誤即使出現在兩份樣本中也會被標記。沒有清單時維持既有格式。
 - 會變動的 DDNS 或 CDN 可以設定 `require_answer: true`，限 `rcode: 0` 且未指定 `expected_answers`。候選須有查詢類型的答案。查 A、AAAA 或 PTR 時，只有 CNAME、鏈斷開、循環或類型不符均回報 `answer_required`。查 CNAME 時，連通的別名本身即符合。即使兩邊都缺最終記錄也能攔下。仍會比對兩邊的實際記錄，無法驗證位址真偽。
 - 選填 `expected_answers` 可獨立指定 UDP／TCP 共用的完整答案集合，適用於固定解析、前端重寫、PTR 及空答案。省略時維持基準比對，適合會變動的答案。填入 `[]` 則必須沒有答案，可配合 `rcode: 0` 驗收 NODATA。兩份樣本即使同樣錯誤，候選多出、缺少或答錯指定記錄仍會回報 `unexpected_answers`。報告不輸出預期或實際答案。
 - 每筆預期記錄包含 `type`、`value` 及與樣本一致的選填 `owner`，不填 `ttl`，TTL 上限仍用 `max_ttl`。含 CNAME 時所有記錄均須明列 owner，且別名須形成一條無循環的鏈。若有最終記錄，其類型須與查詢相符，owner 須為鏈尾。清單未收錄原始查詢名，無法核實鏈起點或外部資料來源。僅使用已獨立確認且與樣本一致去識別的預期值。
 - `planned` 是預期筆數，`missing_both` 是兩份都缺的筆數。未列入清單、漏測、路徑或回覆碼不符、TTL 超限均回傳 1。跨主機、重複案例、空清單或缺少任一預期路徑會回傳 2。清單本身不提供實際路徑證據，也不能判定上游答案真偽。
+
+### 負回覆的 SOA 驗收
+
+對有 SOA 的 NXDOMAIN（`rcode: 3`）或 NODATA（`rcode: 0`），可在基準及候選的空答案樣本加入 `negative_soa`。抄錄 Authority 中 SOA 記錄的 TTL 與 MINIMUM，兩者均為 0 至 2147483647 的整數秒。不要帶入網域、郵件地址或序號。範例為一筆 UDP 樣本，TCP 需另記。
+
+```json
+{"case_id":"ddns-nx","transport":"udp","qtype":"AAAA","rcode":3,"route":"remote",
+ "answers":[],"negative_soa":{"ttl":5,"minimum":2}}
+```
+
+以下是對應的驗收清單案例。設定 `max_negative_ttl` 即要求空答案，可明列 `expected_answers: []`。不可同時要求正答案或設定答案的 `min_ttl`、`max_ttl`。
+
+```json
+{"case_id":"ddns-nx","qtype":"AAAA","rcode":3,"routes":{"udp":"remote","tcp":"remote"},
+ "max_negative_ttl":2}
+```
+
+- 工具取兩個 SOA 欄位較小值做比較。範例結果為 2 秒。候選比基準更長回報 `negative_ttl`，超出計畫上限回報 `negative_ttl_limit`。報告不列出原始數值。
+- 任一側提供 SOA，或指定上限時，兩側都須提供 SOA，缺少時分別回報 `baseline_soa_missing` 和 `candidate_soa_missing`。未觀測請省略欄位，勿填 0 代替。兩邊都沒提供且未指定上限時跳過此檢查。沒有 SOA 的合成封鎖可維持原來的空答案驗收。
+- 僅支援 Answer 為空的案例。這個比較無法推算實際快取存留時間。先前[隔離測試](#隔離-linux-上游驗證)觀察到短 SOA 下 MosDNS 仍可快取 NXDOMAIN 30 秒。驗收時仍需分開測量冷、熱及到期後查詢與上游命中。
 
 ## 測試
 

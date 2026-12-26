@@ -79,6 +79,16 @@ def incomplete_alias(answers):
             and any(owner is None for _, owner, _ in answers))
 
 
+def negative_ttl(row):
+    """Compare only the observed SOA fields, never infer a resolver cache hit."""
+    if "negative_soa" not in row:
+        return None
+    soa = row["negative_soa"]
+    require(row["rcode"] in (0, 3) and row["answers"] == [])
+    require(isinstance(soa, dict) and soa.keys() == {"ttl", "minimum"})
+    return min(ttl_seconds(soa["ttl"]), ttl_seconds(soa["minimum"]))
+
+
 def load(path):
     doc = document(path)
     require(isinstance(doc, dict) and doc.keys() == {"host_id", "rows"})
@@ -86,7 +96,7 @@ def load(path):
     require(isinstance(doc["rows"], list) and doc["rows"])
     rows = {}
     for row in doc["rows"]:
-        require(isinstance(row, dict) and row.keys() - {"route"} == {
+        require(isinstance(row, dict) and row.keys() - {"route", "negative_soa"} == {
             "case_id", "transport", "qtype", "rcode", "answers"
         })
         key = token(row["case_id"]), row["transport"], row["qtype"]
@@ -95,7 +105,7 @@ def load(path):
         route = token(row["route"]) if "route" in row else None
         if route and route.lower() in UNKNOWN_ROUTES:
             route = None
-        rows[key] = row["rcode"], records(row["answers"]), route
+        rows[key] = row["rcode"], records(row["answers"]), route, negative_ttl(row)
     return host, rows
 
 
@@ -149,6 +159,7 @@ class Target(NamedTuple):
     maximum: int
     expected: frozenset | None
     require_answer: bool
+    negative_limit: int | None
 
 
 def load_plan(path, host):
@@ -157,8 +168,8 @@ def load_plan(path, host):
     require(isinstance(doc, dict) and doc.keys() == {"host_id", "cases"} and doc["host_id"] == host)
     require(isinstance(doc["cases"], list) and doc["cases"])
     targets = {}
+    options = {"min_ttl", "max_ttl", "expected_answers", "require_answer", "max_negative_ttl"}
     for case in doc["cases"]:
-        options = {"min_ttl", "max_ttl", "expected_answers", "require_answer"}
         require(isinstance(case, dict) and case.keys() - options == {
             "case_id", "qtype", "rcode", "routes"
         })
@@ -174,10 +185,16 @@ def load_plan(path, host):
         require(type(positive) is bool)
         if positive:
             require(code == 0 and expected is None)
+        negative_limit = None
+        if "max_negative_ttl" in case:
+            negative_limit = ttl_seconds(case["max_negative_ttl"])
+            require(code in (0, 3) and not positive and not expected)
+            require("min_ttl" not in case and "max_ttl" not in case)
+            expected = frozenset()
         for transport, route in routes.items():
             key = case_id, transport, kind
             require(key not in targets and token(route).lower() not in UNKNOWN_ROUTES)
-            targets[key] = Target(code, route, minimum, maximum, expected, positive)
+            targets[key] = Target(code, route, minimum, maximum, expected, positive, negative_limit)
     return targets
 
 
@@ -197,8 +214,8 @@ def compare(baseline, candidate, require_route=False, plan=None):
             fields = ["extra"]
         else:
             compared += 1
-            code, answers, route = old[key]
-            new_code, new_answers, new_route = new[key]
+            code, answers, route, old_negative = old[key]
+            new_code, new_answers, new_route, new_negative = new[key]
             fields = []
             if code != new_code:
                 fields.append("rcode")
@@ -210,6 +227,15 @@ def compare(baseline, candidate, require_route=False, plan=None):
             # A shorter remaining cache lifetime is fine. Compare only identical RRs.
             if any(new_answers[k] > answers[k] for k in answers.keys() & new_answers.keys()):
                 fields.append("ttl")
+            # Omitted SOA data is unknown. Zero is an observed value.
+            if old_negative is not None or new_negative is not None or (
+                    key in targets and targets[key].negative_limit is not None):
+                if old_negative is None:
+                    fields.append("baseline_soa_missing")
+                if new_negative is None:
+                    fields.append("candidate_soa_missing")
+                elif old_negative is not None and new_negative > old_negative:
+                    fields.append("negative_ttl")
             if route is not None and new_route is not None:
                 checked += 1
                 if route != new_route:
@@ -222,7 +248,7 @@ def compare(baseline, candidate, require_route=False, plan=None):
             # Check candidate against independent requirements, even when the
             # baseline has the same fault or omits this case altogether.
             target = targets[key]
-            observed, records_by_key, via = new[key]
+            observed, records_by_key, via, observed_negative = new[key]
             if observed != target.code:
                 fields.append("unexpected_rcode")
             if target.require_answer and not has_answer(records_by_key, key[2]):
@@ -235,6 +261,9 @@ def compare(baseline, candidate, require_route=False, plan=None):
                 fields.append("ttl_below_min")
             if any(ttl > target.maximum for ttl in records_by_key.values()):
                 fields.append("ttl_limit")
+            if (target.negative_limit is not None and observed_negative is not None
+                    and observed_negative > target.negative_limit):
+                fields.append("negative_ttl_limit")
         if fields:
             differences.append(dict(case_id=key[0], transport=key[1], qtype=key[2], fields=fields))
     report = dict(compared=compared, missing=len(old) - compared, extra=len(new) - compared,

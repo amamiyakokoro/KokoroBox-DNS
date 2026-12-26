@@ -264,6 +264,55 @@ class OfflineComparison(unittest.TestCase):
                     *({"min_ttl": n} for n in (-1, True, 1.2, 2**31))):
             self.check_case(bad, {}, 2)
 
+    def test_negative_soa_observations_and_missing_sides(self):
+        def observation(**fields):
+            return sample(row(rcode=3, answers=[], **fields))
+
+        old = observation(negative_soa={"ttl": 76543, "minimum": 45678})
+        shorter = observation(negative_soa={"ttl": 45677, "minimum": 76544})
+        zero = observation(negative_soa={"ttl": 0, "minimum": 45678})
+        self.compare(old, shorter, 0)
+        self.compare(shorter, zero, 0)
+        self.compare(observation(), observation(), 0)
+        for first, second, reason in [
+            (shorter, old, "negative_ttl"), (zero, shorter, "negative_ttl"),
+            (zero, observation(), "candidate_soa_missing"),
+            (observation(), zero, "baseline_soa_missing")
+        ]:
+            result = self.compare(first, second, 1)
+            self.assertEqual(result["differences"][0]["fields"], [reason])
+            for private in ("hidden", "45678", "76543", "45677", "76544", "private-"):
+                self.assertNotIn(private, str(result))
+
+    def test_negative_plan_requires_soa_even_for_matching_snapshots(self):
+        for code in (0, 3):
+            case = {"max_negative_ttl": 2, "rcode": code}
+            data = {"answers": [], "negative_soa": {"ttl": 120, "minimum": 2}}
+            self.check_case(case, data, 0)
+            self.check_case(dict(case, expected_answers=[]), data, 0)
+            too_long = self.check_case(dict(case, max_negative_ttl=1), data, 1)
+            self.assertEqual([d["fields"] for d in too_long["differences"]], [["negative_ttl_limit"]] * 2)
+            missing = self.check_case(case, {"answers":[]}, 1)
+            self.assertEqual([d["fields"] for d in missing["differences"]],
+                             [["baseline_soa_missing", "candidate_soa_missing"]] * 2)
+        result = self.check_case({"max_negative_ttl": 0}, {}, 1)
+        self.assertIn("unexpected_answers", result["differences"][0]["fields"])
+        self.check_case({"max_negative_ttl": 0}, {"answers": [], "negative_soa": {"ttl": 5, "minimum": 0}}, 0)
+
+    def test_negative_soa_rejects_inconsistent_or_identifying_input(self):
+        soa = {"ttl": 5, "minimum": 3}
+        invalid = (True, -1, 1.2, 2**31, None, "3")
+        for value in (None, [], {}, {"ttl": 5}, dict(soa, owner="private.test"),
+                      *(dict(soa, **{field: bad}) for field in soa for bad in invalid)):
+            self.compare(sample(row()), sample(row(answers=[], negative_soa=value)), 2)
+        for case in (row(negative_soa=soa), row(rcode=2, answers=[], negative_soa=soa),
+                     row(rcode=3, answers=[rr("CNAME", "private.test")], negative_soa=soa)):
+            self.compare(sample(row()), sample(case), 2)
+        for conflict in ({"rcode": 2}, {"require_answer": True}, {"min_ttl": 0}, {"max_ttl": 5},
+                         {"expected_answers": [{"type":"A", "value":"192.0.2.1"}]},
+                         *({"max_negative_ttl": n} for n in invalid)):
+            self.check_case({"max_negative_ttl": 5, **conflict}, {"answers":[]}, 2)
+
     def test_plan_validation(self):
         path = self.old.with_name("plan.json")
         case = dict(case_id="c1", qtype="AAAA", routes={"udp":"local", "tcp":"cache"}, rcode=0)
