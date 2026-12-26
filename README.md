@@ -235,7 +235,9 @@ python3 -B tests/rollback.py --core "$core" --openssl "$openssl" --doq
 
 - 已核對 [MosDNS v5.3.4 Darwin arm64 官方 ZIP](https://github.com/IrineSistiana/mosdns/releases/expanded_assets/v5.3.4) 的 SHA-256 `5aab6391ef1735ee35ee3c6f6b4e1518d38c2643ca4cb6fb4d537c7f617dd1f5`。在 macOS arm64 完成含 DoQ 和不含 DoQ 的兩輪測試。每輪只啟停臨時前景核心。A、B 分別使用不同的 hosts、封鎖回應及預設分流。
 - 每次重啟前核對政策與設定，另讀取 `explain` 對封鎖、別名及預設路徑的預測。啟動後獨立執行 `doctor`，以 UDP／TCP 確認 CNAME、A 和封鎖回應。另以信任臨時伺服器憑證的用戶端檢查 DoT、DoH GET／POST 及選用的 DoQ 回覆。錯配設定、與 A 衝突的代理覆寫、私鑰權限過寬皆被拒絕。
-- 測試上游使用刻意不受核心信任的憑證。依 SNI、SOCKS5 數字目標、連線來源及核心錯誤確認 A 嘗試經測試代理連到 DoH，B 直連 DoT，回退後恢復 A。兩種用戶端傳輸都收到 SERVFAIL，測試上游未收到 DNS 內容。未驗證這次回退後的可信上游成功解析、真實代理、正式出口或無中斷切換。
+- 預設測試刻意不讓核心信任上游憑證。依 SNI、SOCKS5 數字目標、連線來源及核心錯誤確認 A 嘗試經測試代理連到 DoH，B 直連 DoT，回退後恢復 A。兩種用戶端傳輸都收到 SERVFAIL，測試上游未收到 DNS 內容。這是憑證拒絕的對照組。
+- [Linux arm64 隔離腳本](tests/linux_arm64.sh) 依序執行預設組與 `--trusted`。後者要求 Linux 僅回環介面啟用，只給測試子程序指定兩個臨時 CA，不改系統信任。三次啟動的 UDP／TCP 查詢都收到預期的 A 記錄，依序為測試 SOCKS5 → DoH、直連 DoT、測試 SOCKS5 → DoH。每次核對兩端實收的名稱、位址、SNI、代理連線、UDP 計數與日誌摘要，未選中的上游沒有收到測試查詢。
+- Linux 回退測試涵蓋本地 DoT 和 DoH GET／POST，未測該環境的 DoQ。兩組均未驗證正式代理、正式出口、服務管理或無中斷切換。
 
 演練時保留舊版本的完整檔案、依賴、代理選項及信任條件，先核對舊版本，再停止自有測試程序、明確啟動舊版本並重新驗收。切換會短暫中斷。若舊版本檢查失敗，請中止切換。Web 沒有重啟或自動回退權限。
 
