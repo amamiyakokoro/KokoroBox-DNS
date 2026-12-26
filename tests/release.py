@@ -133,6 +133,10 @@ class Release(unittest.TestCase):
         self.assertIn("--user 65534:65534",body)
         self.assertIn("for project in mosdns adguardhome",body)
         self.assertLess(body.index("verify_cores.py"),body.index("docker run"))
+        self.assertIn("packaging/systemd/kokorobox-dns@.service", body)
+        self.assertIn('tests/service.py --core "$PWD/mosdns"', body)
+        self.assertIn("tests/cache_load.py", body)
+        self.assertIn("--restart-rounds 3", body)
         self.assertNotIn("latest",body)
         self.assertNotIn("-v /",body)
 

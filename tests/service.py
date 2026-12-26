@@ -127,6 +127,21 @@ def exercise(folder, commands, core):
         assert result.returncode and b"differs from policy" in result.stderr
     assert not list(state_dir(bad).iterdir())
     launch(*profiles[1])
+    # A valid profile can still fail at startup. Hold only a synthetic UDP
+    # socket, then verify that a failed launch leaves the prior pair usable.
+    candidate = profiles[1][0]
+    before = contents(candidate)
+    with socket.socket(type=socket.SOCK_DGRAM) as occupied:
+        occupied.bind((HOST, port))
+        subprocess.run(pre, cwd=candidate, env=env, check=True, timeout=5, capture_output=True)
+        with managed(command(candidate), candidate, env, subprocess.DEVNULL) as proc:
+            assert proc.wait(timeout=8) > 0
+        assert not (state_dir(candidate) / "session.json").exists()
+        assert contents(candidate) == before and occupied.getsockname() == (HOST, port)
+        with socket.socket() as check:
+            check.settimeout(1)
+            assert check.connect_ex((HOST, port)) != 0
+    print("PASS blocked UDP startup, no stale session or TCP server", flush=True)
     launch(*profiles[0], restored=True)
     print("PASS rejected mismatched files and restored profile A (no service manager)")
 

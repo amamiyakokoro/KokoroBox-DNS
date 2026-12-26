@@ -113,10 +113,14 @@ For stability, alternate A and AAAA queries for `example.org` and `example.com` 
 [The bounded trial](../tests/cache_load.py) requires a private Linux network namespace with only loopback, disposable storage, a verified CLI in `target/debug/kokorobox-dns` and absolute paths to already verified binaries. The script has no option for a production DNS target. Use schema 33 with the tested v0.107.72 fixture or 35 with the pinned v1.0.3 fixture. Do not run this against live configuration or expose its temporary listeners.
 
 ```sh
-python3 -B tests/cache_load.py --core "$MOSDNS" --agh "$AGH" --openssl "$OPENSSL" --schema 33 --expiry
+python3 -B tests/cache_load.py --core "$MOSDNS" --agh "$AGH" --openssl "$OPENSSL" --schema 33 --expiry --restart-rounds 3
 ```
 
 The trial uses distinct synthetic A and AAAA answers over UDP and TCP. It counts upstream requests and isolated UDP datagrams, verifies address and TTL on every reply, then checks expiration, DDNS cache bypass and proxy loss. The optional expiry phase separates frontend-only caching from the two-layer cache, including NXDOMAIN, NODATA and backend outage. The workload is bounded at eight client workers. It measures short batches including client overhead, not sustained throughput or maximum production capacity.
+
+With `--restart-rounds 1..60`, prime 64 A/AAAA keys through AGH, stop the private backend and verify a warm hit, a miss and two expired failures. Start the backend from its snapshot and a fresh AGH on the same test port. Count cold front-end requests and check the remaining TTL. Each burst runs 512 warm UDP/TCP queries with eight workers and requires zero upstream lookups. Short and DDNS records must refresh from the controlled DoH endpoint. The front-end cache stays in memory only. These are burst checks, not a soak test.
+
+In the same isolated environment run `python3 -B tests/service.py --core "$MOSDNS"`. The test substitutes private paths into the service template commands, checks A and B, rejects a mismatched pair, occupies the test UDP port during another B start and verifies cleanup before restoring A. It never runs systemd. Unit permissions, restart limits and real rollback times still need separate acceptance.
 
 ## Development rehearsal
 

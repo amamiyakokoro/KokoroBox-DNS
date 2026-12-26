@@ -18,7 +18,7 @@ done
 
 # The runner streams only synthetic fixtures and the three verified executables into tmpfs.
 image=docker.io/library/python@sha256:b22e52bebdec5808415a214c52d9d46018095cdd48f998fb547ff481e5c8bbba
-tar -cf - examples/*.json examples/filters.txt tests/*.py web/server.py \
+tar -cf - examples/*.json examples/filters.txt tests/*.py web/server.py packaging/systemd/kokorobox-dns@.service \
   -C "$stage" mosdns adguardhome -C "$candidate" kokorobox-dns |
   docker run --rm -i --platform linux/amd64 --network none --read-only \
     --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --pids-limit 128 \
@@ -33,6 +33,8 @@ tar -cf - examples/*.json examples/filters.txt tests/*.py web/server.py \
       mv kokorobox-dns target/debug/
       ./mosdns version
       ./adguardhome --version
+      python3 -B tests/service.py --core "$PWD/mosdns"
+      python3 -B tests/cache_load.py --core "$PWD/mosdns" --agh "$PWD/adguardhome" --openssl /usr/bin/openssl --restart-rounds 3
       python3 -B tests/advanced.py --core "$PWD/mosdns"
       python3 -B tests/trusted.py --expiry --core "$PWD/mosdns" --openssl /usr/bin/openssl
       python3 -B tests/persistence.py --core "$PWD/mosdns" --openssl /usr/bin/openssl

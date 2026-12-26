@@ -1,17 +1,20 @@
 """Bounded cache/TTL trials with synthetic names in a loopback-only Linux namespace."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from ipaddress import ip_address
 import json
 import math
+import os
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 import time
 
-from advanced import answers
+from advanced import answers, ready
 from agh import cache_checks, frontend, listeners
-from loopback import ROOT
+from loopback import CLI, HOST, ROOT, running
 from socks_fixture import Relay
 from tls_upstream import Upstream, make_identity
 from trusted import require_isolated, start, udp_sent
@@ -38,6 +41,27 @@ def batch(probe, count, workers):
                 max_ms=round(timings[-1], 3), ttl_range=[min(ttls), max(ttls)])
 
 
+def probe(port, idx):
+    # Each batch cycles A/AAAA and UDP/TCP equally. Include
+    # distinct addresses so incorrect cache keys cannot pass.
+    k = idx % 64
+    name = f"n{k // 2}.remote.example"
+    kind = 28 if k % 2 else 1
+    addr = f"2001:db8::{k + 1:x}" if kind == 28 else f"198.51.100.{k + 1}"
+    data, = answers(port, bool((idx // 2 + idx // 64) % 2), name, kind)
+    assert data[0] == kind and data[2] == ip_address(addr).packed
+    assert 0 < data[1] <= 120
+    return data[1]
+
+
+def populate(remote, ttl=120):
+    for k in range(64):
+        name = f"n{k // 2}.remote.example"
+        kind = 28 if k % 2 else 1
+        addr = f"2001:db8::{k + 1:x}" if kind == 28 else f"198.51.100.{k + 1}"
+        remote.records[name, kind] = (0, ttl, [addr])
+
+
 def trial(root, core, agh, openssl, schema=35):
     if not __debug__ or {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise RuntimeError("requires a private loopback-only Linux namespace")
@@ -51,23 +75,7 @@ def trial(root, core, agh, openssl, schema=35):
         opts = dict(cache_entries=102400, ddns_domains=["dynamic.remote.example"], ddns_ttl=2)
         with start(root, core, trusted, local, remote, relay, True, "resolver.test", opts) as backend:
             with frontend(root, agh, backend, cache=True, schema=schema) as front:
-                def probe(port, idx):
-                    # Each batch cycles A/AAAA and UDP/TCP equally. Include
-                    # distinct addresses so incorrect cache keys cannot pass.
-                    k = idx % 64
-                    name = f"n{k // 2}.remote.example"
-                    kind = 28 if k % 2 else 1
-                    addr = f"2001:db8::{k + 1:x}" if kind == 28 else f"198.51.100.{k + 1}"
-                    data, = answers(port, bool((idx // 2 + idx // 64) % 2), name, kind)
-                    assert data[0] == kind and data[2] == ip_address(addr).packed
-                    assert 0 < data[1] <= 120
-                    return data[1]
-
-                for k in range(64):
-                    name = f"n{k // 2}.remote.example"
-                    kind = 28 if k % 2 else 1
-                    addr = f"2001:db8::{k + 1:x}" if kind == 28 else f"198.51.100.{k + 1}"
-                    remote.records[name, kind] = (0, 120, [addr])
+                populate(remote)
                 for label, port, count, workers, misses in [
                         ("backend_cold", backend, 64, 4, 64),
                         ("backend_warm", backend, 256, 8, 0),
@@ -113,6 +121,87 @@ def trial(root, core, agh, openssl, schema=35):
     assert listeners() == initial
 
 
+def restart_trial(root, core, agh, openssl, schema=35, rounds=3):
+    """Restart both layers independently and test the remaining backend lifetime."""
+    if not __debug__ or {n for _, n in socket.if_nameindex()} != {"lo"}:
+        raise RuntimeError("requires a private loopback-only Linux namespace")
+    if not 1 <= rounds <= 60:
+        raise ValueError("expected 1 to 60 bursts")
+    initial = listeners()
+    state = root / "cache"
+    state.mkdir(mode=0o700)
+    policy, config = root / "policy.json", root / "mosdns.json"
+    ctx, ca = make_identity(root, openssl)
+    env = dict(os.environ, SSL_CERT_FILE=str(ca), SSL_CERT_DIR=str(ca.parent))
+    with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        tcp.bind((HOST, 0))
+        udp.bind(tcp.getsockname())
+        port = tcp.getsockname()[1]
+
+    @contextmanager
+    def backend():
+        with running(core, policy, config, env, subprocess.DEVNULL, ["--cache-dir", state, "--no-web"]) as proc:
+            ready(proc, port)
+            yield
+        assert proc.returncode == 0 and (state / "kokorobox-cache-v1").is_file()
+
+    with Upstream(ctx, "doh", "198.51.100.17") as remote, Relay(remote.addr) as relay:
+        endpoint = dict(transport="doh", server_name="resolver.test", dial_ip=HOST, port=remote.addr[1])
+        data = json.loads((ROOT / "examples/policy.json").read_bytes())
+        dynamic, short = "dynamic.remote.example", "short.remote.example"
+        data.update(listen_port=port, local=endpoint, remote=endpoint,
+                    remote_path=dict(socks5=f"{HOST}:{relay.addr[1]}"),
+                    resolution=dict(cache_entries=4096, ddns_domains=[dynamic], ddns_ttl=2))
+        policy.write_text(json.dumps(data))
+        subprocess.run([CLI, "render", policy, config], check=True, timeout=5)
+        populate(remote)
+        for name, ttl in [(short, 2), (dynamic, 90)]:
+            remote.records[name, 1] = (0, ttl, ["198.51.100.73"])
+        with frontend(root, agh, port, cache=True, schema=schema) as front:
+            with backend():
+                batch(lambda i: probe(front, i), 64, 4)
+                for name in (short, dynamic):
+                    item, = answers(front, False, name)
+                    assert item[1] == 2 and item[2] == ip_address("198.51.100.73").packed
+                    remote.records[name, 1] = (0, 90, ["198.51.100.74"])
+                assert len(remote.questions) == 66
+            # AGH remains available while its only backend is stopped.
+            probe(front, 0)
+            assert not answers(front, True, "miss.remote.example", rcode=2)
+            time.sleep(3)
+            for name in (short, dynamic):
+                assert not answers(front, False, name, rcode=2)
+            assert len(remote.questions) == 66
+
+        snapshot = json.loads(subprocess.check_output([CLI, "cache-check", policy, config, core, state], timeout=5))
+        assert snapshot["state"] == "ready" and snapshot["eligible"] == 64
+        assert 0 < snapshot["max_remaining_secs"] < 120
+        fresh = root / "fresh"
+        fresh.mkdir(mode=0o700)
+        with backend(), frontend(fresh, agh, port, cache=True, schema=schema, bind=front) as restored:
+            before = udp_sent()
+            cold = batch(lambda i: probe(restored, i), 64, 4)
+            assert udp_sent() - before == 192 and len(remote.questions) == 66
+            last = cold["ttl_range"][1]
+            assert last < 120
+            for index in range(rounds):
+                before = udp_sent()
+                report = batch(lambda i: probe(restored, i), 512, 8)
+                assert udp_sent() - before == 512
+                assert len(remote.questions) == 66
+                assert report["ttl_range"][1] <= last
+                last = report["ttl_range"][1]
+                print(json.dumps(dict(report, restored_burst=index + 1, upstream_queries=0)), flush=True)
+            for name in (short, dynamic):
+                item, = answers(restored, True, name)
+                assert item[2] == ip_address("198.51.100.74").packed
+                assert 0 < item[1] <= (2 if name == dynamic else 90)
+            assert len(remote.questions) == 68
+            assert set(relay.targets) == {remote.addr} and sorted(remote.peers) == sorted(relay.peers)
+    assert listeners() == initial
+    print("PASS AGH outage window, cold frontend, restored backend, expired and DDNS refresh", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("core", "agh", "openssl"):
@@ -120,12 +209,17 @@ if __name__ == "__main__":
     parser.add_argument("--schema", type=int, choices=(33, 35), default=35)
     parser.add_argument("--expiry", action="store_true",
                         help="also test frontend-only and stacked negative cache expiry and outages")
+    parser.add_argument("--restart-rounds", type=int, choices=range(1, 61), metavar="1..60",
+                        help="also restart both layers and issue this many 512-query bursts")
     args = parser.parse_args()
     require_isolated(parser)
     if not all(p.is_absolute() and p.is_file() for p in (args.core, args.agh, args.openssl)):
         parser.error("expected absolute paths to trusted local tools")
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         trial(Path(tmp), args.core, args.agh, args.openssl, args.schema)
+    if args.restart_rounds:
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            restart_trial(Path(tmp), args.core, args.agh, args.openssl, args.schema, args.restart_rounds)
     if args.expiry:
         for stacked in (False, True):
             with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
