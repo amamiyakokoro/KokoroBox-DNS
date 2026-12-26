@@ -1,4 +1,4 @@
-# KokoroBox DNS
+# <img src="web/icon.png" alt="" width="40" height="40"> KokoroBox DNS
 
 Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。
 
@@ -199,5 +199,7 @@ python3 -B tests/proxy.py --core "$core" --openssl "$openssl"
 - 尚未驗證 Linux、受信任上游成功轉發與上游主機名不匹配、DoH 上游、HTTP/2、正式 Mihomo 代理、真實 TUN、AGH 或完整出口流量。測試觀察範圍限兩個本機測試上游。
 
 ## 授權
+
+網站標誌與分頁圖示沿用 KokoroBox Desktop 的 `resources/icon.png`（來源版本 `3af0a71e7c0b78ff08061579d3cdb8a5fb111e4d`，與其 `build/icon.png` 相同），以 [web/icon.png](web/icon.png) 提供本機副本。
 
 本倉庫採用 [GPL-3.0-only](LICENSE)。MosDNS 為使用者另行提供的 [GPLv3 外部核心](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/LICENSE)，本倉庫未綁定其二進位或複製其原始碼。

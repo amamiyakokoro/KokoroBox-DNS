@@ -1,5 +1,6 @@
 """Exercise the actual local HTTP server with a disposable private workspace."""
 import contextlib
+import hashlib
 import http.client
 import io
 import json
@@ -67,6 +68,21 @@ class WebTest(unittest.TestCase):
             self.assertEqual(self.request(path, method="GET")[0], 404)
         self.assertEqual(self.request("/api/state")[0], 200)
         self.assertEqual(self.request("/api/save", method="OPTIONS")[0], 501)
+
+    def test_desktop_icon(self):
+        code, headers, html = self.request("/", method="GET", Authorization=None, Origin=None)
+        self.assertEqual(code, 200)
+        self.assertIn("img-src 'self';", headers["Content-Security-Policy"])
+        self.assertIn(b'<img class="app-icon" src="/icon.png"', html)
+        self.assertIn(b'rel="icon" type="image/png" sizes="512x512" href="/icon.png"', html)
+        self.assertIn(b'rel="apple-touch-icon" href="/icon.png"', html)
+        code, headers, raw = self.request("/icon.png", method="GET", Authorization=None, Origin=None)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Content-Type"], "image/png")
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "38ca1a94d6020c33fb4e31a25a182a73c90f96142ed1666668084549b52a245b")
+        self.assertEqual(self.request("/icon.png", method="GET", Host="evil.test")[0], 403)
+        self.assertEqual(self.request("/../icon.png", method="GET")[0], 404)
 
     def test_host_origin_token_and_content_type(self):
         for bad in [{"Host":"dns.example"}, {"Host": "localhost:" + str(self.port)},

@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
 FIELDS = {"filter", "query_log", "remote_path", "default", "local_domains", "remote_domains"}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-          "/style.css": ("style.css", "text/css")}
+          "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
 def unique(items):
@@ -149,9 +149,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_bytes(self, status, data, kind="application/json"):
         self.send_response(status)
-        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Type", kind if kind == "image/png" else kind + "; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
