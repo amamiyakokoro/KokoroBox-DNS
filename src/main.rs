@@ -19,19 +19,49 @@ use std::os::unix::{
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "kokorobox-dns check POLICY.json [CONFIG.json]
+const USAGE: &str = "kokorobox-dns --help [en|zh-Hant|zh-Hans]
+kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns render POLICY.json CONFIG.json
-kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns
+kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns";
 
-explain predicts an IN query offline. It does not send a query or observe a live route.
+fn help(locale: &str) -> Result<String, String> {
+    let text = match locale.to_ascii_lowercase().as_str() {
+        "en" => {
+            "check validates a policy offline and optionally compares a generated configuration.
+doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
+explain predicts one IN query offline. It does not observe a live route or a cache hit.
+render creates a new file. run checks both files, then replaces this process with MosDNS v5.
+
 For check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
 on reads kokorobox status --json from stdin. off selects direct TLS.
-Use the same override when rendering, checking and running.
+Use the same override when rendering, checking and running."
+        }
+        "zh-hant" => {
+            "check 離線檢查政策，可同時比對已產生的設定。
+doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
+explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
+render 建立新檔。run 核對兩份檔案後，以指定的 MosDNS v5 取代目前程序。
 
-render creates a new file. check is offline. run checks both files, then
-replaces this process with the explicitly supplied MosDNS v5 executable.";
+check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，只覆寫境外路徑。
+on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
+產生、檢查和執行時請使用相同的代理選項。"
+        }
+        "zh-hans" => {
+            "check 离线检查策略，可同时比对已生成的配置。
+doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
+explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
+render 创建新文件。run 核对两个文件后，以指定的 MosDNS v5 替换当前进程。
+
+check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，仅覆盖境外路径。
+on 从标准输入读取 kokorobox status --json。off 使用 TLS 直连。
+生成、检查和运行时请使用相同的代理选项。"
+        }
+        _ => return Err("expected help language en, zh-Hant or zh-Hans".into()),
+    };
+    Ok(format!("{USAGE}\n\n{text}"))
+}
 
 fn load_policy(policy: &str, via: Option<RemotePath>) -> Result<Policy, String> {
     let bytes = fs::read(policy).map_err(|e| format!("read policy: {e}"))?;
@@ -111,7 +141,9 @@ fn execute(args: &[String]) -> Result<(), String> {
         _ => (args, None),
     };
     match args {
-        [flag] if flag == "--help" || flag == "-h" => println!("{USAGE}"),
+        [flag, rest @ ..] if matches!(flag.as_str(), "--help" | "-h") && rest.len() <= 1 => {
+            println!("{}", help(rest.first().map_or("en", String::as_str))?);
+        }
         [cmd, policy] if cmd == "doctor" && via.is_none() => {
             let policy = load_policy(policy, None)?;
             policy.compile()?;
@@ -139,7 +171,7 @@ fn execute(args: &[String]) -> Result<(), String> {
             let error = Command::new(core).args(["start", "-c", config]).exec();
             return Err(format!("exec MosDNS: {error}"));
         }
-        _ => return Err(USAGE.into()),
+        _ => return Err(help("en")?),
     }
     Ok(())
 }

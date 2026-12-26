@@ -28,11 +28,14 @@
 ```sh
 cargo build --locked --offline
 bin=./target/debug/kokorobox-dns
+"$bin" --help zh-Hant
 "$bin" check examples/policy.json
 mkdir -m 700 runtime
 "$bin" render examples/policy.json runtime/example.json
 "$bin" check examples/policy.json runtime/example.json
 ```
+
+`--help` 和 `-h` 可指定英文 `en`（預設）、繁體中文 `zh-Hant`、簡體中文 `zh-Hans`，例如 `kokorobox-dns -h zh-Hant`。只切換當次命令說明，不讀寫系統語言偏好。參數、JSON 欄位與錯誤訊息不隨語言改變。Web 介面仍為繁體中文。
 
 [政策範例](examples/policy.json) 使用保留的示例網域和文件用 IP，僅供產生及檢查設定。沒有指定真實解析供應商。不要直接拿範例連線。先在私有目錄準備自己的 `runtime/policy.json`。
 

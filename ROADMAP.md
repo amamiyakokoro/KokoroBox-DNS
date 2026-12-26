@@ -8,7 +8,7 @@
 | 2 · 主機政策 | [本地資料](src/records.rs)、[IP 清單](src/networks.rs)、[回應與快取](src/resolution.rs)、[廣告過濾](src/filter.rs)。精確 hosts、單跳別名、明列 PTR、私有區、灰名單、IP 拒絕、分支快取及 DDNS 上限。 | [離線樣本比對](tools/compare_answers.py) 和[獨立驗收清單](README.md#按驗收清單比對) 已用合成資料驗證。P0 仍需取得各台授權樣本，檢查每台例外、前端重寫、CNAME、快取與動態私有反查差異。 |
 | 3 · 診斷和變更 | [doctor](src/doctor.rs) 主動驗證四種回環查詢。[Web 管理](web/server.py) 提供[離線差異預覽](README.md#本機-web-管理)、可編輯欄位摘要及獨立草稿，保留原檔。支援[本機清單的 SHA-256 核對](README.md#本機清單的-sha-256-核對)與來源註解。[隔離回退演練](README.md#隔離回退演練) 已通過 mock 和 macOS 真實核心測試。 | P1 仍需在獨立 Linux 環境驗證回退後受信任上游的成功解析，正式出口另行驗收。尚無自動回退。 |
 | 4 · AGH 並存與遷移 | [Web 介面](web/index.html) 編輯過濾、分流、紀錄和解析政策，提供選用的短期查詢統計。[隔離 AGH 串接驗證](README.md#隔離-agh-串接驗證) 已通過。 | P0 需另驗兩台 Linux 的實際前端快取、規則及代理出口。保留 AGH 的每客戶端規則、動態反查、完整過濾語法與長期統計。 |
-| 5 · 後續管理 | [命令入口](src/main.rs) 提供 check、render、run、doctor 與 [explain 離線政策解釋](README.md#離線解釋查詢政策)。提供[離線查詢指標](README.md#離線查詢指標)，只輸出固定分類的計數及讀取狀態。 | P2 多語系待處理。服務託管與高可用性需另行規劃。 |
+| 5 · 後續管理 | [命令入口](src/main.rs) 提供 check、render、run、doctor 與 [explain 離線政策解釋](README.md#離線解釋查詢政策)。提供[離線查詢指標](README.md#離線查詢指標)，只輸出固定分類的計數及讀取狀態。 [CLI 測試](tests/cli.rs) 涵蓋英文、繁中和簡中說明與離線代理覆寫。 | P2 尚未翻譯執行錯誤和 Web 介面。服務託管與高可用性需另行規劃。 |
 
 ## 驗證及遷移關卡
 
