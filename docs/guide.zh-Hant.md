@@ -79,6 +79,7 @@ mkdir -m 700 runtime
 | `local_domains`、`remote_domains` | JSON 字串陣列，可為空。每項匹配自身及完整子網域標籤，忽略大小寫。使用 ASCII 或已轉換的 Punycode，不帶末尾點、萬用字元或 MosDNS 指令。例如 `example.org` 會命中 `a.example.org`，不命中 `notexample.org`。 |
 | `default` | 必填的 `"local"` 或 `"remote"`，只處理未命中的名稱。若未知網域也應避免送至本地，選 `"remote"`。 |
 | `local`、`remote` | 各指定一個 TLS 上游，兩條路徑都必須提供。 |
+| `local_secondary`、`remote_secondary` | 開發版可各加一個並行端點，欄位與對應的主上游相同。省略或填 null 即停用。 |
 | `transport` | `"dot"` 或 `"doh"`。DoH 固定使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
 | `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。開發版 DoH 另支援與 `dial_ip` 相同的 IP。 |
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
@@ -95,7 +96,7 @@ mkdir -m 700 runtime
 }
 ```
 
-- DoH 的 `server_name` 可直接填 IPv4 或 IPv6，必須與固定 IP 相符。核心仍須驗證信任鏈與憑證 IP SAN。只有 DNS 名稱的憑證不適用。DoT 仍需 DNS 名稱。每組上游只有一個端點，不會自動選擇其他伺服器。
+- DoH 的 `server_name` 可直接填 IPv4 或 IPv6，必須與固定 IP 相符。核心仍須驗證信任鏈與憑證 IP SAN。只有 DNS 名稱的憑證不適用。DoT 仍需 DNS 名稱。同組兩個端點須使用不同的 IP 與埠組合。
 - 僅在已信任並隔離的網段才啟用 `lan_socks5`，或在 Web 草稿中開啟「境外經 SOCKS5」與「信任區網代理」。只接受 RFC1918 私有 IPv4 和 1024–65535 的埠。沒有代理身分驗證或代理層加密，區網可觀察目的 IP、連線中繼資料或干擾代理。上游仍須通過 TLS 驗證。代理中斷時不得依靠直連備援。
 - 原有 `socks5` 和 `--proxy on|IP:PORT` 保持回環限制。CLI 覆寫優先於政策，`--proxy off` 會改用直連。舊版無法讀取這些新草稿，請保留先前版本的政策和輸出。
 
@@ -347,7 +348,7 @@ python3 -B tests/rollback.py --core "$core" --openssl "$openssl" --doq
 ## 防污染能力及限制
 
 1. **傳輸與 bootstrap**　上游只接受 DoH／DoT。設定將憑證名稱保留在 `addr`，另以 `dial_addr` 指定已知 IP 和埠，保持 TLS 驗證開啟。沒有額外的明文 bootstrap 查詢。從可信渠道確認 IP，若供應商換址需更新政策。這沒有釘選憑證或公鑰。參考 [MosDNS 上游連線](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。
-2. **分流與 fallback**　一般分流按最終名稱決定單一路徑，僅明確設定的灰名單可依回覆循序重查。每個 forward 只有一個上游，並行數為 1。沒有傳輸故障時的跨路徑 fallback、同時競速、明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
+2. **分流與 fallback**　一般分流按最終名稱決定單一路徑，僅明確設定的灰名單可依回覆循序重查。每組預設一個上游，新增第二個後由 MosDNS 在同組並行查詢，兩個端點均可能收到查詢，沒有固定先後順序。所有境外端點共用同一代理政策。`explain` 的 `parallel` 顯示可能的傳輸與路徑。沒有傳輸故障時的跨路徑 fallback、明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
 3. **信任界線**　TLS 降低上游傳輸被偽造或竄改的風險。仍需信任本機、CA、上游及政策來源。IP 清單只檢查 Answer 內的 A／AAAA，無法證明 IP 正確或排除清單內的偽造答案。未自行驗證 DNSSEC、CNAME 鏈、其他區段或 HTTPS／SVCB hints。不能防止惡意上游、阻斷、客戶端繞過服務或本機回環流量遭觀察。核心錯誤日誌可能包含查詢名稱。
 4. **代理出口**　MosDNS v5.3.4 的 SOCKS5 路徑採無帳密 TCP。需要認證的入口不相容，勿停用既有認證。連上代理不保證最終走指定節點，代理可能選 DIRECT，TUN 也可能攔截直連。以受控上游紀錄、代理記錄及隔離環境的流量觀察驗證實際出口與失敗時無外洩。
 5. **後續範圍**　尚未加入動態私有反查、遠端清單自動更新與版本回退、服務自動安裝或高可用性。目前不適合直接替代兩台主機的完整政策。

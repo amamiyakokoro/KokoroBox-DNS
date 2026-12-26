@@ -143,6 +143,56 @@ fn reject_ambiguous_or_injected_suffixes() {
 }
 
 #[test]
+fn parallel_pairs_keep_transport_and_trust_boundaries() {
+    let mut p = policy();
+    for k in ["local", "remote"] {
+        p[format!("{k}_secondary")] = p[k].clone();
+        assert!(compile(p.clone()).is_err());
+        p[format!("{k}_secondary")]["port"] = json!(8443);
+    }
+    p["remote_secondary"]["transport"] = json!("doh");
+    let cfg = compile(p.clone()).unwrap();
+    for k in ["local_tls", "remote_tls"] {
+        let args = &plugin(&cfg, k)["args"];
+        assert_eq!(args["concurrent"], 2);
+        assert_eq!(args["upstreams"].as_array().unwrap().len(), 2);
+        for u in args["upstreams"].as_array().unwrap() {
+            assert_eq!(u["insecure_skip_verify"], false);
+            assert_eq!(u.get("socks5").is_some(), k == "remote_tls");
+        }
+    }
+    let report = crate::explain::predict(
+        &serde_json::from_value(p.clone()).unwrap(),
+        "x.remote.example",
+        "AAAA",
+    )
+    .unwrap();
+    assert_eq!(
+        report["lookup"]["upstreams"][0]["parallel"],
+        json!([
+        {"transport":"dot","path":"socks5"},{"transport":"doh","path":"socks5"}])
+    );
+    assert!(!report.to_string().contains("198.51."));
+    for k in ["local_secondary", "remote_secondary"] {
+        for (field, val) in [
+            ("port", json!(53)),
+            ("server_name", json!("192.0.2.99")),
+            ("insecure_skip_verify", json!(true)),
+        ] {
+            let mut bad = p.clone();
+            bad[k][field] = val;
+            assert!(compile(bad).is_err());
+        }
+        for port in [7890, 15353] {
+            let mut bad = p.clone();
+            bad[k]["dial_ip"] = json!("127.0.0.1");
+            bad[k]["port"] = json!(port);
+            assert!(compile(bad).is_err());
+        }
+    }
+}
+
+#[test]
 fn doh_ip_identity_must_equal_the_fixed_address() {
     for (ip, authority) in [
         ("192.0.2.10", "192.0.2.10"),

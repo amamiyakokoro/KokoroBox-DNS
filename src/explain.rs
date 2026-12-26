@@ -49,18 +49,28 @@ fn matches_name(p: &Plugins, name: &str, expr: &str) -> Option<bool> {
 
 fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
     let key = format!("{route}_tls");
-    let server = &p.get(key.as_str())?["upstreams"][0];
-    let transport = match server["addr"].as_str()?.split_once(':')?.0 {
-        "tls" => "dot",
-        "https" => "doh",
-        _ => return None,
+    let servers = p.get(key.as_str())?["upstreams"].as_array()?;
+    let describe = |server: &Value| -> Option<Value> {
+        let transport = match server["addr"].as_str()?.split_once(':')?.0 {
+            "tls" => "dot",
+            "https" => "doh",
+            _ => return None,
+        };
+        let path = if server.get("socks5").is_some() {
+            "socks5"
+        } else {
+            "direct"
+        };
+        Some(json!({"transport":transport,"path":path}))
     };
-    let path = if server.get("socks5").is_some() {
-        "socks5"
+    let mut step = json!({"route":route, "when":when});
+    if servers.len() == 1 {
+        step.as_object_mut()?
+            .extend(describe(&servers[0])?.as_object()?.clone());
     } else {
-        "direct"
-    };
-    Some(json!({"route":route,"transport":transport,"path":path,"when":when}))
+        step["parallel"] = Value::Array(servers.iter().map(describe).collect::<Option<Vec<_>>>()?);
+    }
+    Some(step)
 }
 
 fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {

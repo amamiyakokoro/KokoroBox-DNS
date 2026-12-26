@@ -127,6 +127,10 @@ impl Language {
                 "請指定用於 TLS 驗證的 DNS 主機名稱",
                 "请指定用于 TLS 验证的 DNS 主机名",
             ),
+            "duplicate upstream socket" => (
+                "同組上游不可重複使用相同 IP 與埠",
+                "同组上游不可重复使用相同 IP 和端口",
+            ),
             "invalid or conflicting dial address" => ("連線位址無效或衝突", "连接地址无效或冲突"),
             "expected a nonempty regular file with safe permissions" => (
                 "請提供權限安全且非空的一般檔案",

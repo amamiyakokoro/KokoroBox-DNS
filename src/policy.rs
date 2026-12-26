@@ -20,6 +20,8 @@ pub struct Policy {
     remote_domains: Vec<String>,
     local: Upstream,
     remote: Upstream,
+    local_secondary: Option<Upstream>,
+    remote_secondary: Option<Upstream>,
     pub remote_path: RemotePath,
 }
 
@@ -103,7 +105,29 @@ fn validate_domains(
 }
 
 impl Upstream {
+    fn socket(&self) -> SocketAddr {
+        SocketAddr::new(self.dial_ip, self.port)
+    }
+
     fn plugin(
+        &self,
+        secondary: Option<&Self>,
+        tag: &str,
+        listen: SocketAddr,
+        proxy: Option<SocketAddr>,
+    ) -> Result<Value, String> {
+        let mut upstreams = vec![self.endpoint(tag, listen, proxy)?];
+        if let Some(other) = secondary {
+            if other.socket() == self.socket() {
+                return Err(format!("{tag}: duplicate upstream socket"));
+            }
+            upstreams.push(other.endpoint(&format!("{tag}_secondary"), listen, proxy)?);
+        }
+        Ok(json!({"tag":tag, "type":"forward",
+            "args":{"concurrent":upstreams.len(), "upstreams":upstreams}}))
+    }
+
+    fn endpoint(
         &self,
         tag: &str,
         listen: SocketAddr,
@@ -156,8 +180,7 @@ impl Upstream {
         if let Some(proxy) = proxy {
             upstream["socks5"] = json!(proxy.to_string());
         }
-        Ok(json!({"tag":tag, "type":"forward",
-            "args":{"concurrent":1, "upstreams":[upstream]}}))
+        Ok(upstream)
     }
 }
 
@@ -174,6 +197,16 @@ impl Policy {
             return Err("listen_port must be 1024..65535".into());
         }
         let listen = SocketAddr::from(([127, 0, 0, 1], self.listen_port));
+        let mut reserved: Vec<_> = [
+            Some(&self.local),
+            Some(&self.remote),
+            self.local_secondary.as_ref(),
+            self.remote_secondary.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(Upstream::socket)
+        .collect();
         let proxy = match self.remote_path {
             RemotePath::Direct => None,
             RemotePath::Socks5(addr) | RemotePath::LanSocks5(addr) => {
@@ -183,12 +216,7 @@ impl Policy {
                 } else {
                     addr.ip().is_loopback()
                 };
-                if !allowed
-                    || addr.port() < 1024
-                    || addr == listen
-                    || addr == SocketAddr::new(self.local.dial_ip, self.local.port)
-                    || addr == SocketAddr::new(self.remote.dial_ip, self.remote.port)
-                {
+                if !allowed || addr.port() < 1024 || addr == listen || reserved.contains(&addr) {
                     return Err(if lan {
                         "lan_socks5 requires a distinct RFC1918 IPv4 endpoint on port >= 1024"
                     } else {
@@ -206,8 +234,10 @@ impl Policy {
             &self.records.private_domains,
         )?;
         let mut plugins = vec![
-            self.local.plugin("local_tls", listen, None)?,
-            self.remote.plugin("remote_tls", listen, proxy)?,
+            self.local
+                .plugin(self.local_secondary.as_ref(), "local_tls", listen, None)?,
+            self.remote
+                .plugin(self.remote_secondary.as_ref(), "remote_tls", listen, proxy)?,
             // RFC 6761 §6.3: localhost and its children never leave the host.
             json!({"tag":"loopback_hosts","type":"hosts",
                 "args":{"entries":["domain:localhost 127.0.0.1 ::1"]}}),
@@ -259,10 +289,6 @@ impl Policy {
                 "args":{"listen":listen.to_string(),"entry":"dispatch"}}));
         }
         if let Some(tls) = &self.client_tls {
-            let mut reserved = vec![
-                SocketAddr::new(self.local.dial_ip, self.local.port),
-                SocketAddr::new(self.remote.dial_ip, self.remote.port),
-            ];
             reserved.extend(proxy);
             tls.append(&mut plugins, self.listen_port, &reserved)?;
         }

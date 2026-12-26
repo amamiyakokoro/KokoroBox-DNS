@@ -206,7 +206,7 @@ fn conflicts(v: &Value, port: u16) -> bool {
             .iter()
             .any(|k| same(&v["client_tls"][k]))
         || v["remote_path"]["socks5"] == format!("127.0.0.1:{port}")
-        || ["local", "remote"]
+        || ["local", "remote", "local_secondary", "remote_secondary"]
             .iter()
             .any(|k| v[k]["dial_ip"] == "127.0.0.1" && same(&v[k]["port"]))
 }
