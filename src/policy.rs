@@ -1,0 +1,202 @@
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    listen_port: u16,
+    default: Route,
+    local_domains: Vec<String>,
+    remote_domains: Vec<String>,
+    local: Upstream,
+    remote: Upstream,
+    pub remote_path: RemotePath,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Route {
+    Local,
+    Remote,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy)]
+pub enum RemotePath {
+    Direct,
+    Socks5(SocketAddr),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Upstream {
+    transport: Transport,
+    server_name: String,
+    dial_ip: IpAddr,
+    port: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Transport {
+    Doh,
+    Dot,
+}
+
+pub(crate) fn valid_name(name: &str) -> bool {
+    name.len() <= 253
+        && name.bytes().any(|b| b.is_ascii_alphabetic())
+        && name.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+const PRIVATE: [&str; 4] = ["local", "home.arpa", "in-addr.arpa", "ip6.arpa"];
+
+fn validate_domains(local: &[String], remote: &[String]) -> Result<(), String> {
+    let mut names = HashSet::from(PRIVATE.map(String::from));
+    names.insert(String::from("localhost"));
+    for (key, list) in [("local_domains", local), ("remote_domains", remote)] {
+        for (i, name) in list.iter().enumerate() {
+            if !valid_name(name) || !names.insert(name.to_ascii_lowercase()) {
+                return Err(format!("{key}[{i}]: invalid, reserved or duplicate suffix"));
+            }
+        }
+    }
+    // A suffix includes the apex and every child label. Refuse ambiguous policies.
+    for name in &names {
+        let mut rest = name.as_str();
+        while let Some((_, parent)) = rest.split_once('.') {
+            if names.contains(parent) {
+                return Err(format!("overlapping suffixes: {name} and {parent}"));
+            }
+            rest = parent;
+        }
+    }
+    Ok(())
+}
+
+impl Upstream {
+    fn plugin(
+        &self,
+        tag: &str,
+        listen: SocketAddr,
+        proxy: Option<SocketAddr>,
+    ) -> Result<Value, String> {
+        let host = self.server_name.to_ascii_lowercase();
+        if !valid_name(&host) || !host.contains('.') {
+            return Err(format!(
+                "{tag}: expected a DNS hostname for TLS verification"
+            ));
+        }
+        let ip = self.dial_ip;
+        let port = self.port;
+        let dial = SocketAddr::new(ip, port);
+        if ip.is_unspecified()
+            || ip.is_multicast()
+            || ip.to_canonical() != ip
+            || matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+            || port == 0
+            || port == 53
+            || dial == listen
+            || Some(dial) == proxy
+        {
+            return Err(format!("{tag}: invalid or conflicting dial address"));
+        }
+        let addr = match self.transport {
+            Transport::Doh => format!("https://{host}:{port}/dns-query"),
+            Transport::Dot => format!("tls://{host}:{port}"),
+        };
+        let mut upstream = json!({
+            "addr": addr, "dial_addr": dial.to_string(), "insecure_skip_verify": false
+        });
+        if let Some(proxy) = proxy {
+            upstream["socks5"] = json!(proxy.to_string());
+        }
+        Ok(json!({"tag":tag, "type":"forward",
+            "args":{"concurrent":1, "upstreams":[upstream]}}))
+    }
+}
+
+fn suffixes(names: &[impl AsRef<str>]) -> Vec<String> {
+    names
+        .iter()
+        .map(|s| format!("domain:{}", s.as_ref().to_ascii_lowercase()))
+        .collect()
+}
+
+impl Policy {
+    pub fn compile(&self) -> Result<Value, String> {
+        if self.listen_port < 1024 {
+            return Err("listen_port must be 1024..65535".into());
+        }
+        let listen = SocketAddr::from(([127, 0, 0, 1], self.listen_port));
+        let proxy = match self.remote_path {
+            RemotePath::Direct => None,
+            RemotePath::Socks5(addr) => {
+                if !addr.ip().is_loopback()
+                    || addr.port() < 1024
+                    || addr == listen
+                    || addr == SocketAddr::new(self.local.dial_ip, self.local.port)
+                {
+                    return Err("socks5 must use a distinct loopback port >= 1024".into());
+                }
+                Some(addr)
+            }
+        };
+        validate_domains(&self.local_domains, &self.remote_domains)?;
+        let mut plugins = vec![
+            self.local.plugin("local_tls", listen, None)?,
+            self.remote.plugin("remote_tls", listen, proxy)?,
+            // RFC 6761 §6.3: localhost and its children never leave the host.
+            json!({"tag":"loopback_hosts","type":"hosts",
+                "args":{"entries":["domain:localhost 127.0.0.1 ::1"]}}),
+            json!({"tag":"loopback_route","type":"sequence","args":[{"exec":"$loopback_hosts"}]}),
+        ];
+        // goto replaces the current chain. Even an empty answer cannot fall
+        // through into the next route or a different trust boundary.
+        let mut rules = vec![
+            json!({"matches":["qtype 12"],"exec":"reject 5"}),
+            json!({"matches":["qname domain:localhost"],"exec":"goto loopback_route"}),
+            json!({"matches":[format!("qname {}",suffixes(&PRIVATE).join(" "))],"exec":"reject 5"}),
+        ];
+        for (name, domains) in [
+            ("local", &self.local_domains),
+            ("remote", &self.remote_domains),
+        ] {
+            let chain = format!("{name}_route");
+            plugins.push(
+                json!({"tag":chain,"type":"sequence","args":[{"exec":format!("${name}_tls")}]}),
+            );
+            if !domains.is_empty() {
+                let set = format!("{name}_domains");
+                plugins
+                    .push(json!({"tag":set,"type":"domain_set","args":{"exps":suffixes(domains)}}));
+                rules.push(
+                    json!({"matches":[format!("qname ${set}")],"exec":format!("goto {chain}")}),
+                );
+            }
+        }
+        let default = match self.default {
+            Route::Local => "goto local_route",
+            Route::Remote => "goto remote_route",
+        };
+        rules.push(json!({"exec":default}));
+        plugins.push(json!({"tag":"dispatch","type":"sequence","args":rules}));
+        for kind in ["udp_server", "tcp_server"] {
+            plugins.push(json!({"tag":kind, "type":kind,
+                "args":{"listen":listen.to_string(),"entry":"dispatch"}}));
+        }
+        Ok(json!({"plugins":plugins}))
+    }
+}
+
+#[cfg(test)]
+#[path = "policy_tests.rs"]
+mod tests;

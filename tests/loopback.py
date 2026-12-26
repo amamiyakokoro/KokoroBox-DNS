@@ -1,0 +1,304 @@
+"""Isolated launch test. Real MosDNS and a test CA require explicit opt-in."""
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+from contextlib import contextmanager, ExitStack
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "target/debug/kokorobox-dns"
+HOST = "127.0.0.1"
+
+
+def frame(data):
+    return struct.pack("!H", len(data)) + data
+
+
+def read_frame(conn):
+    def take(n):
+        data = b""
+        while len(data) < n:
+            chunk = conn.recv(n - len(data))
+            if not chunk:
+                raise EOFError
+            data += chunk
+        return data
+
+    return take(int.from_bytes(take(2), "big"))
+
+
+def reply(request, ip):
+    # The fixture accepts only the simple uncompressed questions sent below.
+    end = request.index(b"\0", 12) + 5
+    header = request[:2] + struct.pack("!5H", 0x8180, 1, 1, 0, 0)
+    answer = struct.pack("!HHHIH", 0xC00C, 1, 1, 30, 4) + socket.inet_aton(ip)
+    return header + request[12:end] + answer
+
+
+def question(name, qtype=1):
+    labels = b"".join(bytes([len(s)]) + s.encode("ascii") for s in name.split("."))
+    return struct.pack("!6H", 1234, 256, 1, 0, 0, 0) + labels + struct.pack("!BHH", 0, qtype, 1)
+
+
+def query(port, tcp, name, qtype=1):
+    data = question(name, qtype)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as s:
+        s.settimeout(7)
+        s.connect((HOST, port))
+        if tcp:
+            s.sendall(frame(data))
+            answer = read_frame(s)
+        else:
+            s.send(data)
+            answer = s.recv(4096)
+    assert answer[:2] == data[:2] and answer[2] & 128
+    return answer
+
+
+def dot_server(listener, ctx, ip):
+    while True:
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return
+        with conn:
+            try:
+                conn.settimeout(4)
+                with ctx.wrap_socket(conn, server_side=True) as tls:
+                    while True:
+                        tls.sendall(frame(reply(read_frame(tls), ip)))
+            except (EOFError, OSError):
+                pass
+
+
+def local_tls(openssl, folder, name="resolver.test"):
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}",
+                    "-keyout", key, "-out", cert], check=True, cwd=folder,
+                   stderr=subprocess.PIPE)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    return ctx, str(cert)
+
+
+@contextmanager
+def running(core, policy, config, env, log=None, flags=(), status=None):
+    proc = subprocess.Popen([CLI, "run", policy, config, core, *flags], cwd=config.parent, env=env,
+                            stdin=subprocess.PIPE if status else subprocess.DEVNULL,
+                            stdout=log, stderr=subprocess.STDOUT)
+    try:
+        if status:
+            proc.stdin.write(status)
+            proc.stdin.close()
+        yield proc
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def expect_failure(*args):
+    r = subprocess.run([CLI, *args], capture_output=True, timeout=3)
+    assert r.returncode != 0 and r.stderr, args
+    return r.stderr
+
+
+def probe_fixture(cert, listener, ip):
+    # Independent positive control for the DoT server, not a MosDNS answer.
+    ctx = ssl.create_default_context(cafile=cert)
+    with socket.socket() as conn:
+        conn.settimeout(3)
+        conn.connect(listener.getsockname())
+        with ctx.wrap_socket(conn, server_hostname="resolver.test") as tls:
+            request = question("control.test")
+            tls.sendall(frame(request))
+            assert read_frame(tls) == reply(request, ip)
+
+
+def check_local_answers(send, attempts):
+    before = len(attempts)
+    for domain, kind, ip, family in [("localhost", 1, HOST, socket.AF_INET),
+                                     ("test.localhost", 28, "::1", socket.AF_INET6)]:
+        answer = send(domain, kind)
+        assert answer[2] & 128 and answer[3] & 15 == 0 and answer[6:8] == b"\0\1"
+        assert answer.endswith(socket.inet_pton(family, ip)), (domain, answer)
+    assert len(attempts) == before, "localhost query escaped to an upstream"
+
+
+def check_untrusted(port, attempts, default):
+    # Each refused TLS session must reach just the selected listener. RCODE
+    # alone could also be caused by an unrelated failure before dialing.
+    other = 1 if default == "local" else 2
+    for tcp in [False, True]:
+        check_local_answers(lambda name, kind: query(port, tcp, name, kind), attempts)
+        for name, last in [("local.example", 1), ("a.local.example", 1),
+                           ("remote.example", 2), ("a.remote.example", 2),
+                           ("other.test", other), ("notlocal.example", other)]:
+            before = len(attempts)
+            answer = query(port, tcp, name)
+            assert answer[3] & 15 == 2 and answer[6:8] == b"\0\0", name
+            seen = attempts[before:]
+            assert seen and set(seen) == {(last, "resolver.test")}, (name, seen)
+        before = len(attempts)
+        for name, kind in [("1.0.0.127.in-addr.arpa", 12), ("host.local", 1)]:
+            assert query(port, tcp, name, kind)[3] & 15 == 5
+        assert len(attempts) == before, "refused query reached an upstream"
+        print(f"PASS: default={default} {'TCP' if tcp else 'UDP'}: 2 local A/AAAA, 6 routed SERVFAIL, 2 REFUSED")
+
+
+def exercise(folder, args, local, remote):
+    mock = ROOT / "tests/mock_core.py"
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    policy, config = folder / "policy.json", folder / "config.json"
+    data = json.loads((ROOT / "examples/policy.json").read_text())
+    data["remote_path"] = "direct"
+    # Reserve both upstream addresses even for the mock. No public endpoints.
+    for route, listener in [("local", local), ("remote", remote)]:
+        listener.bind((HOST, 0))
+        listener.listen()
+        data[route] = dict(transport="dot", dial_ip=HOST, server_name="resolver.test",
+                           port=listener.getsockname()[1])
+    if args.core:
+        ctx, cert = local_tls(args.openssl, folder)
+        attempts = []
+        routes = {local.getsockname(): 1, remote.getsockname(): 2}
+
+        def record_sni(conn, name, _ctx):
+            attempts.append((routes[conn.getsockname()], name))
+
+        ctx.sni_callback = record_sni
+        if args.untrusted_ca:
+            env.pop("SSL_CERT_FILE", None)
+        else:
+            env["SSL_CERT_FILE"] = cert
+        for listener, ip in [(local, "192.0.2.1"), (remote, "192.0.2.2")]:
+            threading.Thread(target=dot_server, args=(listener, ctx, ip), daemon=True).start()
+            probe_fixture(cert, listener, ip)
+        print("PASS: Python client verified both DoT fixtures (independent of MosDNS)")
+
+    with ExitStack() as stack:
+        tcp = stack.enter_context(socket.socket())
+        udp = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        tcp.bind((HOST, 0))
+        port = tcp.getsockname()[1]
+        udp.bind((HOST, port))
+        data["listen_port"] = port
+        policy.write_text(json.dumps(data))
+        subprocess.run([CLI, "check", policy], check=True)
+        subprocess.run([CLI, "render", policy, config], check=True)
+        assert config.stat().st_mode & 0o077 == 0
+        original = config.read_bytes()
+        expect_failure("render", policy, config)
+        assert config.read_bytes() == original
+        expect_failure("run", policy, config, "mosdns")
+        config.write_bytes(original + b" ")
+        expect_failure("check", policy, config)
+        assert b"differs from policy" in expect_failure("run", policy, config, mock)
+        config.write_bytes(original)
+        config.chmod(0o620)
+        expect_failure("check", policy, config)
+        config.chmod(0o600)
+        link = folder / "link.json"
+        link.symlink_to(config)
+        expect_failure("check", policy, link)
+        subprocess.run([CLI, "check", policy, config], check=True)
+        bad = folder / "bad.json"
+        bad.write_text('{"default":"local"}')
+        expect_failure("render", bad, folder / "unused.json")
+        assert not (folder / "unused.json").exists()
+
+    def ready(proc):
+        deadline = time.monotonic() + 5
+        while True:
+            assert proc.poll() is None, "core exited before readiness"
+            try:
+                # Readiness must not depend on trust at an upstream.
+                response = query(port, True, "1.0.0.127.in-addr.arpa", 12)
+                assert response[3] & 15 == (5 if args.core else 0)
+                return
+            except ConnectionRefusedError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+
+    if args.untrusted_ca:
+        for default in ["remote", "local"]:
+            if default != data["default"]:
+                data["default"] = default
+                policy.write_text(json.dumps(data))
+                config = folder / "local-default.json"
+                subprocess.run([CLI, "render", policy, config], check=True)
+            with tempfile.TemporaryFile(dir=folder) as log:
+                with running(args.core, policy, config, env, log) as proc:
+                    ready(proc)
+                    check_untrusted(port, attempts, default)
+                    assert proc.poll() is None
+                log.seek(0)
+                messages = log.read()
+                assert b"certificate signed by unknown authority" in messages, messages
+        print("PASS: real MosDNS rejected untrusted CA. Trusted DoT answers NOT tested.")
+        return
+
+    with running(args.core or mock, policy, config, env) as proc:
+        ready(proc)
+        for tcp in [False, True]:
+            if args.core:
+                check_local_answers(lambda name, kind: query(port, tcp, name, kind), attempts)
+            for name, last in [("a.local.example", 1), ("remote.example", 2),
+                               ("other.test", 2), ("notlocal.example", 2)]:
+                result = query(port, tcp, name)
+                expected = f"192.0.2.{last if args.core else 99}"
+                assert result[3] & 15 == 0 and result.endswith(socket.inet_aton(expected)), (
+                    name, "unexpected DNS answer", result[3] & 15,
+                    "check upstream trust; macOS Go does not use SSL_CERT_FILE"
+                )
+            if args.core:
+                assert query(port, tcp, "1.0.0.127.in-addr.arpa", 12)[3] & 15 == 5
+        assert proc.poll() is None
+    if args.core:
+        # A bad certificate name on the remote route must not receive the
+        # successful answer available from the default (local) resolver.
+        data["default"] = "local"
+        data["remote"]["server_name"] = "wrong.test"
+        policy.write_text(json.dumps(data))
+        config = folder / "mismatch.json"
+        subprocess.run([CLI, "render", policy, config], check=True)
+        with running(args.core, policy, config, env) as proc:
+            ready(proc)
+            assert query(port, True, "local.example").endswith(socket.inet_aton("192.0.2.1"))
+            for tcp in [False, True]:
+                assert query(port, tcp, "remote.example")[3] & 15 == 2
+    print("PASS: real MosDNS + loopback DoT" if args.core else
+          "PASS: mock launch and UDP/TCP only. Real MosDNS and TLS NOT tested.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", type=Path)
+    parser.add_argument("--openssl", type=Path)
+    parser.add_argument("--untrusted-ca", action="store_true",
+                        help="test TLS rejection and SNI routing separately from trusted answers")
+    args = parser.parse_args()
+    if args.untrusted_ca and not args.core:
+        parser.error("--untrusted-ca requires a real core")
+    if bool(args.core) != bool(args.openssl) or any(
+        p and not p.is_absolute() for p in (args.core, args.openssl)
+    ):
+        parser.error("real test requires absolute paths for both --core and --openssl")
+    if not __debug__:
+        parser.error("do not disable assertions")
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
+        with socket.socket() as local, socket.socket() as remote:
+            exercise(Path(folder), args, local, remote)

@@ -1,0 +1,19 @@
+{
+  "listen_port": 15353,
+  "default": "remote",
+  "local_domains": ["cn", "local.example"],
+  "remote_domains": ["remote.example"],
+  "local": {
+    "transport": "doh",
+    "server_name": "local-resolver.example",
+    "dial_ip": "192.0.2.10",
+    "port": 443
+  },
+  "remote": {
+    "transport": "dot",
+    "server_name": "remote-resolver.example",
+    "dial_ip": "198.51.100.20",
+    "port": 853
+  },
+  "remote_path": {"socks5": "127.0.0.1:7890"}
+}

@@ -1,1 +1,97 @@
-# KokoroBox-DNS
+# KokoroBox DNS
+
+Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、分流及加密上游。無需代理訂閱即可獨立使用。
+
+**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地查詢及上游憑證不受信任時的拒絕行為。受信任 DoT 上游的端到端成功轉發與 Linux 整合仍待驗證。請先在隔離環境驗證，不要直接取代現有 DNS。
+
+## 元件邊界
+
+```text
+測試客戶端或 AdGuard Home
+        │ UDP / TCP，127.0.0.1:15353（示例）
+        ▼
+  MosDNS v5
+        ├─ local  ──────────────► DoH 或 DoT
+        └─ remote ─┬─ direct ───► DoH 或 DoT
+                   └─ SOCKS5 ───► DoH 或 DoT
+```
+
+- AdGuard Home 保留前端過濾、用戶端識別、日誌、統計與私有反查。不要讓前端的備用上游、平行查詢或重寫繞過嚴格政策。前端快取也會影響實際答案。
+- Mihomo 或其他 SOCKS5 服務只提供可選的本機出口。這裡不接管 TUN、路由、訂閱、節點、系統 DNS 或任何服務管理器。代理節點的 bootstrap 不可依賴此 DNS 鏈。
+- 僅監聽 IPv4 回環高埠。相同網路命名空間的其他程序也能查詢。容器的 loopback 可能與主機不同。無管理 API、公開監聽或自動安裝功能。
+
+## 離線建置及檢查
+
+使用已備妥的 Rust 1.85+、Cargo 及鎖定版本的本機依賴快取。以下命令從倉庫根目錄執行。缺少快取時 Cargo 會失敗，不會下載依賴。
+
+```sh
+cargo build --locked --offline
+bin=./target/debug/kokorobox-dns
+"$bin" check examples/policy.json
+mkdir -m 700 runtime
+"$bin" render examples/policy.json runtime/example.json
+"$bin" check examples/policy.json runtime/example.json
+```
+
+[政策範例](examples/policy.json) 使用保留的示例網域和文件用 IP，僅供產生及檢查設定。沒有指定真實解析供應商。不要直接拿範例連線。先在私有目錄準備自己的 `runtime/policy.json`。
+
+| 欄位 | 接受值及行為 |
+|---|---|
+| `listen_port` | 1024–65535，TCP 與 UDP 必須都可用。測試時選未占用的高埠。 |
+| `local_domains`、`remote_domains` | JSON 字串陣列，可為空。每項匹配自身及完整子網域標籤，忽略大小寫。使用 ASCII 或已轉換的 Punycode，不帶末尾點、萬用字元或 MosDNS 指令。例如 `example.org` 會命中 `a.example.org`，不命中 `notexample.org`。 |
+| `default` | 必填的 `"local"` 或 `"remote"`，只處理未命中的名稱。若未知網域也應避免送至本地，選 `"remote"`。 |
+| `local`、`remote` | 各指定一個 TLS 上游，兩條路徑都必須提供。 |
+| `transport` | `"dot"` 或 `"doh"`。DoH 固定使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
+| `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。 |
+| `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
+| `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。代理必須是回環 IP 和高埠，不接受帳密。local 永遠不指定 SOCKS5。 |
+
+同一清單或兩份清單間有重複、父子網域重疊時會拒絕產生。例如已有 `cn` 時，不能再加入 `example.cn`。避免隱含的覆蓋順序。第一版對所有 PTR，以及 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa` 名稱回覆 REFUSED，這些後綴保留給前端處理。這沒有涵蓋所有內部名稱，除了 localhost 及其子網域，其他內網區域及單標籤名稱須在前端先分流。
+
+## 啟動自己核實的核心
+
+以官方 [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) 的插件及命令介面為參照。需要含 [標準插件](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/enabled_plugins.go) 的核心。使用前自行核實來源、版本、架構及完整性。工具不搜尋 PATH、不驗證二進位簽章或版本，也不會替你取得核心。
+
+以下只適用於已準備好可信核心與自訂政策的隔離環境。請使用無特權帳號，並控制政策、核心、設定檔及其父目錄的寫入權限。
+
+```sh
+bin=./target/debug/kokorobox-dns
+"$bin" render runtime/policy.json runtime/mosdns.json
+"$bin" check runtime/policy.json runtime/mosdns.json
+"$bin" run runtime/policy.json runtime/mosdns.json /absolute/path/to/trusted/mosdns
+```
+
+- `render` 僅建立新檔案，權限上限為 0600。輸出使用 Viper 可辨識的 `.json` 副檔名。若政策改變，使用新檔名重新產生。輸出不引用外部規則檔。
+- `check` 單參數時只檢查政策，雙參數時重新編譯並逐位元組比對設定，手動改動空白也會失敗。拒絕符號連結、非常規設定檔與群組或其他人可寫的設定檔。未檢查埠占用、連線、憑證、核心相容性或上游可信度。
+- `run` 先執行相同比對，再以 Unix exec 執行 [mosdns start -c CONFIG.json](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/run.go#L110-L158)。原程序被替換，終端訊號和退出狀態直接交由核心處理。用 Ctrl+C 結束前景測試。核心會再次開啟該路徑，檢查與開檔間不能允許其他程序置換檔案。
+- 驗證時將測試查詢明確送往選定的回環埠，分別測 UDP 和 TCP，不要改動系統解析器。例如已有 dig 且有受控測試區域時，可執行 `dig @127.0.0.1 -p 15353 a.lab.test A` 及相同命令加 `+tcp`。請換成自己測試環境的名稱與埠。
+
+## 防污染能力及限制
+
+1. **傳輸與 bootstrap**　上游只接受 DoH／DoT。設定將憑證名稱保留在 `addr`，另以 `dial_addr` 指定已知 IP 和埠，保持 TLS 驗證開啟。沒有額外的明文 bootstrap 查詢。從可信渠道確認 IP，若供應商換址需更新政策。這沒有釘選憑證或公鑰。參考 [MosDNS 上游連線](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。
+2. **分流與 fallback**　以原始查詢名稱選擇唯一的終止分支。每支只有一個上游，並行數為 1。沒有跨路徑 fallback、同時競速、明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
+3. **信任界線**　TLS 降低上游傳輸被偽造或竄改的風險。仍需信任本機、CA、上游及政策來源。未自行驗證 DNSSEC、回應 IP、CNAME 鏈或 HTTPS／SVCB hints。不能防止惡意上游、阻斷、客戶端繞過服務或本機回環流量遭觀察。核心錯誤日誌可能包含查詢名稱。
+4. **代理出口**　MosDNS v5.3.4 的 SOCKS5 路徑採無帳密 TCP。需要認證的入口不相容，勿停用既有認證。連上代理不保證最終走指定節點，代理可能選 DIRECT，TUN 也可能攔截直連。以受控上游紀錄、代理記錄及隔離環境的流量觀察驗證實際出口與失敗時無外洩。
+5. **後續範圍**　尚未加入 IP 清單判斷、灰名單重查、自訂 hosts、redirect、完整 PTR、快取與 DDNS TTL、規則更新、服務託管或高可用性。目前不適合直接替代兩台主機的完整政策。
+
+## 測試
+
+```sh
+cargo fmt -- --check
+cargo test --locked --offline
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo build --locked --offline
+python3 -B tests/loopback.py
+```
+
+Rust 測試檢查產生的插件、路由與拒絕條件。預設 Python 測試只使用標準庫和倉庫內的 mock，於 `target/` 下建立暫存檔，使用隨機 IPv4 回環高埠，測試後停止子程序。mock 依監聽設定回覆固定 A 記錄，驗證前景啟動、參數、UDP／TCP 封包及錯誤處理，不模擬 MosDNS 的分流或 TLS。
+
+以已核實的 MosDNS v5.3.4 和 OpenSSL 執行隔離測試。下列命令檢查不受信任的回環 DoT 上游被拒絕，未驗證正常轉發。
+
+```sh
+python3 -B tests/loopback.py --core /absolute/path/to/mosdns --openssl /absolute/path/to/openssl --untrusted-ca
+```
+
+## 授權
+
+本倉庫採用 [GPL-3.0-only](LICENSE)。MosDNS 為使用者另行提供的 [GPLv3 外部核心](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/LICENSE)，本倉庫未綁定其二進位或複製其原始碼。
