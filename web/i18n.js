@@ -277,6 +277,8 @@ const messages = new Map([
   ["保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。", ["Keep the entries and suspend derived PTR records. Public names may reach upstreams. Private redirects require active static hosts.","保留 Hosts 内容，暂停由它生成的 PTR。非私有名称可能发送至上游，私有重定向仍需启用固定解析。"]],
   ["固定解析 · Hosts", ["Static hosts","固定解析 · Hosts"]],
   ["每行填寫完整主機名，再以空格分隔一個或多個 IP。", ["Enter one hostname per line followed by space-separated IPs.","每行填写完整主机名，再以空格分隔一个或多个 IP。"]],
+  ["萬用字元固定解析",["Wildcard hosts","通配符固定解析"]],
+  ["只匹配左側一層，後綴至少兩段。精確記錄優先，不從萬用字元產生 PTR。",["Match one leftmost label above a suffix of at least two labels. Exact entries win. Wildcards never generate PTR records.","只匹配左侧一层，后缀至少两段。精确记录优先，不从通配符生成 PTR。"]],
   ["反向解析 · PTR", ["Reverse records · PTR","反向解析 · PTR"]],
   ["每行填寫一個 IP 和主機名。未知位址的反查將被拒絕。", ["Enter one IP and hostname per line. Reverse lookups for unknown addresses are refused.","每行填写一个 IP 和主机名。未知地址的反查将被拒绝。"]],
   ["從 Hosts 產生 PTR", ["Generate PTR from hosts","从 Hosts 生成 PTR"]],

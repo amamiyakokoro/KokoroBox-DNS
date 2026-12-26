@@ -377,6 +377,11 @@
         <textarea autocomplete="off" id="hosts" rows="5" spellcheck="false" placeholder="nas.home.arpa 192.168.1.10 fd00::10"></textarea>
       </div>
       <div>
+        <label for="wildcard_hosts">萬用字元固定解析</label>
+        <p>只匹配左側一層，後綴至少兩段。精確記錄優先，不從萬用字元產生 PTR。</p>
+        <textarea autocomplete="off" id="wildcard_hosts" rows="4" spellcheck="false" placeholder="*.lab.home.arpa 192.0.2.7 2001:db8::7"></textarea>
+      </div>
+      <div>
         <label for="ptr">反向解析 · PTR</label>
         <p>每行填寫一個 IP 和主機名。未知位址的反查將被拒絕。</p>
         <textarea autocomplete="off" id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>

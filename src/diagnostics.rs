@@ -254,6 +254,7 @@ impl Language {
                 "多個主機共用位址，請在 records.ptr 明列反查名稱",
                 "多个主机共用地址，请在 records.ptr 明确指定反查名称",
             ),
+            "expected *.example.test and unicast addresses" => ("請使用 *.example.test 和單播位址，後綴不得重複，最多 256 筆","请使用 *.example.test 和单播地址，后缀不得重复，最多 256 条"),
             "duplicate host" => ("主機名稱重複", "主机名重复"),
             "expected source and destination" => ("請填寫來源與目標", "请填写来源和目标"),
             "private alias requires a static destination" => {

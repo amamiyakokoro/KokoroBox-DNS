@@ -30,7 +30,7 @@ function updateCount() {
 }
 const recordFlags = ["ptr_from_hosts", "disable_hosts"];
 const lists = {
-  records: ["hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
+  records: ["hosts", "wildcard_hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
   resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const numbers = ["cache_entries", "ddns_ttl", "fallback_threshold_ms"];
@@ -832,7 +832,7 @@ function describeRoute(result) {
     refused:"REFUSED", nxdomain:"NXDOMAIN"};
   const reasons = {suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
-    hosts:"Hosts", localhost:"localhost"};
+    hosts:"Hosts", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
   const title = result.route === "group" ? "group:" + result.lookup.group : t(routes[result.route] || result.route);
   const lines = [title + " · " + why];
@@ -930,7 +930,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };

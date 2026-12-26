@@ -182,8 +182,10 @@ fn normalized(policy: &Value, network: bool) -> Value {
             .unwrap()
             .remove("suppress_upstream_aaaa");
     }
-    if v["records"]["ptr_nxdomain"] == json!([]) {
-        v["records"].as_object_mut().unwrap().remove("ptr_nxdomain");
+    for field in ["ptr_nxdomain", "wildcard_hosts"] {
+        if v["records"][field] == json!([]) {
+            v["records"].as_object_mut().unwrap().remove(field);
+        }
     }
     for flag in ["ptr_from_hosts", "disable_hosts"] {
         if v["records"][flag] == false {
@@ -233,6 +235,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 "filter" => &["enabled", "rules", "response"],
                 "records" => &[
                     "hosts",
+                    "wildcard_hosts",
                     "disable_hosts",
                     "ptr",
                     "ptr_from_hosts",

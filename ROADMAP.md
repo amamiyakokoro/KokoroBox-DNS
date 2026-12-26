@@ -43,6 +43,7 @@ Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](pack
 - P0 [計時回退](docs/guide.zh-Hant.md#計時回退) 已支援逐條指定 gray／fallback、調整門檻、按需啟動備援及全部 IP 比對。每個 DoH 端點可指定路徑。Web 與離線解釋已同步。[隔離測試](tests/trusted.py) 在 Rocky x86_64 GNU 開發版和 MosDNS v5.3.4 觀察兩組 DoH 與 SOCKS5，驗證 250 ms 按需回退、快速命中不查境外、混合 A／AAAA 及中斷。正式政策仍須確認雙路查詢的隱私與混合 IP 接受條件。補驗另一個端點的最終出口、長時穩定性、尖峰延遲及恢復，核對非回環客戶端與正式 AGH 快取、前端封鎖和反查。
 - P0 重驗新版 musl 成品及對應的 AGH 版本，使用代表性政策、快取和權限測試切換及回退。保留兩個現有服務，直到另行授權。
 - P0 [雙棧回覆診斷](docs/guide.zh-Hant.md#雙棧回覆診斷) 提供受管實例的 CLI 與 Web 手動檢查。分開比較 A、AAAA 的 UDP／TCP 回覆及 TTL，保留各項失敗，不讀寫系統 DNS 或自動修復。實際出口與正式政策仍待授權。
+- P1 [萬用字元固定解析](docs/guide.zh-Hant.md#本地紀錄與私有網域) 支援 Desktop 自訂 Hosts 的單層子網域子集，提供獨立欄位、雙棧位址、精確項目優先及試算，不衍生 PTR。仍不讀取系統 Hosts。
 - P1 參照 Desktop 的 nameserver-policy，支援 `wildcard:` 優先分流、清單匯入、CLI／Web 試算及批次核對。測試涵蓋整層星號、子網域、包含自身的後綴、順序與私有區保護。未直接接管 Mihomo 政策。
 - P1 [手動匯入 Hosts](docs/guide.zh-Hant.md#匯入本機-mosdns-清單) 可從 IP 在前的文字檔建立雙棧固定解析，支援 CLI、Web 差異預覽、摘要核對和來源版本復原。與 Desktop 的 `use-system-hosts` 有別，沒有讀取主機設定或自動同步。
 - P1 對應 Desktop 的 `use-hosts`，可在[本地紀錄](docs/guide.zh-Hant.md#本地紀錄與私有網域)停用自訂 Hosts 並保留內容，CLI、Web 與分流試算共用政策。合成資料驗證私有名稱保護、手動及衍生 PTR，公開名稱可重新走原有上游。

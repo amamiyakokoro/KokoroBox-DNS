@@ -455,6 +455,58 @@ fn regex_and_tagged_rules_do_not_broaden_matches() {
 }
 
 #[test]
+fn wildcard_hosts_are_terminal_without_deriving_ptr_or_opening_private_apices() {
+    let mut p = policy();
+    p["records"] = json!({"hosts":["nas.home.arpa 192.0.2.9"],"ptr_from_hosts":true,
+        "wildcard_hosts":["*.HOME.arpa 192.0.2.7 2001:db8::7","*.lab.test 192.0.2.8"],
+        "redirects":["files.home.arpa nas.home.arpa"],"private_domains":["hidden.lab.test"]});
+    p["filter"] = json!({"enabled":true,"rules":["ads.home.arpa"]});
+    p["ordered_rules"] = json!(["local wildcard:*.lab.test"]);
+    let model = serde_json::from_value(p.clone()).unwrap();
+    for (name, kind, route, reason) in [
+        ("Nas.home.arpa", "AAAA", "static", "hosts"),
+        ("files.home.arpa", "A", "static", "hosts"),
+        ("pc.home.arpa", "A", "static", "wildcard_hosts"),
+        ("pc.home.arpa", "TXT", "static", "wildcard_hosts"),
+        ("ads.home.arpa", "A", "blocked", "filter"),
+        ("deep.pc.home.arpa", "A", "refused", "private_zone"),
+        ("home.arpa", "A", "refused", "private_zone"),
+        ("hidden.lab.test", "A", "refused", "private_zone"),
+        ("site.lab.test", "AAAA", "static", "wildcard_hosts"),
+        ("7.2.0.192.in-addr.arpa", "PTR", "refused", "unlisted_ptr"),
+        ("9.2.0.192.in-addr.arpa", "PTR", "static_ptr", "ptr"),
+    ] {
+        let report = crate::explain::predict(&model, name, kind).unwrap();
+        assert_eq!(report["route"], route, "{name}");
+        assert_eq!(report["reason"], reason);
+        assert!(report.get("lookup").is_none());
+    }
+    p["records"]["redirects"] = json!([]);
+    p["records"]["disable_hosts"] = json!(true);
+    let disabled = compile(p.clone()).unwrap();
+    p["records"]["wildcard_hosts"] = json!([]);
+    assert_eq!(compile(p.clone()).unwrap(), disabled);
+    for bad in [
+        "*.test",
+        "*.in-addr.arpa",
+        "*.ip6.arpa",
+        "api.*.test",
+        "+.lab.test",
+        "*.lab.localhost",
+        "**.lab.test",
+        "*.lab.*.test",
+        "*.lab.test:@tag",
+    ] {
+        p["records"]["wildcard_hosts"] = json!([format!("{bad} 192.0.2.7")]);
+        assert!(compile(p.clone()).is_err(), "{bad}");
+    }
+    p["records"]["wildcard_hosts"] = json!(["*.lab.test 192.0.2.7", "*.LAB.test 192.0.2.8"]);
+    assert!(compile(p.clone()).is_err());
+    p["records"]["wildcard_hosts"] = json!(["*.lab.test 0.0.0.0"]);
+    assert!(compile(p).is_err());
+}
+
+#[test]
 fn wildcard_routes_are_anchored_ordered_and_bounded() {
     let mut input = policy();
     input["ordered_rules"] = json!([

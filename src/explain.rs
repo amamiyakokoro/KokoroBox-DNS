@@ -22,9 +22,12 @@ impl<'a> Plugins<'a> {
             let tag = plugin["tag"].as_str().ok_or("missing tag")?;
             let args = &plugin["args"];
             tags.insert(tag, args);
-            if tag.starts_with("priority_") {
+            if tag.starts_with("priority_") || matches!(tag, "private_owners" | "wildcard_names") {
                 for expr in args["exps"].as_array().ok_or("missing expressions")? {
                     if let Some(pattern) = expr.as_str().and_then(|s| s.strip_prefix("regexp:")) {
+                        if regex.contains_key(pattern) {
+                            continue;
+                        }
                         regex.insert(
                             pattern,
                             crate::policy::domain_regex(pattern)
@@ -345,6 +348,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             }
             "goto loopback_route" => ("loopback", "localhost"),
             "goto static_route" => ("static", "hosts"),
+            "goto wildcard_route" => ("static", "wildcard_hosts"),
             "goto blocked" => {
                 let reject = p.tags.get("blocked")?.as_array()?.last()?;
                 report["rcode"] = match reject["exec"].as_str()? {

@@ -10,6 +10,7 @@ use std::net::IpAddr;
 #[serde(default, deny_unknown_fields)]
 pub struct Records {
     hosts: Vec<String>,
+    wildcard_hosts: Vec<String>,
     disable_hosts: bool,
     ptr: Vec<String>,
     ptr_nxdomain: Vec<String>,
@@ -192,14 +193,43 @@ impl Records {
             }
             Ok(())
         })?;
-        // Keep private zones ahead of filtering. Only explicit local owners
-        // may pass this guard, and a private rewrite always ends at a host.
-        let overrides: Vec<_> = names
+        // Keep private zones ahead of filtering. Permit only declared owners
+        // and redirects ending at an exact host.
+        let mut overrides: Vec<_> = names
             .iter()
             .chain(redirects.keys())
             .filter(|s| protected(s))
             .map(|name| format!("full:{name}"))
             .collect();
+        // A leftmost, single-label wildcard has one unambiguous suffix.
+        // Only patterns *inside* a private zone may grant a private override.
+        let mut wildcard_names = Vec::new();
+        let mut wildcard_entries = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut count = 0;
+        rows(&self.wildcard_hosts, "wildcard_hosts", |f| {
+            let invalid = "expected *.example.test and unicast addresses";
+            let suffix = hostname(f[0].strip_prefix("*.").ok_or(invalid)?)?;
+            if !suffix.contains('.') || !seen.insert(suffix.clone()) {
+                return Err(invalid);
+            }
+            let pattern =
+                crate::policy::compile_expression(&format!("wildcard:{}", f[0]), &mut count)
+                    .ok_or(invalid)?;
+            let mut entry = pattern.clone();
+            for ip in &f[1..] {
+                entry.push(' ');
+                entry.push_str(&address(ip)?.to_string());
+            }
+            if !self.disable_hosts {
+                if protected(&suffix) {
+                    overrides.push(pattern.clone());
+                }
+                wildcard_names.push(pattern);
+                wildcard_entries.push(entry);
+            }
+            Ok(())
+        })?;
         let mut guards = vec![format!("qname {}", suffixes(&PRIVATE).join(" "))];
         if !self.private_domains.is_empty() {
             plugins.push(json!({"tag":"private_names","type":"domain_set","args":{"exps":suffixes(&self.private_domains)}}));
@@ -237,6 +267,19 @@ impl Records {
             plugins.push(json!({"tag":"static_route","type":"sequence","args":[
                 {"exec":"$static_hosts"},{"matches":["!has_resp"],"exec":"reject 0"}]}));
             rules.push(json!({"matches":["qname $static_names"],"exec":"goto static_route"}));
+        }
+        // An exact owner with no record of the requested type still terminates
+        // above. Never fill in its missing address family from a wildcard.
+        if !wildcard_entries.is_empty() {
+            plugins.push(
+                json!({"tag":"wildcard_names","type":"domain_set","args":{"exps":wildcard_names}}),
+            );
+            plugins.push(
+                json!({"tag":"wildcard_hosts","type":"hosts","args":{"entries":wildcard_entries}}),
+            );
+            plugins.push(json!({"tag":"wildcard_route","type":"sequence","args":[
+                {"exec":"$wildcard_hosts"},{"matches":["!has_resp"],"exec":"reject 0"}]}));
+            rules.push(json!({"matches":["qname $wildcard_names"],"exec":"goto wildcard_route"}));
         }
         if !overrides.is_empty() && !redirects.is_empty() {
             // A non-IN query can bypass MosDNS redirect. Never forward a

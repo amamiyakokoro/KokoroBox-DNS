@@ -26,7 +26,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 # a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
-    "records": {"hosts": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
+    "records": {"hosts": [], "wildcard_hosts": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
     "resolution": {"suppress_upstream_aaaa": False, "cache_entries": 0, "cache_log": None, "upstream_log": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
@@ -152,8 +152,9 @@ def projection(policy, network=False):
     if not view["resolution"]["suppress_upstream_aaaa"]:
         del view["resolution"]["suppress_upstream_aaaa"]
     # Keep pre-existing fingerprints stable when automatic PTR is disabled.
-    if not view["records"]["ptr_nxdomain"]:
-        del view["records"]["ptr_nxdomain"]
+    for key in ("ptr_nxdomain", "wildcard_hosts"):
+        if not view["records"][key]:
+            del view["records"][key]
     for key in ("ptr_from_hosts", "disable_hosts"):
         if not view["records"][key]:
             del view["records"][key]

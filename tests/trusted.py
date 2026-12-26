@@ -437,6 +437,38 @@ def aaaa_policy_check(core, trusted, root, contexts):
     print("PASS upstream AAAA suppression, privacy and filter priority, cached A via direct/SOCKS5")
 
 
+def wildcard_hosts_check(core, trusted, root, contexts):
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        records = dict(hosts=["nas.home.arpa 192.0.2.9"], ptr_from_hosts=True,
+                       redirects=["files.home.arpa nas.home.arpa"],
+                       private_domains=["secret.lab.test"],
+                       wildcard_hosts=["*.HOME.arpa 192.0.2.7 2001:db8::7",
+                                       "*.remote.example 192.0.2.8", "*.lab.test 192.0.2.4"])
+        with start(Path(tmp), core, trusted, local, remote, relay, True, "resolver.test",
+                   front_test=True, records=records) as port:
+            for tcp in (False, True):
+                for name, kind, ip in [("pc.home.arpa",1,"192.0.2.7"),
+                                       ("pc.home.arpa",28,"2001:db8::7"),
+                                       ("nas.home.arpa",1,"192.0.2.9"),
+                                       ("files.home.arpa",1,"192.0.2.9"),
+                                       ("x.remote.example",1,"192.0.2.8")]:
+                    rows = answers(port,tcp,name,kind)
+                    assert rows and rows[-1][2] == ip_address(ip).packed, (name,kind)
+                for name, kind, code in [("home.arpa",1,5), ("deep.pc.home.arpa",1,5),
+                                         ("secret.lab.test",1,5), ("pc.home.arpa",16,0),
+                                         ("blocked.remote.example",1,3), ("nas.home.arpa",28,0),
+                                         ("x.remote.example",28,0), ("7.2.0.192.in-addr.arpa",12,5)]:
+                    assert not answers(port,tcp,name,kind,rcode=code), (name,kind)
+            assert not local.questions and not remote.questions and not relay.targets
+            for name in ("remote.example", "deep.x.remote.example"):
+                assert answers(port,False,name)[0][2] == ip_address(remote.ip).packed
+            assert remote.questions == [("remote.example",1),("deep.x.remote.example",1)]
+    print("PASS wildcard Hosts A/AAAA, exact entries, redirect, private refusal, filter, PTR, no miss leak")
+
+
 def wildcard_check(core, trusted, root, contexts):
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
@@ -751,6 +783,7 @@ def run(core, openssl, root, expiry):
     lan_down_check(core, trusted, root, (local, remote))
     hosts_switch_check(core, trusted, root, (local, remote))
     aaaa_policy_check(core, trusted, root, (local, remote))
+    wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
     fallback_checks(core, trusted, root, (local, remote))
