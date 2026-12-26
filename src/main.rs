@@ -30,6 +30,7 @@ kokorobox-dns --help [en|zh-Hant|zh-Hans]
 kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
+kokorobox-dns cache-next SESSION.json cold|save
 kokorobox-dns metrics SESSION.json
 kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
 kokorobox-dns status SESSION.json [NAME QTYPE]
@@ -37,12 +38,13 @@ kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns import-set domain_set|ip_set [SHA256] < FILE
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns web POLICY.json [--web-port PORT] [--web-dir DIR] [--web-log FILE]
-kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS] [--cache-dir DIR]";
+kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS] [--cache-dir DIR [--cold-start]]";
 
 fn help(lang: Language) -> String {
     let text = match lang {
         Language::En => {
             "check validates a policy offline and optionally compares a generated configuration.
+cache-next controls the next snapshot on shutdown. --cold-start skips restore on this run.
 metrics aggregates recent queries and cache decisions from --web-log.
 query sends one real lookup to the managed DNS listener. It may contact upstreams.
 status shows the managed child and saved draft, or predicts a route using the startup policy.
@@ -60,6 +62,7 @@ Use the same override when rendering, checking and running."
         }
         Language::Hant => {
             "check 離線檢查政策，可同時比對已產生的設定。
+cache-next 指定停止時是否保留快照。--cold-start 讓本次啟動略過舊快照。
 metrics 彙整 --web-log 中的近期查詢與快取分支。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
 status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
@@ -76,6 +79,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
         }
         Language::Hans => {
             "check 离线检查策略，可同时比对已生成的配置。
+cache-next 指定停止时是否保留快照。--cold-start 让本次启动跳过旧快照。
 metrics 汇总 --web-log 中的近期查询与缓存分支。
 query 对受管 DNS 执行一次实际查询，可能连接上游。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
@@ -194,6 +198,9 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             "query",
             serde_json::json!({"name":name,"qtype":kind,"transport":transport}),
         )?,
+        [cmd, file, mode] if cmd == "cache-next" && matches!(mode.as_str(), "cold" | "save") => {
+            management::print(file, "cache-next", serde_json::json!({"mode":mode}))?
+        }
         [cmd, file] if cmd == "metrics" => {
             management::print(file, "metrics", serde_json::json!({}))?
         }

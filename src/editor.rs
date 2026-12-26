@@ -263,6 +263,7 @@ struct Running {
     policy: Policy,
     summary: Value,
     started: std::time::Instant,
+    skip_save: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub struct Editor {
@@ -341,6 +342,7 @@ impl Editor {
                     policy: model,
                     summary: saved.clone(),
                     started: std::time::Instant::now(),
+                    skip_save: None,
                 }),
                 saved,
                 policy,
@@ -357,16 +359,40 @@ impl Editor {
         self.runtime.as_ref().map(|r| r.policy.listen_port)
     }
 
-    pub fn started(&mut self, pid: u32, persistence: bool) {
+    pub fn started(
+        &mut self,
+        pid: u32,
+        persistence: Option<(bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    ) {
         if let Some(r) = &mut self.runtime {
             r.started = std::time::Instant::now();
             r.summary["pid"] = json!(pid);
-            r.summary["cache_persistence"] = json!(persistence);
+            r.summary["cache_persistence"] = json!(persistence.is_some());
+            if let Some((restored, skip)) = persistence {
+                r.summary["snapshot_loaded"] = json!(restored);
+                r.skip_save = Some(skip);
+            }
         }
     }
 
     pub fn api(&mut self, action: &str, raw: &[u8], lang: Language) -> Result<Value, String> {
         let Unique(req) = serde_json::from_slice(raw).map_err(|_| "invalid JSON")?;
+        if action == "/api/cache-next" {
+            let skip = self
+                .runtime
+                .as_ref()
+                .and_then(|r| r.skip_save.as_ref())
+                .ok_or("cache persistence required")?;
+            let cold = if req == json!({"mode":"cold"}) {
+                true
+            } else if req == json!({"mode":"save"}) {
+                false
+            } else {
+                return Err(INVALID.into());
+            };
+            skip.store(cold, std::sync::atomic::Ordering::SeqCst);
+            return Ok(json!({"cache_next":req["mode"]}));
+        }
         if action == "/api/explain-active" && req.as_object().is_some_and(|obj| obj.len() == 2) {
             let running = self.runtime.as_ref().ok_or("run required")?;
             return crate::explain::predict(
@@ -382,6 +408,14 @@ impl Editor {
                     return Ok(json!({"mode":"editor"}));
                 };
                 let mut active = r.summary.clone();
+                if let Some(skip) = &r.skip_save {
+                    active["cache_next"] =
+                        json!(if skip.load(std::sync::atomic::Ordering::SeqCst) {
+                            "cold"
+                        } else {
+                            "save"
+                        });
+                }
                 active["uptime_seconds"] = json!(r.started.elapsed().as_secs());
                 return Ok(
                     json!({"mode":"run","active":active,"saved":self.saved,"revision":self.revision,

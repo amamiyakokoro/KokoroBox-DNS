@@ -2,6 +2,14 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["重啟快取",["Cache on restart","重启缓存"]],
+  ["這次正常停止時可略過寫入快照。現在的快取會繼續使用，服務不會重啟。",["Skip the next shutdown snapshot to start cold later. The live cache stays in use and the service keeps running.","这次正常停止时可跳过写入快照。当前缓存会继续使用，服务不会重启。"]],
+  ["下次冷啟動",["Start cold next time","下次冷启动"]],
+  ["恢復停止時儲存",["Re-enable saving on shutdown","恢复停止时保存"]],
+  ["本次已讀取快照",["Snapshot loaded at startup","本次已读取快照"]],
+  ["本次為冷啟動",["Started cold","本次为冷启动"]],
+  ["停止時不儲存快照",["Skip snapshot on shutdown","停止时不保存快照"]],
+  ["正常停止時儲存快照",["Save snapshot on clean shutdown","正常停止时保存快照"]],
   ["記錄快取分支",["Log cache decisions","记录缓存分支"]],
   ["需啟用查詢摘要並設定快取筆數。每次經過快取的查詢會多記一行，可能含轉址後的名稱。",["Requires query summaries and a positive cache size. Each routed lookup adds a log line that may include a redirected name.","需启用查询摘要并设置缓存条数。每次经过缓存的查询会多记一行，可能包含重定向后的名称。"]],
   ["快取",["Cache","缓存"]],

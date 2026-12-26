@@ -309,6 +309,8 @@ mkdir -m 700 runtime/cache
 ```
 
 - `--cache-dir` 只供 `run`，可搭配管理頁或 `--no-web`。代理覆寫仍須放最後。Web 草稿不能指定寫入路徑。停用時省略此選項，磁碟上的舊快照會保留。要確保冷啟動，可改用新的空目錄。
+- **本次強制冷啟動**　在 `run` 的 `--cache-dir DIR` 後加 `--cold-start`。舊快照通過檔案安全檢查後即消耗，不會載入。即使接著核心啟動失敗也不會復原。正常結束仍會寫入新的快照。適用於有管理介面或 `--no-web` 的實例。
+- **安排下次冷啟動**　已啟用持久化的受管實例可在 Web「運行狀態」按「下次冷啟動」，或用 `kokorobox-dns cache-next runtime/policy.web/session.json cold`。該次停止前可用 `save` 取消。只影響本程序正常停止時是否寫入快照，不會停止服務、清空現有記憶體或變更草稿。操作完成後再停止，請勿同時操作。下次啟動回到預設儲存。狀態欄位 `snapshot_loaded` 表示讀入有效快照，可能完全沒有剩餘有效記錄。`cache_next` 表示正常停止時計畫，不能保證寫檔成功。
 - 每條路由各有獨立快取。只保留未過期、沒有截斷且僅含同類 IN A 或 AAAA 答案的回覆。跳過 CNAME、額外區段、零 TTL、NXDOMAIN、NODATA、SERVFAIL 和其他類型。DDNS 繼續繞過快取並受 TTL 上限約束。運行中的負面快取仍由核心控制，v5.3.4 的 NXDOMAIN 可保留 30 秒，SERVFAIL 可保留 5 秒。AGH 與客戶端有各自的快取。
 - [MosDNS v5.3.4 的寫檔程式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/cache.go#L348-L364) 保留絕對期限，省略了 [格式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/dump.proto) 中的原始存入秒數。[命中處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/utils.go) 需要這個值。程式以到期秒數減去最短 TTL 還原，存取快照時均檢查期限，停機也扣時，秒級取整可能提早失效。保持 `lazy_cache_ttl: 0`。上游中斷時僅在有效期內命中，失效後走原分流和錯誤政策。
 - 目錄使用互斥鎖。啟動時消耗 `kokorobox-cache-v1`，在私人 `runtime-*` 目錄中產生核心設定副本及分路檔案。監督程序收到停止信號且核心正常結束後才以原子改名發布下一份快照。強制終止、寫檔失敗或遺失快照時須能冷啟動。每份快照最多 16 MiB，每條路由的壓縮檔與解壓資料各限 16 MiB，單一區塊上限 1 MiB。這些檢查不限制核心運行中暫存檔的成長。

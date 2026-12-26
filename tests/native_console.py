@@ -43,6 +43,18 @@ class Fixture:
         self.cmd = [self.cli, "run", self.source, self.config, self.core]
         subprocess.run([self.cli, "render", self.source, self.config], check=True, env=self.env, cwd=root)
 
+    def persistent_core(self):
+        # The persistent supervisor expects a clean exit and an empty dump is valid.
+        self.core.write_text("#!/bin/sh\ntrap 'exit 0' TERM\necho $$ > child.pid\nwhile :; do /bin/sleep 0.1; done\n")
+        policy=json.loads(self.source.read_text())
+        policy["resolution"]={"cache_entries":100}
+        self.source.write_text(json.dumps(policy))
+        self.config.unlink()
+        subprocess.run([self.cli,"render",self.source,self.config],check=True,env=self.env)
+        state=(self.root/"cache").resolve()
+        state.mkdir(mode=0o700)
+        return state
+
     @property
     def revision(self):
         return self.api("state")["revision"]
@@ -210,6 +222,28 @@ class Native(unittest.TestCase):
         self.assertFalse(f.session.exists())
         self.assertEqual(subprocess.run([*f.cmd, "--no-web"], cwd=f.root, env=f.env, timeout=4).returncode,9)
 
+    def test_next_snapshot_selection(self):
+        f=self.f
+        with f.running():
+            self.assertEqual(f.request("/api/cache-next",{"mode":"cold"})[0],400)
+        (f.root/"child.pid").unlink()
+        state=f.persistent_core()
+        for cold in (False,True):
+            with f.running("--cache-dir",state):
+                self.assertEqual(f.api("status")["active"]["snapshot_loaded"],cold)
+                for req in ({"mode":"clear"},{"mode":"cold","dir":"/"}):
+                    self.assertEqual(f.request("/api/cache-next",req)[0],400)
+                self.assertEqual(f.request("/api/cache-next",{"mode":"cold"},Origin=None)[0],403)
+                self.assertEqual(f.api("status")["active"]["cache_next"],"save")
+                out=json.loads(subprocess.check_output([f.cli,"cache-next",f.session,"cold"]))
+                self.assertEqual(out,dict(cache_next="cold"))
+                if not cold:
+                    f.api("cache-next",dict(mode="save"))
+                self.assertEqual(f.api("status")["active"]["cache_next"],"cold" if cold else "save")
+                self.assertEqual(f.revision,0)
+            self.assertEqual((state/"kokorobox-cache-v1").exists(),not cold)
+            (f.root/"child.pid").unlink()
+
     def test_cache_opt_in_and_abnormal_exit(self):
         f = self.f
         state = (f.root / "cache").resolve()
@@ -222,6 +256,8 @@ class Native(unittest.TestCase):
             self.assertFalse(f.session.exists())
             return result.stderr
 
+        self.assertIn(b"--cache-dir",reject("--cold-start"))
+        reject("--cold-start","--cold-start","--cache-dir",state)
         self.assertIn(b"cache_entries", reject("--cache-dir", state, "--no-web"))
         policy = json.loads(f.source.read_bytes())
         policy["resolution"] = {"cache_entries": 100}

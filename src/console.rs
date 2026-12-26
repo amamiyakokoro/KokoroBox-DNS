@@ -74,10 +74,15 @@ pub fn launch(
 ) -> Result<(), String> {
     let (mut port, mut dir, mut log, mut cache_dir) = (None, None, None, None);
     let mut no_web = false;
+    let mut cold_start = false;
     let mut args = options.iter();
     while let Some(flag) = args.next() {
         if flag == "--no-web" && dns.is_some() && !no_web {
             no_web = true;
+            continue;
+        }
+        if flag == "--cold-start" && dns.is_some() && !cold_start {
+            cold_start = true;
             continue;
         }
         let value = args.next().ok_or("missing option value")?;
@@ -101,6 +106,9 @@ pub fn launch(
             _ => return Err("invalid or duplicate web option".into()),
         }
     }
+    if cold_start && cache_dir.is_none() {
+        return Err("--cold-start requires --cache-dir".into());
+    }
     if no_web {
         if port.is_some() || dir.is_some() || log.is_some() {
             return Err("--no-web conflicts with web options".into());
@@ -110,7 +118,7 @@ pub fn launch(
         crate::verify_output(config, &verified)?;
         if let Some(dir) = cache_dir {
             signals()?;
-            let cache = crate::persistence::Cache::open(dir, core, &verified)
+            let cache = crate::persistence::Cache::open(dir, core, &verified, cold_start)
                 .map_err(|e| format!("cache: {e}"))?;
             return supervise(config, core, None, Some(cache));
         }
@@ -158,7 +166,7 @@ pub fn launch(
         return serve(web, None);
     };
     let cache = cache_dir
-        .map(|d| crate::persistence::Cache::open(d, core, &verified))
+        .map(|d| crate::persistence::Cache::open(d, core, &verified, cold_start))
         .transpose()
         .map_err(|e| format!("cache: {e}"))?;
     supervise(config, core, web, cache)
@@ -213,8 +221,14 @@ fn supervise(
         }
     }
     let mut child = command.spawn().map_err(|e| format!("exec MosDNS: {e}"))?;
+    let skip_save = Arc::new(AtomicBool::new(false));
     if let Some((_, site)) = &mut web {
-        site.started(child.id(), cache.is_some());
+        site.started(
+            child.id(),
+            cache
+                .as_ref()
+                .map(|state| (state.restored, skip_save.clone())),
+        );
     }
     let result = serve(web, Some(&mut child));
     if child.try_wait().ok().flatten().is_none() {
@@ -236,7 +250,10 @@ fn supervise(
         if !status.success() {
             return Err(format!("MosDNS exited: {status}"));
         }
-        if STOP.load(Ordering::Relaxed) && state.save().is_err() {
+        if STOP.load(Ordering::Relaxed)
+            && !skip_save.load(Ordering::SeqCst)
+            && state.save().is_err()
+        {
             eprintln!("could not save cache snapshot, next start will be cold");
         }
     }

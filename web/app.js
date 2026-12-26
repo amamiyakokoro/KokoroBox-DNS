@@ -297,6 +297,14 @@ async function loadStatus() {
     if (session !== generation || id !== statusSequence) return;
     const active = state.active;
     el("live_panel").hidden = el("explain_active").hidden = !active;
+    el("cache_plan").hidden = !active?.cache_persistence;
+    if (active?.cache_persistence) {
+      const cold = active.cache_next === "cold";
+      el("skip_snapshot").hidden = cold;
+      el("keep_snapshot").hidden = !cold;
+      el("cache_state").textContent = t(active.snapshot_loaded ? "本次已讀取快照" : "本次為冷啟動")
+        + " · " + t(cold ? "停止時不儲存快照" : "正常停止時儲存快照");
+    }
     if (!active) {
       out.textContent = t("獨立編輯器，沒有受管核心。");
       return;
@@ -314,6 +322,20 @@ async function loadStatus() {
   }
 }
 el("refresh_status").onclick = loadStatus;
+async function cacheNext(mode) {
+  const session = generation;
+  el("workspace").inert = true;
+  try {
+    await api("cache-next", {mode});
+    if (session === generation) await loadStatus();
+  } catch (e) {
+    if (session === generation) el("cache_state").textContent = e.message;
+  } finally {
+    if (session === generation) el("workspace").inert = false;
+  }
+}
+el("skip_snapshot").onclick = () => cacheNext("cold");
+el("keep_snapshot").onclick = () => cacheNext("save");
 function describeAnswer(result) {
   const lines = [result.transport.toUpperCase() + " · 127.0.0.1:" + result.listen_port +
     " · " + result.status + " (" + result.rcode + ") · " + (result.elapsed_us / 1000).toFixed(2) + " ms"];
@@ -379,7 +401,9 @@ function lock() {
   el("login").hidden = false;
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
-  el("live_panel").hidden = el("explain_active").hidden = true;
+  el("cache_plan").hidden = el("live_panel").hidden = el("explain_active").hidden = true;
+  el("keep_snapshot").hidden = true;
+  el("skip_snapshot").hidden = false;
   el("report").hidden = el("comparison").hidden = true;
   groupList.replaceChildren();
   refreshGroups("remote");
@@ -393,7 +417,7 @@ function lock() {
   }
   for (const panel of document.querySelectorAll("details")) panel.open = false;
   for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
-                    "top", "test_result", "active_result", "process_status", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
+                    "top", "test_result", "active_result", "process_status", "cache_state", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
   el("endpoint").textContent = t("本機管理");
   el("version").textContent = t("政策草稿");
   document.querySelectorAll("nav button")[0].onclick();

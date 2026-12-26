@@ -49,6 +49,7 @@ fn read_private(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub struct Cache {
+    pub restored: bool,
     lock: File,
     snapshot: PathBuf,
     binding: Sha256,
@@ -58,7 +59,7 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn open(dir: &Path, core: &Path, verified: &[u8]) -> io::Result<Self> {
+    pub fn open(dir: &Path, core: &Path, verified: &[u8], cold_start: bool) -> io::Result<Self> {
         let invalid = io::ErrorKind::InvalidData;
         let mut config: Value = serde_json::from_slice(verified)?;
         let plugins = config["plugins"].as_array_mut().ok_or(invalid)?;
@@ -115,6 +116,7 @@ impl Cache {
         fs::DirBuilder::new().mode(0o700).create(&work)?;
         let mut cache = Self {
             lock,
+            restored: false,
             snapshot: dir.join("kokorobox-cache-v1"),
             binding,
             config: work.join("runtime.json"),
@@ -127,7 +129,7 @@ impl Cache {
             cache.routes.push(path);
         }
         private_file(&cache.config, &serde_json::to_vec(&config)?)?;
-        cache.restore()?;
+        cache.restore(cold_start)?;
         Ok(cache)
     }
 
@@ -159,22 +161,30 @@ impl Cache {
         Ok(())
     }
 
-    fn restore(&self) -> io::Result<()> {
+    fn restore(&mut self, cold_start: bool) -> io::Result<()> {
         let data = match read_private(&self.snapshot) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return self.cold(),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => Vec::new(),
             Err(e) => return Err(e),
         };
-        let decoded = self.decode(&data, now()?);
+        // Still validate and consume the old snapshot on a forced cold start.
+        let decoded = if cold_start {
+            None
+        } else {
+            self.decode(&data, now()?)
+        };
         fs::remove_file(&self.snapshot)?;
         self.lock.sync_all()?;
         if let Some(routes) = decoded {
+            self.restored = true;
             for (path, bytes) in self.routes.iter().zip(routes) {
                 private_file(path, &bytes)?;
             }
         } else {
-            eprintln!("cache snapshot unusable or incompatible, starting cold");
+            if !cold_start {
+                eprintln!("cache snapshot unusable or incompatible, starting cold");
+            }
             return self.cold();
         }
         Ok(())
@@ -239,14 +249,14 @@ mod tests {
         let (root, core, dir) = setup();
         let link = root.0.join("link");
         symlink(&dir, &link).unwrap();
-        assert!(Cache::open(&link, &core, CONFIG).is_err());
+        assert!(Cache::open(&link, &core, CONFIG, false).is_err());
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(Cache::open(&dir, &core, CONFIG).is_err());
+        assert!(Cache::open(&dir, &core, CONFIG, false).is_err());
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(Cache::open(&dir, &core, br#"{"plugins":[]}"#).is_err());
-        let cache = Cache::open(&dir, &core, CONFIG).unwrap();
+        assert!(Cache::open(&dir, &core, br#"{"plugins":[]}"#, false).is_err());
+        let cache = Cache::open(&dir, &core, CONFIG, false).unwrap();
         assert_ne!(cache.routes[0], cache.routes[1]);
-        assert!(Cache::open(&dir, &core, CONFIG).is_err());
+        assert!(Cache::open(&dir, &core, CONFIG, false).is_err());
         let path = cache.snapshot.clone();
         cache.save().unwrap();
         let bytes = fs::read(&path).unwrap();
@@ -254,7 +264,7 @@ mod tests {
         assert!(cache.decode(&bytes, 1).is_none());
         drop(cache);
         fs::write(&core, b"other core").unwrap();
-        let cache = Cache::open(&dir, &core, CONFIG).unwrap();
+        let cache = Cache::open(&dir, &core, CONFIG, false).unwrap();
         assert!(cache.decode(&bytes, now().unwrap()).is_none());
         assert!(!path.exists());
         drop(cache); // abnormal shutdown, no save
@@ -265,16 +275,28 @@ mod tests {
             } else {
                 symlink(&core, &path).unwrap();
             }
-            assert!(Cache::open(&dir, &core, CONFIG).is_err());
+            assert!(Cache::open(&dir, &core, CONFIG, false).is_err());
+            assert!(Cache::open(&dir, &core, CONFIG, true).is_err());
             assert_eq!(fs::read(&path).unwrap(), b"other core");
             fs::remove_file(&path).unwrap();
         }
     }
 
     #[test]
+    fn cold_start_consumes_snapshot_once() {
+        let (_root, core, dir) = setup();
+        for (forced, expected) in [(false, false), (false, true), (true, false), (false, true)] {
+            let cache = Cache::open(&dir, &core, CONFIG, forced).unwrap();
+            assert_eq!(cache.restored, expected);
+            assert!(!cache.snapshot.exists());
+            cache.save().unwrap();
+        }
+    }
+
+    #[test]
     fn incomplete_route_never_publishes_partial_state() {
         let (_root, core, dir) = setup();
-        let cache = Cache::open(&dir, &core, CONFIG).unwrap();
+        let cache = Cache::open(&dir, &core, CONFIG, false).unwrap();
         fs::write(&cache.routes[1], b"partial").unwrap();
         assert!(cache.save().is_err());
         assert!(!cache.snapshot.exists());

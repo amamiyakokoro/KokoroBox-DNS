@@ -38,6 +38,8 @@ impl Language {
             ),
             "cache" => ("快取持久化失敗", "缓存持久化失败"),
             "cache_log requires query_log and cache_entries > 0" => ("請先啟用查詢摘要，並設定正數的快取筆數","请先启用查询摘要，并设置正数的缓存条数"),
+            "--cold-start requires --cache-dir" => ("--cold-start 需要 --cache-dir","--cold-start 需要 --cache-dir"),
+            "cache persistence required" => ("需要啟用快取持久化","需要启用缓存持久化"),
             "invalid DNS query" => ("請檢查查詢類型及傳輸協定","请检查查询类型和传输协议"),
             "DNS listener unavailable or timed out" => ("DNS 未回應或逾時","DNS 未响应或超时"),
             "invalid DNS reply" => ("DNS 回覆無效","DNS 响应无效"),

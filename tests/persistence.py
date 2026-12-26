@@ -38,14 +38,19 @@ def exercise(root, core, openssl):
         assert b"dump_file" not in config.read_bytes()
 
     @contextmanager
-    def session(web=False):
+    def session(web=False, cold=False, skip=False):
         flags = ["--cache-dir", state] + ([] if web else ["--no-web"])
+        if cold:
+            flags.append("--cold-start")
         with running(core, policy, config, env, subprocess.DEVNULL, flags) as proc:
             ready(proc, port)
             assert not snapshot.exists()
             assert (policy.with_suffix(".web") / "session.json").exists() == web
             yield
         assert proc.returncode == 0
+        if skip:
+            assert not list(state.iterdir())
+            return
         assert list(state.iterdir()) == [snapshot]
         assert snapshot.stat().st_mode & 0o777 == 0o600
 
@@ -101,6 +106,26 @@ def exercise(root, core, openssl):
         with session():
             aged = check(warm, a)
             assert 0 < aged < ttl
+        # Replacing the upstream value alone must not replace a live hit.
+        admin = policy.with_suffix(".web") / "session.json"
+        def command(*args):
+            return json.loads(subprocess.check_output([CLI, args[0], admin, *args[1:]]))
+        with session(web=True,skip=True):
+            assert command("status")["active"]["snapshot_loaded"]
+            assert command("cache-next","cold")=={"cache_next":"cold"}
+            check(warm,a,tcp=True)
+        with session(web=True):
+            assert not command("status")["active"]["snapshot_loaded"]
+            check(warm,new)
+            command("cache-next","cold")
+            command("cache-next","save")
+        server.records[warm,1]=(0,30,[a])
+        with session():
+            check(warm,new)
+        with session(cold=True):
+            check(warm,a)
+        server.records[warm,1]=(0,30,[new])
+        print("PASS: skip next snapshot, cancel, cold start, live entry unaffected",flush=True)
         snapshot.write_bytes(snapshot.read_bytes()[:-1])
         with session():
             check(warm, new)

@@ -567,7 +567,6 @@ def check_lock(tab, server, origin, peer):
 def live_lookup(tab, root):
     from native_console import Fixture
     from loopback import reply, question
-    import subprocess
     root.mkdir(mode=0o700)
     fixture = Fixture(root)
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
@@ -577,13 +576,18 @@ def live_lookup(tab, root):
         data = json.loads(fixture.source.read_text())
         data["listen_port"] = port
         fixture.source.write_text(json.dumps(data))
-        fixture.config.unlink()
-        subprocess.run([fixture.cli,"render",fixture.source,fixture.config],check=True)
-        with fixture.running():
+        cache=fixture.persistent_core()
+        with fixture.running("--cache-dir",cache):
             fixture.api("save",dict(settings={"listen_port":21554},revision=0))
             tab.go(fixture.origin + "/")
             login(tab,fixture)
             tab.click("[data-view=runtime]")
+            tab.click("#skip_snapshot")
+            tab.wait("document.getElementById('cache_state').textContent.includes('不儲存快照')")
+            assert fixture.api("status")["active"]["cache_next"]=="cold"
+            tab.click("#keep_snapshot")
+            tab.wait("document.getElementById('cache_state').textContent.includes('正常停止時儲存')")
+            assert fixture.api("status")["active"]["cache_next"]=="save"
             tab.fill("live_name","isolated.example")
             tab.click("#live_send")
             packet, peer = udp.recvfrom(512)
@@ -597,7 +601,7 @@ def live_lookup(tab, root):
             udp.sendto(reply(packet,"192.0.2.123"),peer)
             time.sleep(.1)
             assert not tab.text("live_result") and not tab.js("document.getElementById('live_name').value")
-            assert fixture.revision == 1
+            assert fixture.revision == 1 and not tab.text("cache_state")
     print("PASS live query targets startup port and late answers cannot repopulate locked UI")
 
 

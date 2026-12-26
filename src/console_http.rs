@@ -32,7 +32,11 @@ impl Site {
         }
     }
 
-    pub fn started(&mut self, pid: u32, persistence: bool) {
+    pub fn started(
+        &mut self,
+        pid: u32,
+        persistence: Option<(bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    ) {
         self.editor
             .get_mut()
             .expect("site has not served any requests")

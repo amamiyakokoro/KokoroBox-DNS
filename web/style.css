@@ -24,7 +24,7 @@ section{padding:26px 0}h1{font-size:29px;letter-spacing:-.035em;margin-bottom:24
 .group-actions{display:flex;gap:8px;flex-wrap:wrap}.group-actions button{font-size:14px;padding:6px 10px}
 #set_status{white-space:pre-wrap;margin-bottom:12px}
 #groups,#route_test,#set_import{margin-bottom:18px}#add_group{margin-top:14px}
-#active_result:not(:empty){border-top:1px solid var(--line);padding-top:10px;margin-top:10px}#route_test button{margin:12px 0}#live_send{margin:14px 0}#live_result{font-family:monospace}#test_result,#active_result,#process_status,#live_result{white-space:pre-line;line-height:1.65}
+#active_result:not(:empty){border-top:1px solid var(--line);padding-top:10px;margin-top:10px}#route_test button{margin:12px 0}#skip_snapshot,#keep_snapshot,#live_send{margin:14px 0}#live_result{font-family:monospace}#test_result,#active_result,#process_status,#live_result{white-space:pre-line;line-height:1.65}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 34px}.fields textarea,.fields input{min-width:0}
 .columns{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(230px,1fr);gap:46px}
 aside{padding-left:30px;border-left:1px solid var(--line)}aside .switch{margin:25px 0}
