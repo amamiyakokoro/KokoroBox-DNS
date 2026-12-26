@@ -77,6 +77,31 @@ mkdir -m 700 runtime
 - 所有入口共用同一政策。依 [RFC 6761 §6.3](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.3)，`localhost` 和其子網域保留給本地解析，A 回應 `127.0.0.1`，AAAA 回應 `::1`，不送往上游。政策清單不接受覆蓋這個後綴。
 - 直接連入這些入口會繞過 AdGuard Home 的過濾和客戶端統計。需要這些功能時，仍由 AGH 接收用戶端查詢。加密入口不會改變 `local`、`remote`、`remote_path` 的上游選擇。沒有用戶端憑證認證、憑證申請或自動續期。DoQ 只支援客戶端入口，上游仍限 DoH／DoT。
 
+## KokoroBox CLI 快捷代理
+
+在 Linux 以一般使用者執行。CLI 的 Mihomo 在 IPv4 回環提供 HTTP／SOCKS 混合代理，預設值 7890 可以改變。使用 [CLI 的一般使用者狀態介面](https://github.com/amamiyakokoro/KokoroBox-CLI/blob/dev/docs/shell.md) 時，DNS 不需讀取控制器密鑰或匯入 shell 變數。
+
+```sh
+bin=./target/debug/kokorobox-dns
+policy=runtime/policy.json
+
+# on 從本次 CLI 狀態讀取實際埠
+kokorobox status --json | "$bin" render "$policy" runtime/via-cli.json --proxy on
+kokorobox status --json | "$bin" check "$policy" runtime/via-cli.json --proxy on
+kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/path/to/trusted/mosdns --proxy on
+
+# 明確指定已核實的回環代理，7890 僅供示例
+"$bin" render "$policy" runtime/manual.json --proxy 127.0.0.1:7890
+
+# 明確關閉代理，境外仍使用加密 DNS
+"$bin" render "$policy" runtime/direct.json --proxy off
+```
+
+- 三個命令均支援此參數。未指定時使用政策的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列。
+- 使用相同選項產生、檢查和啟動。設定不同時拒絕啟動，請另存新檔。沒有背景自動切換或重載。若需持久保存位址，修改政策的 `remote_path` 。
+- `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
+- 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 主機名。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
+
 ## 啟動自己核實的核心
 
 以官方 [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) 的插件及命令介面為參照。需要含 [標準插件](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/enabled_plugins.go) 的核心。使用前自行核實來源、版本、架構及完整性。工具不搜尋 PATH、不驗證二進位簽章或版本，也不會替你取得核心。
@@ -119,6 +144,7 @@ Rust 測試檢查產生的插件、路由與拒絕條件。預設 Python 測試�
 
 ```sh
 python3 -B tests/loopback.py --core /absolute/path/to/mosdns --openssl /absolute/path/to/openssl --untrusted-ca --client-tls
+python3 -B tests/proxy.py --core /absolute/path/to/mosdns --openssl /absolute/path/to/openssl
 ```
 
 ## 授權

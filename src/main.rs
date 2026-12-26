@@ -1,7 +1,8 @@
 mod client_tls;
 mod policy;
+mod proxy;
 
-use policy::Policy;
+use policy::{Policy, RemotePath};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -16,12 +17,19 @@ const USAGE: &str = "kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns
 
+Append --proxy on|off|IP:PORT to override the remote route only.
+on reads kokorobox status --json from stdin. off selects direct TLS.
+Use the same override when rendering, checking and running.
+
 render creates a new file. check is offline. run checks both files, then
 replaces this process with the explicitly supplied MosDNS v5 executable.";
 
-fn compile(policy: &str) -> Result<Vec<u8>, String> {
+fn compile(policy: &str, via: Option<RemotePath>) -> Result<Vec<u8>, String> {
     let bytes = fs::read(policy).map_err(|e| format!("read policy: {e}"))?;
-    let policy: Policy = serde_json::from_slice(&bytes).map_err(|e| format!("policy: {e}"))?;
+    let mut policy: Policy = serde_json::from_slice(&bytes).map_err(|e| format!("policy: {e}"))?;
+    if let Some(path) = via {
+        policy.remote_path = path;
+    }
     let output = policy.compile()?;
     if let Some(tls) = &policy.client_tls {
         tls.check_files()?;
@@ -41,8 +49,8 @@ fn config_path(path: &str) -> Result<&Path, String> {
     }
 }
 
-fn verify(policy: &str, config: &str) -> Result<(), String> {
-    let expected = compile(policy)?;
+fn verify(policy: &str, config: &str, via: Option<RemotePath>) -> Result<(), String> {
+    let expected = compile(policy, via)?;
     let path = config_path(config)?;
     let meta = path
         .symlink_metadata()
@@ -59,8 +67,8 @@ fn verify(policy: &str, config: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn render(policy: &str, config: &str) -> Result<(), String> {
-    let bytes = compile(policy)?;
+fn render(policy: &str, config: &str, via: Option<RemotePath>) -> Result<(), String> {
+    let bytes = compile(policy, via)?;
     let file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -76,19 +84,23 @@ fn write_config(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn execute(args: &[String]) -> Result<(), String> {
+    let (args, via) = match args {
+        [rest @ .., flag, value] if flag == "--proxy" => (rest, Some(proxy::parse(value)?)),
+        _ => (args, None),
+    };
     match args {
         [flag] if flag == "--help" || flag == "-h" => println!("{USAGE}"),
         [cmd, policy] if cmd == "check" => {
-            compile(policy)?;
+            compile(policy, via)?;
             println!("OK: policy (offline)");
         }
         [cmd, policy, config] if cmd == "check" => {
-            verify(policy, config)?;
+            verify(policy, config, via)?;
             println!("OK: policy and generated config match (offline)");
         }
-        [cmd, policy, config] if cmd == "render" => render(policy, config)?,
+        [cmd, policy, config] if cmd == "render" => render(policy, config, via)?,
         [cmd, policy, config, core] if cmd == "run" => {
-            verify(policy, config)?;
+            verify(policy, config, via)?;
             let core = Path::new(core);
             if !core.is_absolute() || !core.is_file() {
                 return Err("supply an absolute path to a trusted MosDNS v5 executable".into());
