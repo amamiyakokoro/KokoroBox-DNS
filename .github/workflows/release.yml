@@ -72,7 +72,7 @@ jobs:
             -w /probe "$ROCKY" /bin/bash -ec '
               source /etc/os-release
               [[ "$ID" == rocky && "$VERSION_ID" == 8.10 ]] || exit 1
-              [[ "$(./kokorobox-dns --version)" == "kokorobox-dns ${1#v}" ]] || exit 1
+              [[ "$(./kokorobox-dns --version)" == "kokorobox-dns $1" ]] || exit 1
               ./kokorobox-dns render rocky-smoke.json /tmp/mosdns.json
               ./kokorobox-dns check rocky-smoke.json /tmp/mosdns.json
               ./kokorobox-dns explain rocky-smoke.json probe.home.arpa A
@@ -124,7 +124,7 @@ jobs:
           DIGEST: ${{ needs.build.outputs.sha256 }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]] || exit 1
+          [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]] || exit 1
           archive="kokorobox-dns-$TAG-linux-x86_64-musl.tar.gz"
           cd dist
           [[ "$(cat SHA256SUMS)" == "$DIGEST  $archive" ]] || exit 1

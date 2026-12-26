@@ -35,8 +35,8 @@ def digest(path):
 
 
 def package(binary, directory, version, commit, compiler):
-    tag = "v" + version
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+    tag = version
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("invalid version or commit")
     pins = verify_cores.load()
     name = ASSET.format(tag=tag)
@@ -88,7 +88,7 @@ def main():
         raise ValueError("version mismatch")
     checksum = package(binary, ROOT / "dist", version, commit, output("rustc", "--version"))
     with open(os.environ["GITHUB_OUTPUT"], "a") as result:
-        result.write(f"tag=v{version}\nsha256={checksum}\n")
+        result.write(f"tag={version}\nsha256={checksum}\n")
 
 
 if __name__ == "__main__":

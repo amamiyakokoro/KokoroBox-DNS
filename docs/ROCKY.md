@@ -11,7 +11,7 @@ set -eu
 umask 077
 test "$(uname -sm)" = "Linux x86_64"
 test "$(id -u)" != 0
-name=kokorobox-dns-v0.1.0-linux-x86_64-musl
+name=kokorobox-dns-0.1.1-linux-x86_64-musl
 : "${EXPECTED_SHA256:?set the independently checked archive SHA-256}"
 : "${EXPECTED_COMMIT:?set the reviewed full commit SHA}"
 [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -29,9 +29,9 @@ cd "$name"
 sha256sum --check --strict SHA256SUMS
 cat BUILDINFO
 grep -Fx "commit=$EXPECTED_COMMIT" BUILDINFO
-grep -Fx "tag=v0.1.0" BUILDINFO
+grep -Fx "tag=0.1.1" BUILDINFO
 grep -Fx "target=x86_64-unknown-linux-musl" BUILDINFO
-test "$(./kokorobox-dns --version)" = "kokorobox-dns 0.1.0"
+test "$(./kokorobox-dns --version)" = "kokorobox-dns 0.1.1"
 ```
 
 Files are `kokorobox-dns`, `BUILDINFO`, `LICENSE`, `cores.lock.json`, `verify_cores.py`, `rocky-smoke.json`, `ROCKY.md` and `SHA256SUMS`. The matching source is the reviewed commit of [KokoroBox-DNS](https://github.com/amamiyakokoro/KokoroBox-DNS).

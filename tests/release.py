@@ -7,6 +7,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packaging"))
@@ -26,6 +27,20 @@ def workflow():
 
 
 class Release(unittest.TestCase):
+    def test_actions_output_matches_literal_cargo_version(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            output = Path(tmp) / "outputs"
+            sha = "a" * 40
+            metadata = json.dumps({"target_directory":tmp,
+                                   "packages":[{"name":release.NAME,"version":"0.1.1"}]})
+            replies = [sha, metadata, HEADERS, "kokorobox-dns 0.1.1", "rustc fixture"]
+            with (patch.dict(release.os.environ, GITHUB_SHA=sha, GITHUB_OUTPUT=str(output)),
+                  patch.object(release, "output", side_effect=replies),
+                  patch.object(release, "package", return_value="b"*64) as package):
+                release.main()
+            self.assertEqual(package.call_args.args[2:4], ("0.1.1", sha))
+            self.assertEqual(output.read_text(), "tag=0.1.1\nsha256=" + "b"*64 + "\n")
+
     def test_elf_gate(self):
         release.check_elf(HEADERS)
         for bad in ("", HEADERS.replace("ELF64", "ELF32"), HEADERS.replace("LOAD", "NOTE"),
@@ -41,14 +56,14 @@ class Release(unittest.TestCase):
             binary = base / "mock"
             binary.write_bytes(b"synthetic test payload")
             out = base / "dist"
-            for tag, commit in [("../bad", "a"*40), ("0.1.0", "abc")]:
+            for tag, commit in [("../bad", "a"*40), ("v0.1.1", "a"*40), ("0.1.1", "abc")]:
                 with self.assertRaises(ValueError):
                     release.package(binary, out, tag, commit, "fixture")
-            digest = release.package(binary, out, "0.1.0", "a"*40, "fixture")
+            digest = release.package(binary, out, "0.1.1", "a"*40, "fixture")
             copy = base / "other-name"
             copy.write_bytes(binary.read_bytes())
-            self.assertEqual(release.package(copy, base/"repeat", "0.1.0", "a"*40, "fixture"),digest)
-            name = "kokorobox-dns-v0.1.0-linux-x86_64-musl"
+            self.assertEqual(release.package(copy, base/"repeat", "0.1.1", "a"*40, "fixture"),digest)
+            name = "kokorobox-dns-0.1.1-linux-x86_64-musl"
             archive = out / (name + ".tar.gz")
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
             self.assertEqual((out / "SHA256SUMS").read_text(), f"{digest}  {archive.name}\n")
@@ -61,6 +76,7 @@ class Release(unittest.TestCase):
                 def read(key):
                     return tar.extractfile(name + "/" + key).read()
                 self.assertEqual(read("kokorobox-dns"), binary.read_bytes())
+                self.assertEqual(read("BUILDINFO").splitlines()[0], b"tag=0.1.1")
                 self.assertIn(b"commit=" + b"a"*40, read("BUILDINFO"))
                 self.assertIn(b"mosdns=external-v5.3.4", read("BUILDINFO"))
                 self.assertIn(b"adguardhome=optional-external-v1.0.3", read("BUILDINFO"))
@@ -128,7 +144,7 @@ class Release(unittest.TestCase):
         mock = """
 gh() {
   case "$1 $2" in
-    "api repos/test/repo/git/ref/tags/v0.1.0") echo "$REF" ;;
+    "api repos/test/repo/git/ref/tags/0.1.1") echo "$REF" ;;
     "api repos/test/repo/git/tags/$REF") echo "$PEELED" ;;
     "release create") echo DRAFT ;;
     *) return 1 ;;
@@ -138,13 +154,13 @@ gh() {
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
             directory = Path(tmp) / "dist"
             directory.mkdir()
-            archive = directory / "kokorobox-dns-v0.1.0-linux-x86_64-musl.tar.gz"
+            archive = directory / "kokorobox-dns-0.1.1-linux-x86_64-musl.tar.gz"
             archive.write_bytes(b"fixture")
             checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
             (directory / "SHA256SUMS").write_text(f"{checksum}  {archive.name}\n")
             sha = "a" * 40
             env = dict(PATH="/usr/bin:/bin:/sbin", GITHUB_REF="refs/heads/main", GITHUB_SHA=sha,
-                       DRAFT="false", UPSTREAMS="false", EXPECTED=sha, TAG="v0.1.0", DIGEST=checksum, GITHUB_REPOSITORY="test/repo",
+                       DRAFT="false", UPSTREAMS="false", EXPECTED=sha, TAG="0.1.1", DIGEST=checksum, GITHUB_REPOSITORY="test/repo",
                        REF=sha, PEELED="b"*40)
             def run(script, ok, **overrides):
                 result = subprocess.run(["/bin/bash", "--noprofile", "--norc"], input=mock + script,
@@ -159,7 +175,8 @@ gh() {
             run(draft, True)
             run(draft, True, REF="c"*40, PEELED=sha)
             run(draft, False, REF="c"*40)
-            run(draft, False, TAG="v0.1.0/../x")
+            run(draft, False, TAG="0.1.1/../x")
+            run(draft, False, TAG="v0.1.1")
             run(draft, False, DIGEST="0"*64)
             archive.write_bytes(b"changed")
             run(draft, False)
