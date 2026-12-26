@@ -1,0 +1,282 @@
+//! A snapshot is consumed once. A crash leaves no published state to replay.
+mod dump;
+
+use crate::console::{private_file, random};
+use prost::Message;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io,
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt},
+        io::AsRawFd,
+    },
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Message)]
+struct Snapshot {
+    #[prost(int64, tag = "1")]
+    saved: i64,
+    // Order is fixed by the exact verified configuration in the checksum.
+    #[prost(bytes, repeated, tag = "2")]
+    routes: Vec<Vec<u8>>,
+}
+
+fn now() -> io::Result<i64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs() as i64)
+}
+
+fn read_private(path: &Path) -> io::Result<Vec<u8>> {
+    let meta = path.symlink_metadata()?;
+    // SAFETY: geteuid takes no arguments.
+    if !meta.is_file()
+        || meta.mode() & 0o077 != 0
+        || meta.nlink() != 1
+        || meta.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(io::Error::other("unsafe cache file"));
+    }
+    if meta.len() > dump::LIMIT as u64 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    fs::read(path)
+}
+
+pub struct Cache {
+    lock: File,
+    snapshot: PathBuf,
+    binding: Sha256,
+    work: PathBuf,
+    pub config: PathBuf,
+    routes: Vec<PathBuf>,
+}
+
+impl Cache {
+    pub fn open(dir: &Path, core: &Path, verified: &[u8]) -> io::Result<Self> {
+        let invalid = io::ErrorKind::InvalidData;
+        let mut config: Value = serde_json::from_slice(verified)?;
+        let plugins = config["plugins"].as_array_mut().ok_or(invalid)?;
+        if !plugins.iter().any(|p| p["type"] == "cache") {
+            return Err(io::Error::other(
+                "--cache-dir requires resolution.cache_entries > 0",
+            ));
+        }
+        let meta = dir.symlink_metadata()?;
+        // SAFETY: geteuid takes no arguments.
+        if !dir.is_absolute()
+            || dir.canonicalize()? != dir
+            || !meta.is_dir()
+            || meta.mode() & 0o777 != 0o700
+            || meta.uid() != unsafe { libc::geteuid() }
+        {
+            return Err(io::Error::other(
+                "expected absolute private cache directory (0700)",
+            ));
+        }
+        // No untrusted ancestor may swap the directory below us.
+        for parent in dir.ancestors().skip(1) {
+            let m = parent.symlink_metadata()?;
+            if (m.uid() != 0 && m.uid() != meta.uid())
+                || (m.mode() & 0o022 != 0 && m.mode() & 0o1000 == 0)
+            {
+                return Err(io::Error::other("unsafe cache directory ancestor"));
+            }
+        }
+        let lock = File::open(dir)?;
+        // SAFETY: the descriptor stays open for the entire child lifetime.
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(io::Error::other("cannot lock cache directory"));
+        }
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            let name = item.file_name();
+            if name != "kokorobox-cache-v1"
+                && !name
+                    .to_string_lossy()
+                    .strip_prefix("runtime-")
+                    .is_some_and(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(io::Error::other("use a dedicated cache directory"));
+            }
+        }
+        let mut core_hash = Sha256::new();
+        io::copy(&mut File::open(core)?, &mut core_hash)?;
+        let binding = Sha256::new()
+            .chain_update(b"kokorobox-v1")
+            .chain_update(core_hash.finalize())
+            .chain_update(Sha256::digest(verified));
+        let work = dir.join(format!("runtime-{}", random()?));
+        fs::DirBuilder::new().mode(0o700).create(&work)?;
+        let mut cache = Self {
+            lock,
+            snapshot: dir.join("kokorobox-cache-v1"),
+            binding,
+            config: work.join("runtime.json"),
+            work,
+            routes: Vec::new(),
+        };
+        for p in plugins.iter_mut().filter(|p| p["type"] == "cache") {
+            let path = cache.work.join(format!("route-{}.gz", cache.routes.len()));
+            p["args"]["dump_file"] = json!(path.to_str().ok_or(invalid)?);
+            cache.routes.push(path);
+        }
+        private_file(&cache.config, &serde_json::to_vec(&config)?)?;
+        cache.restore()?;
+        Ok(cache)
+    }
+
+    fn checksum(&self, data: &[u8]) -> [u8; 32] {
+        self.binding.clone().chain_update(data).finalize().into()
+    }
+
+    fn decode(&self, bytes: &[u8], clock: i64) -> Option<Vec<Vec<u8>>> {
+        let (digest, data) = bytes.split_at_checked(32)?;
+        if self.checksum(data) != digest {
+            return None;
+        }
+        let snap = Snapshot::decode(data).ok()?;
+        if snap.saved <= 0 || snap.saved > clock || snap.routes.len() != self.routes.len() {
+            return None;
+        }
+        snap.routes
+            .iter()
+            .map(|v| dump::fresh(v, clock).ok())
+            .collect()
+    }
+
+    // MosDNS logs a missing dump as an error even on first launch.
+    fn cold(&self) -> io::Result<()> {
+        let empty = dump::empty()?;
+        for path in &self.routes {
+            private_file(path, &empty)?;
+        }
+        Ok(())
+    }
+
+    fn restore(&self) -> io::Result<()> {
+        let data = match read_private(&self.snapshot) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return self.cold(),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let decoded = self.decode(&data, now()?);
+        fs::remove_file(&self.snapshot)?;
+        self.lock.sync_all()?;
+        if let Some(routes) = decoded {
+            for (path, bytes) in self.routes.iter().zip(routes) {
+                private_file(path, &bytes)?;
+            }
+        } else {
+            eprintln!("cache snapshot unusable or incompatible, starting cold");
+            return self.cold();
+        }
+        Ok(())
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        let mut snapshot = Snapshot {
+            saved: now()?,
+            routes: Vec::new(),
+        };
+        for path in &self.routes {
+            snapshot
+                .routes
+                .push(dump::fresh(&read_private(path)?, snapshot.saved)?);
+            if snapshot.encoded_len() + 32 > dump::LIMIT {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        let bytes = snapshot.encode_to_vec();
+        let tmp = self.work.join("next");
+        private_file(&tmp, &[self.checksum(&bytes).as_slice(), &bytes].concat())?;
+        fs::rename(tmp, &self.snapshot)?;
+        self.lock.sync_all()
+    }
+}
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        if fs::remove_dir_all(&self.work).is_err() {
+            eprintln!("could not clean private cache runtime directory");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+    fn setup() -> (Temp, PathBuf, PathBuf) {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(random().unwrap());
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let core = root.join("core");
+        let dir = root.join("state");
+        private_file(&core, b"fixture").unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        (Temp(root), core, dir)
+    }
+    const CONFIG: &[u8] = br#"{"plugins":[{"type":"cache","args":{}},{"type":"cache","args":{}}]}"#;
+
+    #[test]
+    fn safe_paths_lock_and_consumption() {
+        let (root, core, dir) = setup();
+        let link = root.0.join("link");
+        symlink(&dir, &link).unwrap();
+        assert!(Cache::open(&link, &core, CONFIG).is_err());
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Cache::open(&dir, &core, CONFIG).is_err());
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(Cache::open(&dir, &core, br#"{"plugins":[]}"#).is_err());
+        let cache = Cache::open(&dir, &core, CONFIG).unwrap();
+        assert_ne!(cache.routes[0], cache.routes[1]);
+        assert!(Cache::open(&dir, &core, CONFIG).is_err());
+        let path = cache.snapshot.clone();
+        cache.save().unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert!(cache.decode(&bytes, now().unwrap()).is_some());
+        assert!(cache.decode(&bytes, 1).is_none());
+        drop(cache);
+        fs::write(&core, b"other core").unwrap();
+        let cache = Cache::open(&dir, &core, CONFIG).unwrap();
+        assert!(cache.decode(&bytes, now().unwrap()).is_none());
+        assert!(!path.exists());
+        drop(cache); // abnormal shutdown, no save
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        for hard in [true, false] {
+            if hard {
+                fs::hard_link(&core, &path).unwrap();
+            } else {
+                symlink(&core, &path).unwrap();
+            }
+            assert!(Cache::open(&dir, &core, CONFIG).is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"other core");
+            fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn incomplete_route_never_publishes_partial_state() {
+        let (_root, core, dir) = setup();
+        let cache = Cache::open(&dir, &core, CONFIG).unwrap();
+        fs::write(&cache.routes[1], b"partial").unwrap();
+        assert!(cache.save().is_err());
+        assert!(!cache.snapshot.exists());
+    }
+}

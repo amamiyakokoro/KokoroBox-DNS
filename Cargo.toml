@@ -7,6 +7,8 @@ license = "GPL-3.0-only"
 publish = false
 
 [dependencies]
+flate2 = "1"
+prost = "0.14"
 libc = "0.2"
 regex = { version = "1", default-features = false, features = ["std"] }
 sha2 = "0.10"

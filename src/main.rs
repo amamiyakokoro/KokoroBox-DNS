@@ -7,6 +7,7 @@ mod editor;
 mod explain;
 mod filter;
 mod networks;
+mod persistence;
 mod policy;
 mod proxy;
 mod records;
@@ -29,7 +30,7 @@ kokorobox-dns doctor POLICY.json [--wait SECONDS]
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns web POLICY.json [--web-port PORT] [--web-dir DIR] [--web-log FILE]
-kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS]";
+kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS] [--cache-dir DIR]";
 
 fn help(lang: Language) -> String {
     let text = match lang {
@@ -39,7 +40,8 @@ doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopb
 --wait retries startup connection refusals and timeouts for 1 to 60 seconds.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
-web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web runs only MosDNS.
+web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web disables the console.
+run --cache-dir DIR opts into positive cache snapshots in a private absolute directory (0700).
 
 For check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
 on reads kokorobox status --json from stdin. off selects direct TLS.
@@ -51,6 +53,7 @@ doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
+run 可用 --cache-dir DIR 將正向快取儲存到私人目錄（絕對路徑，0700）。
 
 check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，只覆寫境外路徑。
 on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
@@ -62,6 +65,7 @@ doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost �
 --wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
+run 可用 --cache-dir DIR 将正向缓存保存到私有目录（绝对路径，0700）。
 
 check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，仅覆盖境外路径。
 on 从标准输入读取 kokorobox status --json。off 使用 TLS 直连。
@@ -105,10 +109,10 @@ fn config_path(path: &str) -> Result<&Path, String> {
 }
 
 fn verify(policy: &str, config: &str, via: Option<RemotePath>) -> Result<(), String> {
-    verify_output(config, compile(policy, via)?)
+    verify_output(config, &compile(policy, via)?)
 }
 
-fn verify_output(config: &str, expected: Vec<u8>) -> Result<(), String> {
+fn verify_output(config: &str, expected: &[u8]) -> Result<(), String> {
     let path = config_path(config)?;
     let meta = path
         .symlink_metadata()

@@ -48,7 +48,7 @@ cargo vendor --locked --offline --quiet "$stage/vendor" >/dev/null
 
 # Stream an allowlist into tmpfs. No source directory, Docker socket or
 # host trust store is mounted. All child processes share an isolated loopback.
-COPYFILE_DISABLE=1 tar --no-xattrs -cf - Cargo.toml Cargo.lock src/*.rs \
+COPYFILE_DISABLE=1 tar --no-xattrs -cf - Cargo.toml Cargo.lock src/*.rs src/persistence/*.rs \
   examples/*.json examples/*.txt packaging/rocky-smoke.json web/server.py web/*.js web/*.css web/*.html web/icon.png tools/query_metrics.py packaging/systemd/kokorobox-dns@.service \
   tests/*.py tests/cli.rs -C "$stage" "${artifacts[@]}" |
   docker run -i --rm --pull=never --network=none --read-only --user=65534:65534 \

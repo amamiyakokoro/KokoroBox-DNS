@@ -36,6 +36,7 @@ impl Language {
                 "請指定 en、zh-Hant 或 zh-Hans",
                 "请指定 en、zh-Hant 或 zh-Hans",
             ),
+            "cache" => ("快取持久化失敗", "缓存持久化失败"),
             "read policy" => ("無法讀取政策", "无法读取策略"),
             "inspect config" => ("無法檢查設定檔", "无法检查配置文件"),
             "read config" => ("無法讀取設定檔", "无法读取配置文件"),

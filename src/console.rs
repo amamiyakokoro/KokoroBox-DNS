@@ -72,21 +72,19 @@ pub fn launch(
     via: Option<RemotePath>,
     options: &[String],
 ) -> Result<(), String> {
-    if let Some((config, core)) = dns {
-        if options == ["--no-web"] {
-            crate::verify(policy, config, via)?;
-            return Err(format!(
-                "exec MosDNS: {}",
-                Command::new(core).args(["start", "-c", config]).exec()
-            ));
+    let (mut port, mut dir, mut log, mut cache_dir) = (None, None, None, None);
+    let mut no_web = false;
+    let mut args = options.iter();
+    while let Some(flag) = args.next() {
+        if flag == "--no-web" && dns.is_some() && !no_web {
+            no_web = true;
+            continue;
         }
-    }
-    let (mut port, mut dir, mut log) = (None, None, None);
-    for pair in options.chunks(2) {
-        let [flag, value] = pair else {
-            return Err("missing web option value".into());
-        };
+        let value = args.next().ok_or("missing option value")?;
         match flag.as_str() {
+            "--cache-dir" if dns.is_some() && cache_dir.is_none() => {
+                cache_dir = Some(Path::new(value))
+            }
             "--web-port" if port.is_none() => {
                 port = Some(
                     value
@@ -103,12 +101,30 @@ pub fn launch(
             _ => return Err("invalid or duplicate web option".into()),
         }
     }
+    if no_web {
+        if port.is_some() || dir.is_some() || log.is_some() {
+            return Err("--no-web conflicts with web options".into());
+        }
+        let (config, core) = dns.ok_or("expected run")?;
+        let verified = crate::compile(policy, via)?;
+        crate::verify_output(config, &verified)?;
+        if let Some(dir) = cache_dir {
+            signals()?;
+            let cache = crate::persistence::Cache::open(dir, core, &verified)
+                .map_err(|e| format!("cache: {e}"))?;
+            return supervise(config, core, None, Some(cache));
+        }
+        return Err(format!(
+            "exec MosDNS: {}",
+            Command::new(core).args(["start", "-c", config]).exec()
+        ));
+    }
     let dir = dir.unwrap_or_else(|| Path::new(policy).with_extension("web"));
     let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0)))
         .map_err(|e| format!("web bind failed: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let editor = Editor::open(
+    let (editor, verified) = Editor::open(
         policy,
         via,
         dir.clone(),
@@ -120,12 +136,7 @@ pub fn launch(
     let token = random().map_err(|e| e.to_string())?;
     let session_path = dir.join("session.json");
     let url = format!("http://{addr}/");
-    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-        // SAFETY: the handler only sets a lock-free atomic flag.
-        if unsafe { libc::signal(sig, stop as *const () as libc::sighandler_t) } == libc::SIG_ERR {
-            return Err("cannot register termination handler".into());
-        }
-    }
+    signals()?;
     private_file(
         &session_path,
         json!({"url":url,"token":token}).to_string().as_bytes(),
@@ -142,11 +153,49 @@ pub fn launch(
         );
     }
     let site = console_http::Site::new(editor, addr, token);
+    let web = Some((listener, site));
     let Some((config, core)) = dns else {
-        return serve(&listener, None, site);
+        return serve(web, None);
     };
+    let cache = cache_dir
+        .map(|d| crate::persistence::Cache::open(d, core, &verified))
+        .transpose()
+        .map_err(|e| format!("cache: {e}"))?;
+    supervise(config, core, web, cache)
+}
+
+type Web = (TcpListener, console_http::Site);
+
+fn signals() -> Result<(), String> {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only sets a lock-free atomic flag.
+        if unsafe { libc::signal(sig, stop as *const () as libc::sighandler_t) } == libc::SIG_ERR {
+            return Err("cannot register termination handler".into());
+        }
+    }
+    Ok(())
+}
+
+fn supervise(
+    config: &str,
+    core: &Path,
+    web: Option<Web>,
+    cache: Option<crate::persistence::Cache>,
+) -> Result<(), String> {
     let mut command = Command::new(core);
-    command.args(["start", "-c", config]);
+    command.args(["start", "-c"]);
+    if let Some(state) = &cache {
+        command.arg(&state.config);
+        // SAFETY: umask is async-signal-safe and affects only this child.
+        unsafe {
+            command.pre_exec(|| {
+                libc::umask(0o077);
+                Ok(())
+            });
+        }
+    } else {
+        command.arg(config);
+    }
     #[cfg(target_os = "linux")]
     {
         let parent = std::process::id();
@@ -164,29 +213,35 @@ pub fn launch(
         }
     }
     let mut child = command.spawn().map_err(|e| format!("exec MosDNS: {e}"))?;
-    let result = serve(&listener, Some(&mut child), site);
-    drop(listener);
+    let result = serve(web, Some(&mut child));
     if child.try_wait().ok().flatten().is_none() {
         // SAFETY: this is our own unreaped child, never a PID from a request.
         unsafe {
             libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(if cache.is_some() { 8 } else { 2 });
         while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
             thread::sleep(Duration::from_millis(25));
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        if matches!(child.try_wait(), Ok(None)) {
+            let _ = child.kill();
+        }
     }
-    result
+    let status = child.wait().map_err(|e| e.to_string())?;
+    result?;
+    if let Some(state) = cache {
+        if !status.success() {
+            return Err(format!("MosDNS exited: {status}"));
+        }
+        if STOP.load(Ordering::Relaxed) && state.save().is_err() {
+            eprintln!("could not save cache snapshot, next start will be cold");
+        }
+    }
+    Ok(())
 }
 
-fn serve(
-    listener: &TcpListener,
-    mut child: Option<&mut Child>,
-    site: console_http::Site,
-) -> Result<(), String> {
-    let site = Arc::new(site);
+fn serve(web: Option<Web>, mut child: Option<&mut Child>) -> Result<(), String> {
+    let web = web.map(|(listener, site)| (listener, Arc::new(site)));
     while !STOP.load(Ordering::Relaxed) {
         if let Some(status) = child
             .as_deref_mut()
@@ -201,9 +256,13 @@ fn serve(
                 Err(format!("MosDNS exited: {status}"))
             };
         }
+        let Some((listener, site)) = &web else {
+            thread::sleep(Duration::from_millis(25));
+            continue;
+        };
         match listener.accept() {
             Ok((stream, _)) => {
-                if Arc::strong_count(&site) > 16 {
+                if Arc::strong_count(site) > 16 {
                     continue;
                 }
                 let shared = site.clone();

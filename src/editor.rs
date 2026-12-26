@@ -257,7 +257,7 @@ impl Editor {
         log: Option<PathBuf>,
         web: u16,
         config: Option<&str>,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, Vec<u8>), String> {
         // Validate and edit one snapshot. Never follow a link or wait on a FIFO.
         let mut bytes = Vec::new();
         open_regular(Path::new(path))?
@@ -282,7 +282,7 @@ impl Editor {
         let model: Policy = serde_json::from_value(policy.clone()).map_err(|_| INVALID)?;
         let expected = crate::compile_model(&model)?;
         if let Some(config) = config {
-            crate::verify_output(config, expected)?;
+            crate::verify_output(config, &expected)?;
         }
         if conflicts(&policy, web) {
             return Err("web port conflicts with DNS, proxy or upstream".into());
@@ -291,14 +291,17 @@ impl Editor {
             open_regular(p)?;
         }
         let active = policy["listen_port"].as_u64().ok_or(INVALID)? as u16;
-        Ok(Self {
-            policy,
-            revision: 0,
-            dir,
-            log,
-            web,
-            active,
-        })
+        Ok((
+            Self {
+                policy,
+                revision: 0,
+                dir,
+                log,
+                web,
+                active,
+            },
+            expected,
+        ))
     }
     pub fn api(&mut self, action: &str, raw: &[u8], lang: Language) -> Result<Value, String> {
         let Unique(req) = serde_json::from_slice(raw).map_err(|_| "invalid JSON")?;

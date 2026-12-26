@@ -152,6 +152,38 @@ class Native(unittest.TestCase):
         self.assertFalse(f.session.exists())
         self.assertEqual(subprocess.run([*f.cmd, "--no-web"], cwd=f.root, env=f.env, timeout=4).returncode,9)
 
+    def test_cache_opt_in_and_abnormal_exit(self):
+        f = self.f
+        state = (f.root / "cache").resolve()
+        state.mkdir(mode=0o700)
+        def reject(*flags):
+            result = subprocess.run([*f.cmd, *flags], cwd=f.root, env=f.env,
+                                    capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((f.root / "child.pid").exists())
+            self.assertFalse(f.session.exists())
+            return result.stderr
+
+        self.assertIn(b"cache_entries", reject("--cache-dir", state, "--no-web"))
+        policy = json.loads(f.source.read_bytes())
+        policy["resolution"] = {"cache_entries": 100}
+        f.source.write_text(json.dumps(policy))
+        self.assertIn(b"config differs", reject("--cache-dir", state))
+        f.config.unlink()
+        subprocess.run([f.cli, "render", f.source, f.config], check=True, env=f.env)
+        reject("--cache-dir", "cache", "--no-web")
+        reject("--cache-dir", state, "--cache-dir", state)
+        reject("--no-web", "--cache-dir", state, "--web-port", "0")
+        foreign = state / "unrelated"
+        foreign.write_bytes(b"keep")
+        reject("--cache-dir", state)
+        self.assertEqual(foreign.read_bytes(), b"keep")
+        foreign.unlink()
+        f.core.write_text("#!/bin/sh\nexit 9\n")
+        for flags in ([], ["--no-web"]):
+            self.assertIn(b"MosDNS exited", reject(*flags, "--cache-dir", state))
+            self.assertEqual(list(state.iterdir()), [])
+
     def test_standalone_configured_listener_and_workspace(self):
         f = self.f
         with socket.socket() as reserve:
