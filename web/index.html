@@ -150,10 +150,15 @@
     </div>
   </section>
   <footer>
-    <div><strong id="version">政策草稿</strong><p>儲存會建立新目錄，不會重載服務。</p></div>
-    <div class="row"><button id="reset">捨棄編輯</button><button id="preview">檢查政策</button><button id="save" class="primary">儲存新版本</button></div>
+    <div><strong id="version">政策草稿</strong><p>草稿不代表服務現況。儲存會建立新目錄，不會重載服務。</p></div>
+    <div class="row"><button id="reset">捨棄編輯</button><button id="preview">檢查差異</button><button id="save" class="primary">儲存草稿</button></div>
   </footer>
   <output id="notice" aria-live="polite"></output>
+  <details id="comparison" hidden>
+    <summary id="hashes"></summary>
+    <code id="before"></code>
+    <code id="after"></code>
+  </details>
 </div>
 </main>
 </body></html>

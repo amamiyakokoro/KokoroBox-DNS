@@ -172,6 +172,87 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(),self.original)
         self.assertEqual(self.request("/api/logs",{"path":"../other"})[0],400)
 
+    def test_diff_normalizes_defaults_and_excludes_private_fields(self):
+        # Reconstruct the fingerprint without any listener, TLS or upstream data.
+        view = {"default": "remote", "remote_path": {"socks5": "127.0.0.1:7890"},
+                "local_domains": ["cn", "local.example"], "remote_domains": ["remote.example"],
+                "query_log": False, "filter": {"enabled": False, "response": "nxdomain", "rules": []},
+                "records": {"ptr": [], "redirects": [], "hosts": [], "private_domains": []},
+                "resolution": {"cache_entries": 0, "ddns_domains": [], "ddns_ttl": None,
+                               "gray_domains": [], "deny_ips": [], "local_ips": [], "remote_ips": []}}
+        canonical = json.dumps(view, sort_keys=True, separators=(",", ":")).encode()
+        expected = hashlib.sha256(canonical).hexdigest()
+        view["filter"]["rules"] = ["", "  "]
+        code, _, raw = self.request("/api/preview", {"revision": 0, "settings": view})
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)["diff"], {"changes": [], "before_sha256": expected,
+                                                  "after_sha256": expected})
+        self.assertFalse(list(self.drafts.iterdir()))
+
+    def test_diff_lists_revisions_and_privacy(self):
+        first = {"filter": {"enabled": True, "rules": ["private.example", "private.example"]},
+                 "records": {"hosts": ["nas.home.arpa 192.0.2.7"]},
+                 "resolution": {"cache_entries": 25}}
+        code, _, raw = self.request("/api/save", {"revision": 0, "settings": first})
+        self.assertEqual(code, 200, raw)
+        baseline = json.loads(raw)["diff"]
+        self.assertNotEqual(baseline["before_sha256"], baseline["after_sha256"])
+        self.assertIn({"field": "filter.rules", "added": 2, "removed": 0}, baseline["changes"])
+        body = {"revision": 1, "settings": {
+            "filter": {"rules": ["private.example", "! 備註"], "enabled": True},
+            "local_domains": ["local.example", "cn"],
+            "records": {"hosts": []}, "resolution": {"cache_entries": None},
+            "remote_path": "direct"}}
+        for action in ("preview", "save"):
+            code, _, raw = self.request("/api/" + action, body)
+            self.assertEqual(code, 200, raw)
+            response = json.loads(raw)
+            for secret in (self.editor.token, str(self.folder), "example", "nas.home.arpa", "192.0.2.7",
+                           "127.0.0.1", "direct", "備註"):
+                self.assertNotIn(secret, str(response))
+            diff = response["diff"]
+            self.assertEqual(diff["before_sha256"], baseline["after_sha256"])
+            self.assertRegex(diff["after_sha256"], r"^[0-9a-f]{64}$")
+            self.assertNotEqual(diff["before_sha256"], diff["after_sha256"])
+            self.assertCountEqual(diff["changes"], [
+                {"field": "filter.rules", "added": 1, "removed": 1},
+                {"field": "local_domains", "added": 0, "removed": 0},
+                {"field": "records.hosts", "added": 0, "removed": 1},
+                {"field": "resolution.cache_entries"}, {"field": "remote_path"}])
+            if action == "preview":
+                preview = diff
+                self.assertEqual(self.editor.revision, 1)
+                self.assertEqual(len(list(self.drafts.iterdir())), 1)
+            else:
+                self.assertEqual(diff, preview)
+        code, _, raw = self.request("/api/preview", {"revision": 2, "settings": {}})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw)["diff"]["changes"], [])
+        self.assertEqual(json.loads(raw)["diff"]["before_sha256"], preview["after_sha256"])
+
+    def test_diff_rejects_positional_sections_and_ambiguous_routes(self):
+        for invalid in ({"filter": [True, ["private.example"]]}, {"records": []},
+                        {"resolution": []}, {"default": {"local": None}},
+                        {"remote_path": {"direct": None}}):
+            self.source.write_text(json.dumps({**json.loads(self.original), **invalid}))
+            with self.assertRaises(ValueError):
+                Editor(self.source, BIN, self.drafts, self.log)
+            for action in ("preview", "save"):
+                code, _, raw = self.request("/api/" + action, {"revision": 0, "settings": invalid})
+                self.assertEqual(code, 400)
+                self.assertNotIn(b"private.example", raw)
+        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertEqual(self.editor.revision, 0)
+
+    def test_invalid_diff_does_not_reflect_values(self):
+        for settings in ({"default": "/secret/path"}, {"remote_domains": ["secret.local.example"]}):
+            for action in ("preview", "save"):
+                code, _, raw = self.request("/api/" + action, {"revision": 0, "settings": settings})
+                self.assertEqual(code, 400)
+                self.assertNotIn(b"secret", raw)
+                self.assertNotIn(b"diff", raw)
+        self.assertFalse(list(self.drafts.iterdir()))
+
     def test_revision_no_overwrite(self):
         settings = {"remote_path":{"socks5":"127.0.0.1:17890"}, "query_log":True,
                     "filter":{"enabled":True,"rules":["||ads.example^","@@||ok.ads.example^"]}}

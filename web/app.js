@@ -2,6 +2,7 @@
 const el = id => document.getElementById(id);
 let token = "", data, recent = [];
 const note = (text, error = false) => {
+  el("comparison").hidden = true;
   el("notice").textContent = text;
   el("notice").classList.toggle("bad", error);
 };
@@ -44,13 +45,14 @@ function fill() {
   for (const key of numbers) el(key).value = String(v.resolution?.[key] ?? "");
   el("hint").textContent = data.logs ? "按重新整理讀取日誌。" : "未指定日誌來源。";
   el("refresh").disabled = !data.logs;
-  el("version").textContent = data.revision ? "本次版本 " + data.revision : "初始政策";
+  el("version").textContent = data.revision ? "草稿 " + data.revision : "初始政策";
   updateCount();
 }
 function settings() {
   const names = k => el(k).value.split("\n").map(x => x.trim()).filter(Boolean);
   const next = {
-    filter: {enabled: el("enabled").checked, rules: el("rules").value.split("\n"), response: el("response").value},
+    filter: {enabled: el("enabled").checked, rules: el("rules").value ? el("rules").value.split("\n") : [],
+             response: el("response").value},
     default: el("fallback").value, local_domains: names("local"), remote_domains: names("remote"),
     remote_path: el("proxy").checked ? {socks5: el("address").value.trim()} : "direct",
     query_log: el("querylog").checked
@@ -110,22 +112,49 @@ el("file").onchange = async () => {
     note("清單已附加至草稿，請檢查政策。");
   } catch (e) { note(e.message, true); }
 };
-el("reset").onclick = () => { fill(); note("已還原至最近儲存的政策。"); };
+el("reset").onclick = () => { fill(); note("已還原至" + el("version").textContent + "。"); };
+el("workspace").oninput = e => {
+  if (e.target.id !== "search" && !el("comparison").hidden) note("草稿已變更，請重新檢查。");
+};
+const labels = {
+  default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
+  enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
+  hosts:"固定解析", ptr:"反向解析", redirects:"重新導向", private_domains:"私有網域",
+  gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
+  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數"
+};
+function showDiff(result, base) {
+  const {changes, before_sha256:before, after_sha256:after} = result.diff;
+  const changed = changes.map(({field, added, removed}) => {
+    const name = labels[field.split(".").pop()];
+    if (added === undefined) return name;
+    return name + (added || removed ? " +" + added + "/−" + removed : "（順序調整）");
+  });
+  const summary = "封鎖 " + (result.counts.deny || 0) + "，例外 " + (result.counts.allow || 0);
+  const status = result.folder ? "已儲存草稿至 " + result.folder + "，未套用。" : "離線檢查通過，未儲存。";
+  const detail = changed.length ? "，已變更 " + changed.join("、") : "沒有差異";
+  note(status + summary + "。與「" + base + "」相比" + detail + "。");
+  el("hashes").textContent = "可編輯欄位 SHA-256　" + before.slice(0,12) + " → " + after.slice(0,12);
+  el("before").textContent = base + "　" + before;
+  el("after").textContent = (result.folder ? "已儲存草稿" : "預覽草稿") + "　" + after;
+  el("comparison").hidden = false;
+}
 for (const action of ["preview", "save"]) {
   el(action).onclick = async () => {
-    el("preview").disabled = el("save").disabled = true;
+    note("正在離線檢查草稿…");
+    el("workspace").inert = true;
+    const base = el("version").textContent;
     try {
       const next = settings();
       const result = await api(action, {revision:data.revision, settings:next});
-      const summary = "封鎖 " + (result.counts.deny || 0) + "，例外 " + (result.counts.allow || 0);
       if (result.folder) {
         data.settings = next;
         data.revision = result.revision;
-        el("version").textContent = "本次版本 " + data.revision;
-        note("已儲存至 " + result.folder + "，未套用。" + summary);
-      } else note("政策檢查通過。" + summary);
+        el("version").textContent = "草稿 " + data.revision;
+      }
+      showDiff(result, base);
     } catch (e) { note(e.message, true); }
-    finally { el("preview").disabled = el("save").disabled = false; }
+    finally { el("workspace").inert = false; }
   };
 }
 function rows() {

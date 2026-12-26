@@ -1,6 +1,7 @@
 """Optional local policy editor. No process control or live configuration writes."""
 import argparse
 from collections import Counter
+import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -18,7 +19,15 @@ import threading
 HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
 GROUPS = ("records", "resolution")
-FIELDS = {"filter", "query_log", "remote_path", "default", "local_domains", "remote_domains", *GROUPS}
+# Defaults for editable sections mirror the Rust policy.  Treat remote_path as
+# a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
+DEFAULTS = {
+    "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
+    "records": {"hosts": [], "ptr": [], "redirects": [], "private_domains": []},
+    "resolution": {"cache_entries": 0, "ddns_ttl": None, "ddns_domains": [],
+                   "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": []},
+}
+FIELDS = {"query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
@@ -74,6 +83,62 @@ def summarize(raw):
                 failed=sum(r["code"] in (None, 2) for r in rows), rows=rows[::-1])
 
 
+def check_form(policy):
+    # Serde can read positional structs and externally tagged unit variants.
+    # The editor only supports named sections and scalar route choices.
+    for key in ("local", "remote", *DEFAULTS):
+        if key == "filter" and policy.get(key) is None:
+            continue
+        if not isinstance(policy.get(key, {}), dict):
+            raise ValueError(f"{key} must be an object")
+    path = policy.get("remote_path")
+    if path != "direct" and not (isinstance(path, dict) and set(path) == {"socks5"}):
+        raise ValueError("invalid remote_path")
+    if not isinstance(policy.get("default"), str):
+        raise ValueError("invalid default route")
+
+
+def projection(policy):
+    """Only editable fields, with equivalent unset/empty form values normalized."""
+    view = {k: policy[k] for k in FIELDS if k in policy}
+    view.setdefault("query_log", False)
+    for group, defaults in DEFAULTS.items():
+        values = policy.get(group) or {}
+        view[group] = {k: values.get(k, default) for k, default in defaults.items()}
+    view["filter"]["rules"] = [line for line in view["filter"]["rules"] if line.strip()]
+    return view
+
+
+def fingerprint(view):
+    data = json.dumps(view, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def policy_diff(base, draft):
+    before, after = projection(base), projection(draft)
+    changes = []
+
+    def compare(field, old, new):
+        if old == new:
+            return
+        change = {"field": field}
+        if isinstance(old, list):
+            # Count duplicates and preserve order-only changes as +0/-0.
+            delta = Counter(new)
+            delta.subtract(old)
+            change.update(added=sum(n for n in delta.values() if n > 0),
+                          removed=sum(-n for n in delta.values() if n < 0))
+        changes.append(change)
+
+    for field in sorted(FIELDS):
+        if field in DEFAULTS:
+            for key in DEFAULTS[field]:
+                compare(f"{field}.{key}", before[field][key], after[field][key])
+        else:
+            compare(field, before[field], after[field])
+    return dict(before_sha256=fingerprint(before), after_sha256=fingerprint(after), changes=changes)
+
+
 class Editor:
     def __init__(self, policy, binary, workspace, log):
         self.binary, self.workspace, self.log = binary.resolve(strict=True), workspace, log
@@ -83,6 +148,7 @@ class Editor:
         self.policy = json.loads(read_file(policy), object_pairs_hook=unique)
         if not isinstance(self.policy, dict):
             raise ValueError("expected policy object")
+        check_form(self.policy)
         self.render("check", policy.absolute())
         if log:
             read_file(log, tail=True)
@@ -95,7 +161,14 @@ class Editor:
         r = subprocess.run([self.binary, *args], stdin=subprocess.DEVNULL, capture_output=True,
                            timeout=12, cwd=HERE)
         if r.returncode:
-            raise ValueError(r.stderr.decode(errors="replace")[:240])
+            # Serde errors may quote submitted values, and overlapping suffixes
+            # include private names. Keep line-based rule diagnostics useful.
+            message = r.stderr.decode(errors="replace")[:240]
+            if message.startswith("policy:"):
+                raise ValueError("政策欄位或格式不正確")
+            if message.startswith("overlapping suffixes:"):
+                raise ValueError("網域後綴重疊，請檢查分流與私有網域")
+            raise ValueError(message)
 
     def request(self, action, body):
         if action in ("/api/logs", "/api/state") and body:
@@ -131,6 +204,7 @@ class Editor:
                     for key in ("ddns_ttl", "cache_entries"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)
+            check_form(candidate)
             payload = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
             if len(payload) > LIMIT:
                 raise ValueError("policy too large")
@@ -145,11 +219,13 @@ class Editor:
                 self.render("check", policy.absolute(), config.absolute())
                 plugins = json.loads(config.read_bytes())["plugins"]
                 counts = {p["tag"]: len(p["args"]["exps"]) for p in plugins if p["type"] == "domain_set"}
+                diff = policy_diff(self.policy, candidate)
                 if action == "/api/save":
                     self.revision += 1
                     self.policy = candidate
                     keep = True
-                return dict(counts=counts, revision=self.revision, folder=stage.name if keep else None)
+                return dict(counts=counts, diff=diff, revision=self.revision,
+                            folder=stage.name if keep else None)
             finally:
                 if not keep:
                     shutil.rmtree(stage)
