@@ -1,17 +1,19 @@
 """Short-lived CA and observable DoT/HTTP/1.1 DNS endpoints for loopback tests."""
 import base64
 from http.server import BaseHTTPRequestHandler
+from ipaddress import ip_address
 from pathlib import Path
 import re
 import socket
 from socketserver import ThreadingTCPServer
 import ssl
+import struct
 import subprocess
 import tempfile
 import threading
 from urllib.parse import parse_qsl, urlsplit
 
-from loopback import HOST, frame, read_frame, reply
+from loopback import HOST, frame, read_frame
 
 
 def make_identity(folder: Path, openssl: Path, name="resolver.test"):
@@ -94,6 +96,28 @@ class _DoH(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
+def _response(question, kind, rcode, ttl, addresses):
+    if not 0 <= rcode <= 15 or not 0 <= ttl <= 0x7fffffff or (rcode and addresses):
+        raise ValueError("invalid test reply")
+    # NODATA and NXDOMAIN carry a cacheable SOA in the authority section.
+    negative = not addresses and rcode in (0, 3)
+    flags = 0x8080 | ((question[2] & 1) << 8) | rcode
+    header = question[:2] + struct.pack("!5H", flags, 1, len(addresses), int(negative), 0)
+    rows = []
+    for value in addresses:
+        addr = ip_address(value)
+        if kind != (1 if addr.version == 4 else 28):
+            raise ValueError("IP family does not match the DNS question")
+        rows.append(struct.pack("!HHHIH", 0xC00C, kind, 1, ttl, len(addr.packed)) + addr.packed)
+    if negative:
+        # Point at the parent suffix of the first label in the echoed question.
+        zone = struct.pack("!H", 0xC000 | (13 + question[12]))
+        soa = b"\x02ns" + zone + b"\x0ahostmaster" + zone
+        soa += struct.pack("!5I", 1, 3600, 600, 86400, ttl)
+        rows.append(zone + struct.pack("!HHIH", 6, 1, ttl, len(soa)) + soa)
+    return header + question[12:] + b"".join(rows)
+
+
 class Upstream(ThreadingTCPServer):
     """Record accepted peers before TLS, SNI during TLS, and each decoded query."""
     def __init__(self, context, transport, ip):
@@ -101,6 +125,9 @@ class Upstream(ThreadingTCPServer):
             raise ValueError("expected dot or doh")
         self.context, self.transport, self.ip = context, transport, ip
         self.peers, self.snis, self.requests, self.errors = [], [], [], []
+        # (lowercase name, qtype) -> (rcode, ttl, addresses)
+        self.records = {}
+        self.questions = []
         self._active = set()
         self._lock = threading.Lock()
         self._thread = None
@@ -148,7 +175,7 @@ class Upstream(ThreadingTCPServer):
         self.errors.append(f"unexpected {self.transport} handler failure")
 
     def answer(self, wire, peer, method):
-        # Our own fixtures send a single IN A question with uncompressed labels.
+        # Our fixtures send a single IN question with uncompressed labels.
         if len(wire) < 17 or wire[2] & 128 or wire[4:6] != b"\0\1":
             raise ValueError("invalid DNS request")
         labels, pos = [], 12
@@ -156,10 +183,16 @@ class Upstream(ThreadingTCPServer):
             size = wire[pos]
             labels.append(wire[pos + 1:pos + 1 + size].decode("ascii"))
             pos += 1 + size
-        if not labels or wire[pos:pos + 5] != b"\0\0\1\0\1":
-            raise ValueError("expected A IN")
-        self.requests.append((peer, ".".join(labels), method))
-        return reply(wire, self.ip)
+        if (not labels or pos + 5 > len(wire) or wire[pos] != 0
+                or wire[pos + 3:pos + 5] != b"\0\1"):
+            raise ValueError("expected an IN question")
+        name = ".".join(labels)
+        kind = int.from_bytes(wire[pos + 1:pos + 3], "big")
+        with self._lock:
+            self.requests.append((peer, name, method))
+            self.questions.append((name, kind))
+            result = self.records.get((name.lower(), kind), (0, 30, [self.ip] if kind == 1 else []))
+        return _response(wire[:pos + 5], kind, *result)
 
     def __enter__(self):
         self._thread = threading.Thread(target=self.serve_forever, args=(.03,))

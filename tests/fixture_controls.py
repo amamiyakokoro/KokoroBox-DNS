@@ -5,6 +5,7 @@ import http.client
 from pathlib import Path
 import socket
 import ssl
+import struct
 import tempfile
 import unittest
 
@@ -93,6 +94,52 @@ class Controls(unittest.TestCase):
 
     def test_doh_socks(self):
         self.check_route("doh", True)
+
+    def check_records(self, transport):
+        records = {
+            ("dual.test", 1): (0, 11, ["192.0.2.1", "198.51.100.9"]),
+            ("dual.test", 28): (0, 23, ["2001:db8::1", "2001:db8:1::1"]),
+            ("missing.test", 1): (3, 31, []),
+            ("empty.test", 28): (0, 47, []),
+        }
+        methods = ["dot"] if transport == "dot" else ["GET", "POST"]
+        with Upstream(self.ctx, transport, "192.0.2.17") as server:
+            server.records.update(records)
+            with connect(None, server.addr) as sock, self.trusted.wrap_socket(
+                    sock, server_hostname="resolver.test") as tls:
+                for method in methods:
+                    for (name, kind), (rcode, ttl, ips) in records.items():
+                        request = question(name, kind)
+                        wire = send(tls, method, request)
+                        self.assertEqual(wire[:2], request[:2])
+                        self.assertEqual(struct.unpack_from("!5H", wire, 2),
+                                         (0x8180 | rcode, 1, len(ips), int(not ips), 0))
+                        pos = len(request)
+                        self.assertEqual(wire[12:pos], request[12:])
+                        for ip in ips:
+                            packed = socket.inet_pton(socket.AF_INET if kind == 1 else socket.AF_INET6, ip)
+                            self.assertEqual(struct.unpack_from("!HHHIH", wire, pos),
+                                             (0xC00C, kind, 1, ttl, len(packed)))
+                            pos += 12
+                            self.assertEqual(wire[pos:pos + len(packed)], packed)
+                            pos += len(packed)
+                        if not ips:
+                            owner, rrtype, cls, expiry, size = struct.unpack_from("!HHHIH", wire, pos)
+                            self.assertEqual((rrtype, cls, expiry), (6, 1, ttl))
+                            self.assertEqual(wire[owner & 0x3fff:len(request) - 4], b"\x04test\0")
+                            pos += 12 + size
+                            self.assertEqual(int.from_bytes(wire[pos - 4:pos], "big"), ttl)
+                        self.assertEqual(pos, len(wire))
+        self.assertEqual(server.questions, list(records) * len(methods))
+        self.assertEqual([(n, m) for _, n, m in server.requests],
+                         [(name, method) for method in methods for name, _ in records])
+        self.assertFalse(server.errors)
+
+    def test_dot_records(self):
+        self.check_records("dot")
+
+    def test_doh_records(self):
+        self.check_records("doh")
 
     def test_relay_never_dials_a_client_selected_target(self):
         with self.assertRaises(ValueError):

@@ -1,6 +1,7 @@
 """Real MosDNS: authenticated DoT and DoH, only inside isolated Linux networking."""
 import argparse
 from contextlib import contextmanager
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 from advanced import answers, ready
 from loopback import CLI, HOST, ROOT, running
@@ -180,7 +182,77 @@ def policy_checks(folder, core, trusted, contexts, transport):
     print("PASS", transport, "gray retry, cache, denied IP, DDNS, local outage", flush=True)
 
 
-def run(core, openssl, root):
+def dual_stack_checks(folder, core, trusted, contexts, transport, proxied, expiry):
+    """Compare received answers with both TLS endpoints' request histories."""
+    opts = dict(gray_domains=["gray.example"], local_ips=["192.0.2.0/24", "2001:db8:1::/48"],
+                deny_ips=["203.0.113.0/24", "2001:db8:bad::/48"], cache_entries=128)
+    v4, v6 = "198.51.100.21", "2001:db8:2::21"
+    local_v6 = "2001:db8:1::7"
+    with Upstream(contexts[0], transport, "192.0.2.17") as local, \
+            Upstream(contexts[1], transport, v4) as remote, Relay(remote.addr) as relay:
+        with start(folder, core, trusted, local, remote, relay, proxied, "resolver.test", opts) as port:
+            def expect(key, ips, sources, *, code=0, tcp=False):
+                counts = len(local.questions), len(remote.questions)
+                rows = answers(port, tcp, *key, rcode=code)
+                assert all(kind == key[1] for kind, _, _ in rows), (key, rows)
+                assert sorted(ip_address(data) for _, _, data in rows) == sorted(map(ip_address, ips)), (key, rows)
+                for server, before in zip((local, remote), counts):
+                    expected = [key] if server in sources else []
+                    assert server.questions[before:] == expected, (key, server.questions[before:], expected)
+
+            # Same owner, distinct RR types. A cache hit must not answer AAAA.
+            dual = ("dual.remote.example", 28)
+            remote.records[dual] = (0, 60, [v6, "2001:db8:2::22"])
+            expect((dual[0], 1), [v4], [remote])
+            expect(dual, remote.records[dual][2], [remote], tcp=True)
+            expect(dual, remote.records[dual][2], [])
+            stay = ("stay.gray.example", 28)
+            local.records[stay] = (0, 60, [local_v6])
+            expect(stay, [local_v6], [local])
+
+            # An allowed IP in a multi-record response cannot rescue another IP.
+            for kind, good, foreign, blocked in [(1, local.ip, v4, "203.0.113.9"),
+                                                  (28, local_v6, v6, "2001:db8:bad::9")]:
+                mixed = ("mixed.gray.example", kind)
+                local.records[mixed] = (0, 60, [good, foreign])
+                remote.records[mixed] = (0, 60, [foreign])
+                expect(mixed, [foreign], [local, remote])
+                expect(mixed, [foreign], [], tcp=True)
+                unsafe = ("mixed.remote.example", kind)
+                remote.records[unsafe] = (0, 60, [foreign, blocked])
+                expect(unsafe, [], [remote], code=2)
+                remote.records[unsafe] = (0, 60, [foreign])
+                expect(unsafe, [foreign], [remote], tcp=True)
+
+            # Change the upstream immediately. A negative hit returns the prior
+            # RCODE with zero answers and causes no second upstream request.
+            missing, empty = ("missing.remote.example", 28), ("empty.remote.example", 28)
+            for key, code in [(missing, 3), (empty, 0)]:
+                remote.records[key] = (code, 2, [])
+                expect(key, [], [remote], code=code)
+                remote.records[key] = (0, 60, [v6])
+                expect(key, [], [], code=code, tcp=True)
+            expect((empty[0], 1), [v4], [remote])
+            for label, code in [("nx", 3), ("nodata", 0)]:
+                key = (label + ".gray.example", 28)
+                local.records[key] = (code, 60, [])
+                remote.records[key] = (0, 60, [v6])
+                expect(key, [v6], [local, remote])
+                expect(key, [v6], [], tcp=True)
+            if expiry and proxied:
+                # v5.3.4 uses 30 s for NXDOMAIN independently of the SOA TTL.
+                time.sleep(3)
+                expect(empty, [v6], [remote])
+                expect(missing, [], [], code=3)
+                time.sleep(28)
+                expect(missing, [v6], [remote], tcp=True)
+    check_connections(local, remote, relay, proxied)
+    print("PASS", transport, "socks5" if proxied else "direct",
+          "AAAA, mixed IPs, NXDOMAIN and NODATA",
+          "including expiry" if expiry and proxied else "hits", flush=True)
+
+
+def run(core, openssl, root, expiry):
     local, local_ca = make_identity(root, openssl, "local.test")
     remote, remote_ca = make_identity(root, openssl)
     unknown, _ = make_identity(root, openssl)
@@ -188,6 +260,8 @@ def run(core, openssl, root):
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
     for transport in ("dot", "doh"):
         for proxied in (False, True):
+            with tempfile.TemporaryDirectory(dir=root) as tmp:
+                dual_stack_checks(Path(tmp), core, trusted, (local, remote), transport, proxied, expiry)
             modes = ["upstream-down", "wrong-name", "unknown-ca"]
             if proxied:
                 modes.append("proxy-down")
@@ -198,16 +272,22 @@ def run(core, openssl, root):
             policy_checks(Path(tmp), core, trusted, (local, remote), transport)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", type=Path, required=True)
-    parser.add_argument("--openssl", type=Path, required=True)
-    args = parser.parse_args()
-    if not __debug__ or not all(p.is_absolute() and p.is_file() for p in (args.core, args.openssl)):
-        parser.error("enable assertions and supply absolute paths to trusted binaries")
+def require_isolated(parser):
     if sys.platform != "linux" or any(
             name != "lo" and int((Path("/sys/class/net") / name / "flags").read_text(), 16) & 1
             for _, name in socket.if_nameindex()):
         parser.error("requires a private Linux network namespace with only loopback up")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", type=Path, required=True)
+    parser.add_argument("--openssl", type=Path, required=True)
+    parser.add_argument("--expiry", action="store_true",
+                        help="also wait for proxied NXDOMAIN and NODATA expiry (62 extra seconds)")
+    args = parser.parse_args()
+    if not __debug__ or not all(p.is_absolute() and p.is_file() for p in (args.core, args.openssl)):
+        parser.error("enable assertions and supply absolute paths to trusted binaries")
+    require_isolated(parser)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
-        run(args.core, args.openssl, Path(tmp))
+        run(args.core, args.openssl, Path(tmp), args.expiry)

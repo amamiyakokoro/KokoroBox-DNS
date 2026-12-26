@@ -52,5 +52,5 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - Cargo.toml Cargo.lock src/*.rs \
     cargo build --locked --offline -q
     cargo test --locked --offline -q
     python3 -B tests/fixture_controls.py --openssl /usr/bin/openssl
-    python3 -B tests/trusted.py --core "$PWD/mosdns" --openssl /usr/bin/openssl
+    python3 -B tests/trusted.py --expiry --core "$PWD/mosdns" --openssl /usr/bin/openssl
   '

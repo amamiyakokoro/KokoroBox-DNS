@@ -271,10 +271,10 @@ bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-boo
 
 ```sh
 python3 -B tests/fixture_controls.py --openssl "$openssl"
-python3 -B tests/trusted.py --core "$core" --openssl "$openssl"
+python3 -B tests/trusted.py --core "$core" --openssl "$openssl" --expiry
 ```
 
-Linux arm64 官方 v5.3.4 的 [整合測試](tests/trusted.py) 通過 14 組路徑案例與 2 組政策案例。每項路徑檢查均包含 UDP 和 TCP 客戶端。
+Linux arm64 官方 v5.3.4 的 [整合測試](tests/trusted.py) 通過 14 組路徑案例、2 組政策案例與 4 組雙棧及負快取案例。每項路徑檢查均包含 UDP 和 TCP 客戶端。
 
 | 案例 | DoT 及 DoH 實測結果 |
 |---|---|
@@ -282,6 +282,10 @@ Linux arm64 官方 v5.3.4 的 [整合測試](tests/trusted.py) 通過 14 組路�
 | 錯誤主機名、未知 CA | 兩條路徑均有對應的 x509 錯誤，回 SERVFAIL，沒有向失敗的上游送出 DNS 內容。 |
 | 上游停止、代理中斷 | 先成功查詢，再中斷連線，改查新名稱。均回 SERVFAIL，未在受控端觀察到改走直連或本地預設上游。本地查詢仍成功。 |
 | 分流政策 | 灰名單本地接受或經代理重查，確認路由快取命中、拒絕 IP 不入快取、DDNS 更新與 TTL 上限。本地上游停止時本地與灰名單均失敗，境外仍成功。 |
+| 雙棧、混合回覆 | 直連和 SOCKS5 核對同一名稱 A 與 AAAA 分開快取。灰名單其中一個位址在本地範圍外時重查，任一最終位址命中拒絕清單即捨棄整包。以修正後同名重查確認拒絕結果未被快取。 |
+| 負快取 | NXDOMAIN 與 NODATA（NOERROR、答案為空）使用含 SOA 的回覆。立即跨 UDP／TCP 重查時無額外上游請求。灰名單收到本地負回覆仍向境外重查。 |
+
+`--expiry` 另對兩種協定的 SOCKS5 路徑各等候約 31 秒，隔離腳本已啟用。測試上游的 SOA TTL 和 MINIMUM 同為 2 秒，第一次負回應後立即把上游改成正向答案。第 3 秒 NODATA 已恢復，NXDOMAIN 仍命中負快取。第 31 秒 NXDOMAIN 才在本次探測中取得新答案。這與 [MosDNS v5.3.4 的 NXDOMAIN 固定 30 秒規則](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/utils.go#L173-L185) 一致。需快速恢復的動態名稱請規劃 `ddns_domains`，並另行確認前端快取行為。
 
 測試比對各端的實際連線及名稱，並在成對查詢前後核對 Linux `/proc/net/snmp` 的 UDP 送出計數，預期只有回環客戶端的一問一答。這份證據限於受控路徑與測試期間，無完整封包擷取，也無法證明其他網路環境不會洩漏。上游 DoH 實際使用 HTTP/1.1 GET。控制測試另涵蓋 POST。尚未驗證 MosDNS 上游 POST、HTTP/2、公共上游、真實 Mihomo／TUN、兩台 Linux 主機或 AGH 遷移。TLS 與政策測試無法證實上游答案必然正確。
 
