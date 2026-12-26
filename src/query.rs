@@ -1,4 +1,4 @@
-//! One explicit IN lookup through the managed listener. No system resolver,
+//! Explicit IN lookups through the managed listener. No system resolver,
 //! automatic retries, fallback transport or caller-supplied destination.
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -156,14 +156,7 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
 pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
     let port = port.ok_or("run required")?;
     let query: Query = serde_json::from_slice(body).map_err(|_| "invalid DNS query")?;
-    let domain = query
-        .name
-        .strip_suffix('.')
-        .unwrap_or(&query.name)
-        .to_ascii_lowercase();
-    if !crate::policy::valid_name(&domain) {
-        return Err("invalid query name");
-    }
+    let domain = normalize(&query.name)?;
     let kind = match query.qtype.to_ascii_uppercase().as_str() {
         "A" => 1,
         "AAAA" => 28,
@@ -176,7 +169,19 @@ pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
         "tcp" => true,
         _ => return Err("invalid DNS query"),
     };
-    let q = question(&domain, kind);
+    exchange(port, &domain, kind, tcp)
+}
+
+fn normalize(name: &str) -> Result<String, &'static str> {
+    let domain = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+    if !crate::policy::valid_name(&domain) {
+        return Err("invalid query name");
+    }
+    Ok(domain)
+}
+
+fn exchange(port: u16, domain: &str, kind: u16, tcp: bool) -> Result<Value, &'static str> {
+    let q = question(domain, kind);
     let start = Instant::now();
     let packet = crate::doctor::exchange(
         (Ipv4Addr::LOCALHOST, port).into(),
@@ -191,13 +196,144 @@ pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
     result["elapsed_us"] = json!(micros);
     result["listen_port"] = json!(port);
     result["qtype"] = json!(kind);
-    result["transport"] = json!(query.transport);
+    result["transport"] = json!(if tcp { "tcp" } else { "udp" });
     Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Diagnostic {
+    name: String,
+}
+
+// Canonical answer multiset, preserving duplicates and CNAME owners. Never
+// compare just the visible prefix of an answer or guess unknown RDATA.
+fn records(reply: &Value, kind: u16) -> Option<Vec<(String, u16, String)>> {
+    let rows = reply["answers"].as_array()?;
+    if reply["truncated"] != false || reply["answer_count"] != rows.len() {
+        return None;
+    }
+    let mut keys = Vec::new();
+    for row in rows {
+        let ty = u16::try_from(row["type"].as_u64()?).ok()?;
+        if ty != kind && ty != 5 {
+            return None;
+        }
+        keys.push((
+            row["owner"].as_str()?.to_ascii_lowercase(),
+            ty,
+            row["value"].as_str()?.to_ascii_lowercase(),
+        ));
+    }
+    keys.sort_unstable();
+    Some(keys)
+}
+
+fn compare(udp: &Value, tcp: &Value, kind: u16) -> &'static str {
+    let (Some(left), Some(right)) = (records(udp, kind), records(tcp, kind)) else {
+        return "inconclusive";
+    };
+    if udp["rcode"] != tcp["rcode"] || udp["status"] != tcp["status"] {
+        return "different";
+    }
+    if !matches!(udp["rcode"].as_u64(), Some(0 | 3 | 5)) {
+        return "inconclusive";
+    }
+    if left == right {
+        "same"
+    } else {
+        "different"
+    }
+}
+
+fn summary(reply: &Value, kind: u16) -> Value {
+    if reply.get("answers").is_none() {
+        return reply.clone();
+    }
+    let mut result = json!({"status":reply["status"],"rcode":reply["rcode"],
+        "elapsed_us":reply["elapsed_us"],"answer_count":reply["answer_count"],
+        "soa_ttl":reply["soa_ttl"]});
+    if let Some(rows) = reply["answers"]
+        .as_array()
+        .filter(|rows| reply["truncated"] == false && reply["answer_count"] == rows.len())
+    {
+        let addresses = rows.iter().filter(|r| r["type"] == kind);
+        result["addresses"] = json!(addresses.clone().count());
+        result["min_ttl"] = json!(addresses.filter_map(|r| r["ttl"].as_u64()).min());
+    }
+    result
+}
+
+pub fn diagnose(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
+    let port = port.ok_or("run required")?;
+    let input: Diagnostic = serde_json::from_slice(body).map_err(|_| "invalid DNS query")?;
+    let domain = normalize(&input.name)?;
+    let mut families = Vec::new();
+    for kind in [1, 28] {
+        let probe = |tcp| {
+            let start = Instant::now();
+            exchange(port, &domain, kind, tcp).unwrap_or_else(|err| {
+                let status = if err == "invalid DNS reply" {
+                    "INVALID"
+                } else {
+                    "UNAVAILABLE"
+                };
+                json!({"status":status,"elapsed_us":start.elapsed().as_micros()})
+            })
+        };
+        let udp = probe(false);
+        let tcp = probe(true);
+        families.push(json!({"qtype":kind,"comparison":compare(&udp,&tcp,kind),
+                              "udp":summary(&udp,kind),"tcp":summary(&tcp,kind)}));
+    }
+    Ok(json!({"mode":"live","listen_port":port,"families":families}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compare_complete_answers_without_exporting_their_contents() {
+        let mut a = json!({"status":"NOERROR","rcode":0,"truncated":false,"answer_count":2,"answers":[
+            {"owner":"Private.test.","type":5,"value":"Alias.test.","ttl":12},
+            {"owner":"alias.test.","type":1,"value":"192.0.2.1","ttl":5}
+        ]});
+        let mut b = a.clone();
+        b["answers"][0]["value"] = json!("alias.test.");
+        b["answers"][1]["ttl"] = json!(4);
+        b["answers"].as_array_mut().unwrap().reverse();
+        assert_eq!(compare(&a, &b, 1), "same");
+        assert_eq!(compare(&a, &b, 28), "inconclusive");
+        let view = summary(&b, 1);
+        assert_eq!(view["addresses"], 1);
+        assert_eq!(view["min_ttl"], 4);
+        assert!(!view.to_string().contains("test") && !view.to_string().contains("192.0"));
+        b["answers"][0]["value"] = json!("192.0.2.2");
+        assert_eq!(compare(&a, &b, 1), "different");
+        b["answers"][0]["value"] = Value::Null;
+        assert_eq!(compare(&a, &b, 1), "inconclusive");
+        for (key, value) in [
+            ("answer_count", json!(65)),
+            ("truncated", json!(true)),
+            ("rcode", json!(2)),
+        ] {
+            let mut unavailable = a.clone();
+            unavailable[key] = value;
+            assert_eq!(compare(&unavailable, &unavailable, 1), "inconclusive");
+        }
+        a["answers"] = json!([]);
+        a["answer_count"] = json!(0);
+        assert_eq!(compare(&a, &a, 28), "same");
+        let mut nx = a.clone();
+        nx["rcode"] = json!(3);
+        nx["status"] = json!("NXDOMAIN");
+        assert_eq!(compare(&a, &nx, 28), "different");
+        assert_eq!(
+            compare(&a, &json!({"status":"INVALID"}), 28),
+            "inconclusive"
+        );
+    }
+
     #[test]
     fn compression_codes_and_bad_packets() {
         let q = question("example.test", 1);

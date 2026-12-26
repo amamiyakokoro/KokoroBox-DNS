@@ -45,6 +45,7 @@ kokorobox-dns prepare SESSION.json REVISION
 kokorobox-dns metrics SESSION.json
 kokorobox-dns upstream-stats < LOG_WINDOW
 kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
+kokorobox-dns diagnose SESSION.json NAME
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns route-check POLICY.json < CASES.txt
@@ -68,6 +69,7 @@ draft-plan reviews a saved pair. draft-restore creates a new draft without apply
 check-change verifies both pairs offline. --routes checks rollback and candidate expectations (OLD [RULE] => NEW [RULE]).
 plan compares startup and saved policy. prepare writes candidate and rollback files without applying them.
 metrics summarizes queries, cache and forwards from --web-log. upstream-stats reads up to 512 KiB on stdin.
+diagnose sends four live A/AAAA queries over UDP and TCP. Inspect each result.
 query sends one real lookup to the managed DNS listener. It may contact upstreams.
 status shows the managed child and saved draft, or predicts a route using the startup policy.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
@@ -92,6 +94,7 @@ draft-plan 比較已儲存的設定配對。draft-restore 另存新草稿，不�
 check-change 離線核對兩組檔案。--routes 批次驗收回退與候選路徑（舊路徑 [項次] => 新路徑 [項次]）。
 plan 比較啟動政策與已儲存草稿。prepare 只產生候選和回退檔，不套用。
 metrics 彙整 --web-log 中的查詢、快取與轉送。upstream-stats 從標準輸入讀取最多 512 KiB。
+diagnose 透過 UDP、TCP 實際查詢 A 和 AAAA，共四次。請核對各項結果。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
 status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
@@ -115,6 +118,7 @@ draft-plan 比较已保存的配置配对。draft-restore 另存新草稿，不�
 check-change 离线核对两组文件。--routes 批量验收回退与候选路径（旧路径 [序号] => 新路径 [序号]）。
 plan 比较启动策略与已保存草稿。prepare 只生成候选和回退文件，不应用。
 metrics 汇总 --web-log 中的查询、缓存和转发。upstream-stats 从标准输入读取最多 512 KiB。
+diagnose 通过 UDP、TCP 实际查询 A 和 AAAA，共四次。请核对各项结果。
 query 对受管 DNS 执行一次实际查询，可能连接上游。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
@@ -242,6 +246,9 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
                 .transpose()?
                 .unwrap_or(lang);
             println!("{}", help(selected));
+        }
+        [cmd, file, name] if cmd == "diagnose" => {
+            management::print(file, cmd, serde_json::json!({"name":name}))?
         }
         [cmd, file, name, kind, transport] if cmd == "query" => management::print(
             file,

@@ -369,15 +369,35 @@ function describeAnswer(result) {
   }
   return lines.join("\n");
 }
-el("live_send").onclick = async () => {
+function describeDiagnostic(result) {
+  const labels = {same:"回覆相同", different:"回覆不同", inconclusive:"無法比較"};
+  const lines = ["127.0.0.1:" + result.listen_port];
+  for (const item of result.families) {
+    lines.push((item.qtype === 1 ? "A" : "AAAA") + " · " + t(labels[item.comparison]));
+    for (const protocol of ["udp","tcp"]) {
+      const r = item[protocol];
+      const fields = [protocol.toUpperCase(), r.status, (r.elapsed_us / 1000).toFixed(2) + " ms"];
+      if (r.addresses != null) fields.push(t("{0} 筆位址",r.addresses));
+      if (r.min_ttl != null) fields.push("min TTL " + r.min_ttl + " s");
+      if (r.soa_ttl != null) fields.push("SOA TTL ≤ " + r.soa_ttl + " s");
+      lines.push(fields.join(" · "));
+    }
+  }
+  lines.push(t("只比較回覆內容。相同的回覆仍可能是空答案或拒絕。"));
+  return lines.join("\n");
+}
+el("live_send").onclick = () => sendLive(false);
+el("live_diagnose").onclick = () => sendLive(true);
+async function sendLive(diagnose) {
   const session = generation, output = el("live_result");
   el("workspace").inert = true;
   output.classList.toggle("bad", false);
   output.textContent = t("查詢中…");
   try {
-    const result = await api("query", {name:el("live_name").value.trim(),
-      qtype:el("live_kind").value, transport:el("live_transport").value});
-    if (session === generation) output.textContent = describeAnswer(result);
+    const name = el("live_name").value.trim();
+    const result = diagnose ? await api("diagnose", {name}) :
+      await api("query", {name, qtype:el("live_kind").value, transport:el("live_transport").value});
+    if (session === generation) output.textContent = diagnose ? describeDiagnostic(result) : describeAnswer(result);
   } catch (e) {
     if (session === generation) {
       output.classList.toggle("bad", true);
@@ -386,7 +406,7 @@ el("live_send").onclick = async () => {
   } finally {
     if (session === generation) el("workspace").inert = false;
   }
-};
+}
 el("login").onsubmit = async e => {
   e.preventDefault();
   const session = ++generation;

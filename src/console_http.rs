@@ -186,10 +186,15 @@ impl Site {
             rest = &mut rest[n..];
         }
         let mut editor = self.editor.lock().map_err(|_| 500u16)?;
-        let response = if path == "/api/query" {
+        let response = if matches!(path, "/api/query" | "/api/diagnose") {
             let port = editor.managed_port();
             drop(editor); // A slow upstream must not block edits or status checks.
-            crate::query::lookup(port, &body).map_err(|e| lang.message(e))
+            if path == "/api/diagnose" {
+                crate::query::diagnose(port, &body)
+            } else {
+                crate::query::lookup(port, &body)
+            }
+            .map_err(|e| lang.message(e))
         } else {
             editor.api(path, &body, lang)
         };

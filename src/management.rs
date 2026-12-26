@@ -38,7 +38,8 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
     {
         return None;
     }
-    let timeout = Duration::from_secs(5);
+    // Four serial exchanges with independent two-second budgets.
+    let timeout = Duration::from_secs(if action == "diagnose" { 10 } else { 5 });
     let end = Instant::now() + timeout;
     let mut socket = TcpStream::connect_timeout(&addr.into(), timeout).ok()?;
     socket.set_write_timeout(Some(timeout)).ok()?;
@@ -64,6 +65,7 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
         && matches!(
             action,
             "query"
+                | "diagnose"
                 | "cache-next"
                 | "plan"
                 | "prepare"

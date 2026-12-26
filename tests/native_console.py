@@ -411,6 +411,56 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.request("/api/query",{**req,**field})[0],400)
             self.assertEqual(f.request("/api/query",req,Origin="http://example.org")[0],403)
 
+    def test_diagnostic_uses_only_the_managed_port_and_reports_partial_failure(self):
+        from loopback import question, reply, frame, read_frame
+        f = self.f
+        name = "private.test"
+        with f.running(standalone=True):
+            self.assertEqual(f.request("/api/diagnose",dict(name=name))[0],400)
+        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            tcp.bind((HOST,0))
+            port=tcp.getsockname()[1]
+            tcp.listen()
+            udp.bind((HOST,port))
+            tcp.settimeout(5)
+            udp.settimeout(5)
+            policy=json.loads(f.source.read_bytes())
+            policy["listen_port"]=port
+            f.source.write_text(json.dumps(policy))
+            f.config.unlink()
+            subprocess.run([f.cli,"render",f.source,f.config],check=True)
+            with f.running():
+                for invalid in (dict(name="bad..test"),dict(name=name,port=53),dict(name=name,qtype="ANY")):
+                    self.assertEqual(f.request("/api/diagnose",invalid)[0],400)
+                self.assertEqual(f.request("/api/diagnose",dict(name=name),Origin="https://example.org")[0],403)
+                f.api("save",dict(revision=0,settings=dict(listen_port=21554 if port!=21554 else 21555)))
+                with subprocess.Popen([f.cli,"diagnose",f.session,"PRIVATE.test."],
+                                      stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
+                    for kind in (1,28):
+                        packet,peer=udp.recvfrom(512)
+                        self.assertEqual(packet[12:],question(name,kind)[12:])
+                        self.assertEqual(f.revision,1)
+                        udp.sendto(reply(packet,"192.0.2.1") if kind==1 else b"bad",peer)
+                        conn,_=tcp.accept()
+                        with conn:
+                            conn.settimeout(3)
+                            packet=read_frame(conn)
+                            self.assertEqual(packet[12:],question(name,kind)[12:])
+                            conn.sendall(frame(reply(packet,"192.0.2.2") if kind==1 else
+                                               packet[:2]+b"\x81\x80"+packet[4:]))
+                    out,err=child.communicate(timeout=5)
+                    self.assertEqual(child.returncode,0,err)
+                data=json.loads(out)
+                self.assertEqual(data["listen_port"],port)
+                a,aaaa=data["families"]
+                self.assertEqual(a["comparison"],"different")
+                self.assertEqual(a["udp"]["addresses"],1)
+                self.assertEqual(aaaa["comparison"],"inconclusive")
+                self.assertEqual(aaaa["udp"]["status"],"INVALID")
+                self.assertEqual(aaaa["tcp"]["addresses"],0)
+                self.assertNotIn(name.encode(),out)
+                self.assertNotIn(b"192.0.",out)
+
     def test_member_errors_are_independent_and_bounded(self):
         def warning(member):
             data = dict(upstream="kbox_node_"+member,error="secret.private",qname="hidden.test.")

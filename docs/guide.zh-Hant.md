@@ -338,6 +338,24 @@ kokorobox-dns query runtime/policy.web/session.json localhost AAAA tcp
 
 不使用系統解析器或額外代理，無 EDNS，單次時限約兩秒。UDP 截斷時明示 TRUNCATED，請自行用 TCP 重查。傳輸失敗不改走其他路徑。查詢結果不能證明實際勝出的上游、代理出口、快取命中或 DNSSEC 驗證。
 
+### 雙棧回覆診斷
+
+在 `run` 的「運行狀態 → 實際 DNS 查詢」填入名稱，按「比較 A／AAAA（UDP、TCP 共四次查詢）」。也可在受管測試實例執行下列命令。
+
+```sh
+kokorobox-dns diagnose runtime/policy.web/session.json localhost
+```
+
+操作只使用啟動時的回環 DNS 埠。依序各查一次 A UDP、A TCP、AAAA UDP、AAAA TCP，每次約兩秒上限，單次失敗仍繼續。它不讀取系統 DNS、不接受自訂目的地，也不使用草稿埠。僅在明確要求時送出，鎖定管理頁會清空結果，不會撤銷已送出的診斷。非本地名稱可能送到上游並寫入快取或查詢日誌。命令列參數也可能留在歷史紀錄。
+
+JSON 的 `families` 分開列出 A 和 AAAA 的 `udp`、`tcp` 與 `comparison`。回報狀態、回環時間、位址記錄筆數、位址最短 TTL 及可用的 SOA 負 TTL，省略名稱及答案位址。無回覆或傳輸失敗標示 `UNAVAILABLE`，封包解析失敗標示 `INVALID`。CLI 退出碼 0 只表示取得診斷報告。
+
+- `same` 表示兩種傳輸的狀態及支援的答案相符，可能同為空答案、NXDOMAIN 或 REFUSED。AAAA 停止轉送時應核對位址筆數與狀態。
+- `different` 表示狀態或答案有差異。比較包含記錄擁有者、CNAME 目標、位址及重複筆數，忽略順序、名稱大小寫及 TTL 差異。
+- `inconclusive` 表示資料不足，例如傳輸或解析失敗、截斷、超過 64 筆、含其他類型或兩側同為 SERVFAIL。
+
+比較限於上述欄位。兩次查詢可能共用快取，無法據此推定真實出口、答案正確性或污染。若要核對特定位址請使用單筆 `query`。若只需試算請用 `explain`。
+
 ### 試算草稿分流
 
 在 Web「分流與代理」展開「試算草稿分流」，填入名稱、選擇記錄類型後按「試算」。使用目前整份表單，包含尚未儲存的優先規則、Hosts、過濾、上游和代理變更。試算不增加草稿版本，也不送出 DNS 查詢。修改表單後請重新試算。

@@ -683,11 +683,14 @@ def check_lock(tab, server, origin, peer):
 
 def live_lookup(tab, root):
     from native_console import Fixture
-    from loopback import reply, question
+    from loopback import reply, question, frame, read_frame
     root.mkdir(mode=0o700)
     fixture = Fixture(root)
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
         udp.bind((HOST,0))
+        tcp.bind(udp.getsockname())
+        tcp.listen()
+        tcp.settimeout(4)
         udp.settimeout(3)
         port = udp.getsockname()[1]
         data = json.loads(fixture.source.read_text())
@@ -739,6 +742,21 @@ def live_lookup(tab, root):
             udp.sendto(reply(packet,"192.0.2.123"),peer)
             tab.wait("document.getElementById('live_result').textContent.includes('NOERROR')")
             assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
+            tab.click("#live_diagnose")
+            for kind in (1,28):
+                def answer(packet):
+                    assert packet[12:] == question("isolated.example",kind)[12:]
+                    return reply(packet,"192.0.2.123") if kind==1 else packet[:2]+b"\x81\x80"+packet[4:]
+                packet,peer=udp.recvfrom(512)
+                udp.sendto(answer(packet),peer)
+                conn,_=tcp.accept()
+                with conn:
+                    conn.settimeout(4)
+                    conn.sendall(frame(answer(read_frame(conn))))
+            tab.wait("document.getElementById('live_result').textContent.includes('回覆相同')")
+            result=tab.text("live_result")
+            assert all(s in result for s in ("AAAA","UDP","TCP","0 筆位址","1 筆位址","min TTL 30"))
+            assert "192.0." not in result and "isolated.example" not in result
             tab.click("#live_send")
             packet, peer = udp.recvfrom(512)
             tab.click("#logout")

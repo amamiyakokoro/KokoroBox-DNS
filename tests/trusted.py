@@ -274,6 +274,14 @@ def dual_stack_checks(folder, core, trusted, contexts, transport, proxied, expir
             live=inspect(dual[0],"AAAA","tcp")
             assert {row["value"] for row in live["answers"]}==set(remote.records[dual][2])
             assert all(0 < row["ttl"] <= 60 for row in live["answers"]) and len(remote.questions)==before
+            report=json.loads(subprocess.check_output([CLI,"diagnose",session,dual[0]]))
+            assert report["listen_port"] == port and len(remote.questions)==before
+            assert len(report["families"]) == 2 and dual[0] not in json.dumps(report)
+            for result, expected in zip(report["families"], (1,2)):
+                assert result["comparison"] == "same"
+                for protocol in ("udp","tcp"):
+                    assert result[protocol]["addresses"] == expected and result[protocol]["min_ttl"] > 0
+            print("PASS live dual-stack UDP/TCP summaries",transport,"proxy" if proxied else "direct")
             stay = ("stay.gray.example", 28)
             local.records[stay] = (0, 60, [local_v6])
             expect(stay, [local_v6], [local])
@@ -383,6 +391,12 @@ def aaaa_policy_check(core, trusted, root, contexts):
                 for name, server in [("other.test",local),("edge.test",remote)]:
                     assert answers(port,tcp,name)[0][2] == ip_address(server.ip).packed
                     assert not answers(port,tcp,name,28)
+            session = Path(tmp) / "policy.web" / "session.json"
+            report = json.loads(subprocess.check_output([CLI,"diagnose",session,"edge.test"]))
+            a,aaaa=report["families"]
+            assert a["comparison"] == aaaa["comparison"] == "same"
+            for transport in ("udp","tcp"):
+                assert a[transport]["addresses"] == 1 and aaaa[transport]["addresses"] == 0
             assert local.questions == [("other.test",1)] and remote.questions == [("edge.test",1)]
             assert relay.targets
     print("PASS upstream AAAA suppression, privacy and filter priority, cached A via direct/SOCKS5")
