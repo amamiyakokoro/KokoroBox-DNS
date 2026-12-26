@@ -59,6 +59,16 @@ class WebTest(unittest.TestCase):
         finally:
             client.close()
 
+    def test_ptr_zone_draft(self):
+        def save(rev, entries):
+            return self.request("/api/save", {"revision":rev,"settings":{"records":{"ptr_nxdomain":entries}}})
+        self.assertEqual(save(0, ["example.org"])[0],400)
+        for rev, entries in enumerate([["127.in-addr.arpa"],[]]):
+            code, _, raw = save(rev, entries)
+            self.assertEqual(code,200)
+            self.assertEqual(json.loads(raw)["diff"]["changes"],[{"field":"records.ptr_nxdomain"}])
+        self.assertEqual(self.source.read_bytes(),self.original)
+
     def test_ordered_group_edits(self):
         local = dict(transport="doh", server_name="192.0.2.12", dial_ip="192.0.2.12", port=443)
         remote = dict(transport="dot", server_name="dns.test", dial_ip="198.51.100.32", port=853)

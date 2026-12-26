@@ -11,6 +11,7 @@ use std::net::IpAddr;
 pub struct Records {
     hosts: Vec<String>,
     ptr: Vec<String>,
+    ptr_nxdomain: Vec<String>,
     ptr_from_hosts: bool,
     redirects: Vec<String>,
     pub private_domains: Vec<String>,
@@ -132,6 +133,23 @@ impl Records {
             plugins.push(json!({"tag":"static_ptr","type":"arbitrary","args":{"rules":rr}}));
             rules.push(json!({"matches":["qtype 12"],"exec":"$static_ptr"}));
             rules.push(json!({"matches":["qtype 12","has_resp"],"exec":"accept"}));
+        }
+        if !self.ptr_nxdomain.is_empty() {
+            for (i, s) in self.ptr_nxdomain.iter().enumerate() {
+                let zone = s.to_ascii_lowercase();
+                if !valid_name(&zone)
+                    || !["in-addr.arpa", "ip6.arpa"].iter().any(|suffix| {
+                        zone == *suffix
+                            || zone.strip_suffix(suffix).is_some_and(|p| p.ends_with('.'))
+                    })
+                {
+                    return Err(format!(
+                        "records.ptr_nxdomain[{i}]: expected reverse DNS suffix"
+                    ));
+                }
+            }
+            plugins.push(json!({"tag":"negative_ptr","type":"domain_set","args":{"exps":suffixes(&self.ptr_nxdomain)}}));
+            rules.push(json!({"matches":["qtype 12","qname $negative_ptr"],"exec":"reject 3"}));
         }
         Ok(StaticHosts { names, entries })
     }

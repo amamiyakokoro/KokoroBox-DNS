@@ -25,7 +25,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 # a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
-    "records": {"hosts": [], "ptr": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
+    "records": {"hosts": [], "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
     "resolution": {"cache_entries": 0, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": []},
 }
@@ -120,6 +120,8 @@ def projection(policy, network=False):
         values = policy.get(group) or {}
         view[group] = {k: values.get(k, default) for k, default in defaults.items()}
     # Keep pre-existing fingerprints stable when automatic PTR is disabled.
+    if not view["records"]["ptr_nxdomain"]:
+        del view["records"]["ptr_nxdomain"]
     if not view["records"]["ptr_from_hosts"]:
         del view["records"]["ptr_from_hosts"]
     view["filter"]["rules"] = [line for line in view["filter"]["rules"] if line.strip()]
@@ -139,7 +141,7 @@ def policy_diff(base, draft, network=False):
         if old == new:
             return
         change = {"field": field}
-        if isinstance(old, list):
+        if isinstance(old, list) and isinstance(new, list):
             # Count duplicates and preserve order-only changes as +0/-0.
             delta = Counter(new)
             delta.subtract(old)

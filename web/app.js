@@ -25,7 +25,7 @@ function updateCount() {
   el("count").textContent = t("{0} 個非空白行", el("rules").value.split("\n").filter(x => x.trim()).length);
 }
 const lists = {
-  records: ["hosts", "ptr", "redirects", "private_domains"],
+  records: ["hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
   resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const numbers = ["cache_entries", "ddns_ttl"];
@@ -318,7 +318,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數"
 };

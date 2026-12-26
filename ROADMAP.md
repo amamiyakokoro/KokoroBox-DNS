@@ -12,13 +12,20 @@
 
 ## 驗證及遷移關卡
 
-開發版已加入 [DoH IP 身分與明確選用的區網 SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理)，未包含在 0.1.1 發行檔。[政策測試](src/policy_tests.rs) 覆蓋位址範圍、埠衝突與 TLS 設定。[測試上游](tests/trusted.py) 已在只啟用回環的 Linux x86_64 網路命名空間核對 IP SAN 正反例。區網代理無路由時，UDP／TCP 均回 SERVFAIL，受控上游未觀察到直連或轉送至本地，UDP 計數符合預期。多上游並行、未知網域回退、完整清單語法及前端封鎖回應仍需獨立驗收。
+開發版已加入 [DoH IP 身分與明確選用的區網 SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理)，未包含在 0.1.1 發行檔。[政策測試](src/policy_tests.rs) 覆蓋位址範圍、埠衝突與 TLS 設定。[測試上游](tests/trusted.py) 已在只啟用回環的 Linux x86_64 網路命名空間核對 IP SAN 正反例。區網代理無路由時，UDP／TCP 均回 SERVFAIL，受控上游未觀察到直連或轉送至本地，UDP 計數符合預期。同組雙上游、單端和雙端故障、[有序分流](docs/guide.zh-Hant.md#開發版的優先規則)、HTTPS 記錄阻擋與選用的 gray 預設路徑已通過受控測試。保留現有簡單後綴的重疊檢查。
 
 [原生管理頁測試](tests/native_console.py) 與[共用 HTTP 測試](tests/web.py) 核對 UI 資源、預覽、摘要、跨後端讀寫、埠衝突及權限。Chrome 159 已對兩種後端驗證匯入、鎖定、返回、跨站拒絕與 CSP。Rust 使用本身的政策編譯器，舊版可用 `--bin` 另選工具。保留 [Python 入口](web/server.py)，待跨版本流程與 Linux 實際運行確認後再評估移除。
 
 [獨立上游核心](docs/guide.zh-Hant.md#獨立上游核心) 共用[版本鎖檔](packaging/cores.lock.json)。[離線測試](tests/cores.py) 檢查格式、來源限制、平台、大小、摘要與現有檔案比對。已重新核驗兩份 ARM64 快取及 Linux x86_64 執行中的 MosDNS v5.3.4。現場 AGH 未按鎖檔核驗。
 
-Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](packaging/rocky-smoke.json)。[CLI 測試](tests/cli.rs) 離線核對版本、回環位址與五種查詢路徑。[手動發行流程](.github/workflows/release.yml) 預設只建置候選包。候選包內嵌原介面，另附上游鎖檔與離線核驗工具。建立未公開草稿須另行授權兩核心的[隔離測試](packaging/test_upstreams.sh)並通過。已離線測試封裝、雜湊、版本、核心測試授權與標籤拒絕條件。已在 Rocky 8.10 驗證 0.1.1 發行包摘要、musl 執行檔、回環 UDP／TCP 就緒及內嵌管理頁權限。該版本須轉接才可測試上述兩種入口。另以開發版 GNU 建置直接測試兩組上游，每次各選一個端點。公開樣本有回覆差異及偶發 SERVFAIL，尚未通過完整[主機遷移驗收](docs/ROCKY.md)。新功能仍需測試未來 musl 成品。
+Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](packaging/rocky-smoke.json)。[CLI 測試](tests/cli.rs) 離線核對版本、回環位址與五種查詢路徑。[手動發行流程](.github/workflows/release.yml) 預設只建置候選包。候選包內嵌原介面，另附上游鎖檔與離線核驗工具。建立未公開草稿須另行授權兩核心的[隔離測試](packaging/test_upstreams.sh)並通過。已離線測試封裝、雜湊、版本、核心測試授權與標籤拒絕條件。已在 Rocky 8.10 驗證 0.1.1 發行包摘要、musl 執行檔、回環 UDP／TCP 就緒及內嵌管理頁權限。該版本須轉接才可測試上述兩種入口。首次以開發版 GNU 建置每組各選一個端點，曾有 SERVFAIL。第二輪每組均配置兩個端點，載入可轉換的分流與 IP 清單。補齊 PTR 後，公開樣本與後端的回覆碼全數相同，一個名稱在兩種傳輸的記錄集合仍有差異。另用無外網命名空間驗證大型合成草稿的預覽、重排、儲存及原政策持續運行。
+
+**下階段以先替代後端、保留 AGH 為目標**。參考 [Rocky 遷移條件](docs/ROCKY.md#migration-gates)。以下項目均須在正式切換前評估。
+
+- P0 核對正規式與附加標記的有效範圍。對照白名單及其他差異的實際路徑、記錄和 TTL，分開驗證冷快取與熱快取。
+- P0 確認未知名稱的 IP 接受規則與故障行為。現有 gray 採循序重查，尚未提供定時並行備援。驗證各代理出口、延遲、失敗和恢復。核對現有非回環客戶端、AGH 快取、前端阻擋與反查。
+- P0 重驗未來 musl 成品並演練獨立前端切換與回退。保留兩個現有服務，直到另行授權。
+- P1 評估快取持久化、清單更新及復原。若要淘汰 AGH，再單獨驗收過濾相容性、歷史日誌、統計和客戶端服務。
 
 1. [回環測試](tests/loopback.py) 和 [代理測試](tests/proxy.py) 分別檢查本地加密入口、不可接受的上游憑證、代理斷線與錯誤路徑。macOS 的系統信任未接受測試 CA。[隔離腳本](tests/linux_arm64.sh) 在 Linux arm64 使用短效 CA 完成受信任 DoT／DoH、未知 CA、錯誤主機名、上游與代理中斷驗證，保持 TLS 驗證開啟。腳本可用 `--cached` 重用兩個指定版本的官方壓縮檔，每次核驗檔案大小及 SHA-256，測後只清理臨時副本。[離線快取測試](tests/release_cache.py) 以隔離資料驗證缺檔、符號連結、長度差一位元組及等長錯檔均遭拒絕。
 2. [進階測試](tests/advanced.py) 以真實核心的本地答案驗證客戶端，另以固定回覆檢查政策。已於隔離 Linux arm64 實測 UDP／TCP 的 Hosts 衍生 IPv4／IPv6 PTR、共用位址明列優先及未知 PTR 拒絕。[真實加密上游測試](tests/trusted.py) 另核對 A 查詢、灰名單重查、拒絕 IP、快取和 DDNS，觀察兩條路徑的名稱、TLS SNI、SOCKS5 連線與 UDP 數量。隔離 Linux 的 DoT 和 DoH 已通過直連／SOCKS5 的 AAAA、同一回覆混合位址、NXDOMAIN 與 NODATA 命中測試。透過 SOCKS5 另驗證負快取到期，需注意 [NXDOMAIN 固定 30 秒](docs/guide.zh-Hant.md#隔離-linux-上游驗證)。未驗證正式網路的快取行為。IP 所屬區域或上游速度都不能證實答案真偽。

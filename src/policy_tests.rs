@@ -559,6 +559,27 @@ fn private_zones_exempt_exact_static_owners_only() {
 }
 
 #[test]
+fn reverse_nxdomain_is_ptr_only_and_follows_static_answers() {
+    let mut p = policy();
+    p["records"] =
+        json!({"ptr":["127.0.0.1 one.test"], "ptr_nxdomain":["127.in-addr.arpa","ip6.arpa"]});
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    for (n, q, r) in [
+        ("1.0.0.127.in-addr.arpa", "PTR", "static_ptr"),
+        ("2.0.0.127.in-addr.arpa", "PTR", "nxdomain"),
+        ("a.ip6.arpa", "PTR", "nxdomain"),
+        ("a.ip6.arpa", "A", "refused"),
+        ("2.0.0.10.in-addr.arpa", "PTR", "refused"),
+    ] {
+        assert_eq!(crate::explain::predict(&model, n, q).unwrap()["route"], r);
+    }
+    for bad in ["example.com", "notip6.arpa", "in-addr.arpa full:evil"] {
+        p["records"]["ptr_nxdomain"] = json!([bad]);
+        assert!(compile(p.clone()).is_err());
+    }
+}
+
+#[test]
 fn static_ptr_precedes_terminal_refusal_for_unknown_reverse_names() {
     let mut input = policy();
     input["query_log"] = json!(true);

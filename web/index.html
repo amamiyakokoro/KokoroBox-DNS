@@ -179,6 +179,9 @@
         <label for="ptr">反向解析 · PTR</label>
         <p>每行填寫一個 IP 和主機名。未知位址的反查將被拒絕。</p>
         <textarea autocomplete="off" id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>
+        <label for="ptr_nxdomain">反查 NXDOMAIN 後綴</label>
+        <p>每行一個反向區後綴。靜態 PTR 優先，其他未命中的反查仍回 REFUSED。</p>
+        <textarea autocomplete="off" id="ptr_nxdomain" rows="3" spellcheck="false" placeholder="127.in-addr.arpa"></textarea>
         <label class="switch">從 Hosts 產生 PTR<input autocomplete="off" id="ptr_from_hosts" type="checkbox" role="switch"></label>
         <p>共用 IP 請明列 PTR，手動設定優先。反查可能顯示已封鎖的主機名稱。</p>
       </div>

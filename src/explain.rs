@@ -143,7 +143,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             "accept" if ptr => ("static_ptr", "ptr"),
             "reject 3" => {
                 report["rcode"] = json!(3);
-                ("nxdomain", "qtype")
+                ("nxdomain", if kind == 12 { "ptr_zone" } else { "qtype" })
             }
             "reject 5" => {
                 report["rcode"] = json!(5);

@@ -2,6 +2,8 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["反查 NXDOMAIN 後綴", ["PTR NXDOMAIN suffixes","反查 NXDOMAIN 后缀"]],
+  ["每行一個反向區後綴。靜態 PTR 優先，其他未命中的反查仍回 REFUSED。", ["One reverse zone suffix per line. Static PTR wins. Other unmatched reverse queries still return REFUSED.","每行一个反向区后缀。静态 PTR 优先，其他未命中的反查仍回 REFUSED。"]],
   ["本地第二上游",["Second local upstream","本地第二上游"]],
   ["境外第二上游",["Second remote upstream","境外第二上游"]],
   ["啟用同組並行查詢",["Enable parallel queries in this group","启用同组并行查询"]],

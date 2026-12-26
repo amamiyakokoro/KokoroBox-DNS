@@ -147,6 +147,9 @@ fn normalized(policy: &Value, network: bool) -> Value {
             }
         }
     }
+    if v["records"]["ptr_nxdomain"] == json!([]) {
+        v["records"].as_object_mut().unwrap().remove("ptr_nxdomain");
+    }
     if v["records"]["ptr_from_hosts"] == false {
         v["records"]
             .as_object_mut()
@@ -194,6 +197,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "hosts",
                     "ptr",
                     "ptr_from_hosts",
+                    "ptr_nxdomain",
                     "redirects",
                     "private_domains",
                 ],

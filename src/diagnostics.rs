@@ -112,6 +112,7 @@ impl Language {
                 "socks5 須使用不衝突的回環連接埠，最小為 1024",
                 "socks5 须使用不冲突的回环端口，最小为 1024",
             ),
+            "expected reverse DNS suffix" => ("請填寫反向 DNS 後綴", "请填写反向 DNS 后缀"),
             "invalid ordered rule" => ("優先規則的動作或條件無效", "优先规则的动作或条件无效"),
             "too many ordered rule groups" => {
                 ("優先規則分組超過 256 組", "优先规则分组超过 256 组")
