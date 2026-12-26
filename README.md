@@ -190,6 +190,12 @@ bin=./target/debug/kokorobox-dns
 - 在另一個終端對已啟動的測試實例執行 `./target/debug/kokorobox-dns doctor runtime/policy.json`。檢查政策結構後，只向政策的 `127.0.0.1:listen_port` 查詢 localhost，驗證 UDP／TCP 各自的 A 和 AAAA、交易 ID、狀態與記錄內容。四項都成功時輸出 JSON，失敗結束碼非零。它不驗證執行中核心身分、實際載入的設定、金鑰檔、加密入口、代理或上游。
 - 驗證時將測試查詢明確送往選定的回環埠，分別測 UDP 和 TCP，不要改動系統解析器。例如已有 dig 且有受控測試區域時，可執行 `dig @127.0.0.1 -p 15353 a.lab.test A` 及相同命令加 `+tcp`。請換成自己測試環境的名稱與埠。
 
+### 隔離回退演練
+
+離線建置後執行 `python3 -B tests/loopback.py`。這個預設模式只啟停倉庫內的 mock。它在臨時目錄以 Web 編輯器建立封鎖回應不同的兩份草稿 A、B，依序啟動 A、B、A。每次都重新 `check` 同一版本的政策與輸出，再明確 `run`，核對 mock 實際讀入的設定摘要及同一回環埠的 UDP／TCP 回覆。另測試混用 A 政策與 B 設定時，兩個命令都拒絕。回退後管理程式的最新草稿仍為 B。原檔及兩個版本均保留至測試結束。
+
+此演練只驗證檔案配對和前景程序切換。mock 回固定答案。尚待用真實核心在獨立環境重驗舊版本的規則、加密查詢及出口。屆時需保留舊版本的完整檔案、依賴、代理選項及信任條件，先核對舊版本，再停止自有測試程序、明確啟動舊版本並重新驗收。切換會短暫中斷。若舊版本檢查失敗，請中止切換。Web 沒有重啟或自動回退權限。
+
 ## 防污染能力及限制
 
 1. **傳輸與 bootstrap**　上游只接受 DoH／DoT。設定將憑證名稱保留在 `addr`，另以 `dial_addr` 指定已知 IP 和埠，保持 TLS 驗證開啟。沒有額外的明文 bootstrap 查詢。從可信渠道確認 IP，若供應商換址需更新政策。這沒有釘選憑證或公鑰。參考 [MosDNS 上游連線](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。

@@ -1,5 +1,6 @@
 """Isolated launch test. Real MosDNS and a test CA require explicit opt-in."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -175,6 +176,46 @@ def check_untrusted(port, attempts, default):
             assert query(port, tcp, name, kind)[3] & 15 == 5
         assert len(attempts) == before, "refused query reached an upstream"
         print(f"PASS: default={default} {'TCP' if tcp else 'UDP'}: 2 local A/AAAA, 6 routed SERVFAIL, 2 REFUSED")
+
+
+def mock_rollback(folder, mock, policy, config, env, port, ready):
+    """Explicit A -> B -> A restart. The mock never interprets the filter."""
+    sys.path.insert(0, str(ROOT / "web"))
+    from server import Editor
+    drafts = folder / "drafts"
+    editor = Editor(policy, CLI, drafts, None)
+    original = (policy.read_bytes(), config.read_bytes())
+
+    def launch(pair, expected):
+        subprocess.run([CLI, "check", *pair], check=True, timeout=3, capture_output=True)
+        with tempfile.TemporaryFile(dir=folder) as log:
+            with running(mock, *pair, env, log) as proc:
+                ready(proc)
+                for tcp in (False, True):
+                    assert query(port, tcp, "rollback.test").endswith(socket.inet_aton("192.0.2.99"))
+                assert proc.poll() is None
+            log.seek(0)
+            assert log.read().strip() == b"mock loaded " + hashlib.sha256(expected).hexdigest().encode()
+
+    versions = []
+    for revision, action in enumerate(("nxdomain", "refused")):
+        result = editor.request("/api/save", {"revision": revision, "settings": {
+            "filter": {"enabled": True, "rules": ["blocked.example"], "response": action}}})
+        path = drafts / result["folder"]
+        pair = path / "policy.json", path / "mosdns.json"
+        versions.append((pair, pair[1].read_bytes()))
+    (old, old_bytes), (new, new_bytes) = versions
+    assert old_bytes != new_bytes
+    launch(old, old_bytes)
+    launch(new, new_bytes)
+    # Block an accidental mix of versions before replacing the launcher.
+    assert b"differs from policy" in expect_failure("check", old[0], new[1])
+    assert b"differs from policy" in expect_failure("run", old[0], new[1], mock)
+    launch(old, old_bytes)
+    assert original == (policy.read_bytes(), config.read_bytes())
+    assert editor.revision == 2 and editor.policy["filter"]["response"] == "refused"
+    assert old[1].read_bytes() == old_bytes and new[1].read_bytes() == new_bytes
+    print("PASS: mock draft A -> B -> A, mismatched pair rejected, UDP/TCP after each restart")
 
 
 def exercise(folder, args, local, remote):
@@ -355,6 +396,8 @@ def exercise(folder, args, local, remote):
             assert query(port, True, "local.example").endswith(socket.inet_aton("192.0.2.1"))
             for tcp in [False, True]:
                 assert query(port, tcp, "remote.example")[3] & 15 == 2
+    else:
+        mock_rollback(folder, mock, policy, config, env, port, ready)
     print("PASS: real MosDNS + loopback DoT" if args.core else
           "PASS: mock launch and UDP/TCP only. Real MosDNS and TLS NOT tested.")
 
