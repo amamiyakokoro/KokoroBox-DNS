@@ -368,6 +368,40 @@ class Native(unittest.TestCase):
         self.assertEqual(reopened.policy,expected)
         reopened.render("check",saved/"policy.json",saved/"mosdns.json")
 
+    def test_tls_ports_only_merge_without_paths(self):
+        f=self.f
+        source=json.loads(f.source.read_text())
+        private={}
+        for key in ("cert","key"):
+            path=f.root/("never-expose-"+key)
+            path.write_text("placeholder")
+            path.chmod(0o600)
+            private[key]=str(path)
+        source["client_tls"]=dict(private,dot_port=18530,doh_port=18443)
+        f.source.write_text(json.dumps(source))
+        ref=Editor(f.source,f.cli,f.root/"other",None)
+        with f.running(standalone=True):
+            ref.web_port=f.port
+            self.assertEqual(f.policy["client_tls"],dict(dot_port=18530,doh_port=18443))
+            self.assertNotIn("never-expose",json.dumps(f.api("state")))
+            for bad in (None,[],dict(cert="/tmp/other"),dict(key=None),dict(doh_port=f.port),
+                        dict(dot_port=18443),dict(doq_port=15353),dict(dot_port=None,doh_port=None),
+                        dict(doq_port=53),dict(dot_port="2053")):
+                body=dict(revision=0,settings=dict(client_tls=bad))
+                with self.assertRaises(ValueError):
+                    ref.request("/api/save",body)
+                self.assertEqual(f.request("/api/save",body)[0],400)
+            body=dict(revision=0,settings=dict(client_tls=dict(doh_port=None,doq_port=18530)))
+            self.assertEqual(f.api("preview",body),ref.request("/api/preview",body))
+            q=dict(body,name="localhost",qtype="AAAA")
+            self.assertEqual(f.api("explain",q),ref.request("/api/explain",q))
+            result=f.api("save",body)
+            other=ref.request("/api/save",body)
+            self.assertEqual(f.policy["client_tls"],dict(dot_port=18530,doq_port=18530))
+            for folder in [f.workspace/result["folder"],ref.workspace/other["folder"]]:
+                self.assertEqual(json.loads((folder/"policy.json").read_text())["client_tls"],{**private,**f.policy["client_tls"]})
+            self.assertEqual(json.loads(f.source.read_text()),source)
+
     def test_web_workspace_and_proxy_override(self):
         f = self.f
         private = f.root/"private"

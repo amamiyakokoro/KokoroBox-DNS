@@ -19,6 +19,7 @@ import threading
 HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
 SECONDARY = ("local_secondary", "remote_secondary")
+TLS_PORTS = ("dot_port", "doh_port", "doq_port")
 NETWORK = {"listen_port", "local", "remote", *SECONDARY}
 GROUPS = ("records", "resolution", "local", "remote")
 # Defaults for editable sections mirror the Rust policy.  Treat remote_path as
@@ -103,6 +104,8 @@ def check_form(policy):
             continue
         if not isinstance(policy.get(key, {}), dict):
             raise ValueError(f"{key} must be an object")
+    if policy.get("client_tls") is not None and not isinstance(policy["client_tls"], dict):
+        raise ValueError("invalid client_tls")
     for key in SECONDARY:
         if policy.get(key) is not None and not isinstance(policy[key], dict):
             raise ValueError("expected secondary endpoint")
@@ -120,11 +123,18 @@ def check_form(policy):
         raise ValueError("invalid default route")
 
 
+def editable(policy):
+    view = {k:v for k,v in policy.items() if k in FIELDS}
+    if policy.get("client_tls"):
+        view["client_tls"] = {k:policy["client_tls"][k] for k in TLS_PORTS if policy["client_tls"].get(k) is not None}
+    return view
+
+
 def projection(policy, network=False):
     """Only editable fields, with equivalent unset/empty form values normalized."""
-    view = {k: policy[k] for k in FIELDS if k in policy}
+    view = editable(policy)
     if not network:  # Preserve the original API fingerprint for older clients.
-        for k in NETWORK:
+        for k in (*NETWORK, "client_tls"):
             view.pop(k, None)
     for key in SECONDARY:
         if view.get(key) is None:
@@ -172,7 +182,10 @@ def policy_diff(base, draft, network=False):
         changes.append(change)
 
     for field in sorted(before.keys() | after.keys()):
-        if field in ("local", "remote"):
+        if field == "client_tls":
+            for key in TLS_PORTS:
+                compare(f"client_tls.{key}", before[field].get(key), after[field].get(key))
+        elif field in ("local", "remote"):
             for key in sorted(before[field].keys() | after[field].keys()):
                 compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         elif field in DEFAULTS:
@@ -241,7 +254,7 @@ class Editor:
         with self.lock:
             if action == "/api/state":
                 # No client-supplied paths and no private key paths in the response.
-                view = {k: v for k, v in self.policy.items() if k in FIELDS}
+                view = editable(self.policy)
                 return dict(settings=view, revision=self.revision, logs=bool(self.log),
                             port=self.initial_port,
                             servers=[self.policy[k]["server_name"] for k in ("local", "remote")])
@@ -255,9 +268,20 @@ class Editor:
             if type(body["revision"]) is not int or body["revision"] != self.revision:
                 raise ValueError("版本已變更，請重新載入")
             settings = body["settings"]
-            if not isinstance(settings, dict) or not set(settings) <= FIELDS:
+            if not isinstance(settings, dict) or not set(settings) <= (FIELDS | {"client_tls"}):
                 raise ValueError("unsupported fields")
             candidate = {**self.policy, **settings}
+            if "client_tls" in settings:
+                ports = settings["client_tls"]
+                if (not self.policy.get("client_tls") or not isinstance(ports,dict)
+                        or any(k not in TLS_PORTS for k in ports)):
+                    raise ValueError("政策欄位或格式不正確")
+                tls = candidate["client_tls"] = dict(self.policy["client_tls"])
+                for field,value in ports.items():
+                    if value is None:
+                        tls.pop(field,None)
+                    else:
+                        tls[field]=value
             # A partial section edit must not remove unedited records or IP guards.
             # Clearing a number explicitly restores the Rust default.
             for group in GROUPS:
@@ -275,6 +299,7 @@ class Editor:
                             candidate[group].pop(key)
             check_form(candidate)
             if self.web_port and (candidate["listen_port"] == self.web_port
+                    or any((candidate.get("client_tls") or {}).get(k)==self.web_port for k in TLS_PORTS[:2])
                     or candidate["remote_path"] == {"socks5": f"127.0.0.1:{self.web_port}"}
                     or any(s.get("dial_ip") == "127.0.0.1" and s.get("port") == self.web_port
                            for group in candidate.get("upstream_groups", []) for s in group["upstreams"])
@@ -299,7 +324,7 @@ class Editor:
                 self.render("check", policy.absolute(), config.absolute(), language=language)
                 plugins = json.loads(config.read_bytes())["plugins"]
                 counts = {p["tag"]: len(p["args"]["exps"]) for p in plugins if p["type"] == "domain_set"}
-                diff = policy_diff(self.policy, candidate, bool(NETWORK.intersection(settings)))
+                diff = policy_diff(self.policy, candidate, bool((NETWORK | {"client_tls"}).intersection(settings)))
                 if action == "/api/save":
                     self.revision += 1
                     self.policy = candidate

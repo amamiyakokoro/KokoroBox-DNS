@@ -170,6 +170,7 @@ function readGroups() {
     return group;
   });
 }
+const tlsPorts = ["dot_port","doh_port","doq_port"];
 function port(id) {
   const raw = el(id).value.trim();
   if (!/^[0-9]{1,5}$/.test(raw)) throw Error(t("埠號必須為整數。"));
@@ -206,6 +207,9 @@ function fill() {
   el("querylog").checked = v.query_log === true;
   el("ptr_from_hosts").checked = v.records?.ptr_from_hosts === true;
   el("listen_port").value = String(v.listen_port);
+  el("tls_ports").hidden = !v.client_tls;
+  el("tls_missing").hidden = !!v.client_tls;
+  for (const id of tlsPorts) el(id).value = String(v.client_tls?.[id] ?? "");
   for (const k of ["local", "remote"]) {
     for (const field of upstreamFields) el(k + "_" + field).value = String(v[k][field]);
     el(k).value = v[k + "_domains"].join("\n");
@@ -236,6 +240,13 @@ function settings() {
   };
   if (groupList.children.length || data.settings.upstream_groups) next.upstream_groups = readGroups();
   next.listen_port = port("listen_port");
+  if (data.settings.client_tls) {
+    next.client_tls = {...data.settings.client_tls};
+    for (const id of tlsPorts) {
+      if (el(id).value.trim()) next.client_tls[id] = port(id);
+      else if (id in next.client_tls) next.client_tls[id] = null;
+    }
+  }
   if (el("ordered_rules").value || data.settings.ordered_rules) next.ordered_rules = names("ordered_rules");
   for (const k of ["local", "remote", ...secondary]) {
     if (secondary.includes(k) && !el(k + "_enabled").checked) {
@@ -402,6 +413,8 @@ function lock() {
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
   el("cache_plan").hidden = el("live_panel").hidden = el("explain_active").hidden = true;
+  el("tls_ports").hidden = true;
+  el("tls_missing").hidden = false;
   el("keep_snapshot").hidden = true;
   el("skip_snapshot").hidden = false;
   el("report").hidden = el("comparison").hidden = true;
@@ -698,6 +711,7 @@ const labels = {
   upstream_groups:"上游群組",
   doh_path:"DoH 路徑", fallback_threshold_ms:"回退門檻（毫秒）",
   fallback_always_standby:"同步查詢境外備援", fallback_require_all:"要求全部 IP 符合本地清單",
+  dot_port:"DoT 埠", doh_port:"DoH 埠", doq_port:"DoQ 埠",
   listen_port:"回環 DNS 埠", transport:"傳輸協定", server_name:"TLS 伺服器名稱", dial_ip:"固定 IP", port:"上游埠",
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",

@@ -217,6 +217,16 @@
       <p>只修改草稿。DoH 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
       <label for="listen_port">回環 DNS 埠</label>
       <input id="listen_port" autocomplete="off" inputmode="numeric" placeholder="1024–65535">
+      <h2>本地加密入口</h2>
+      <p id="tls_missing">請先在政策中配置用戶端 TLS 憑證、私鑰及至少一個入口。</p>
+      <div id="tls_ports" hidden>
+        <p>沿用原有憑證。留白可停用個別入口，至少保留一個。DoT 和 DoH 使用不同的 TCP 埠，DoQ 使用 UDP。</p>
+        <div class="fields">
+          <div><label for="dot_port">DoT 埠</label><input id="dot_port" inputmode="numeric" autocomplete="off"></div>
+          <div><label for="doh_port">DoH 埠</label><input id="doh_port" inputmode="numeric" autocomplete="off"></div>
+          <div><label for="doq_port">DoQ 埠</label><input id="doq_port" inputmode="numeric" autocomplete="off"></div>
+        </div>
+      </div>
       <div class="fields">
         <div>
           <h2>本地上游</h2>

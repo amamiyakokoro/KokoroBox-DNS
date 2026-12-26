@@ -575,12 +575,32 @@ def live_lookup(tab, root):
         port = udp.getsockname()[1]
         data = json.loads(fixture.source.read_text())
         data["listen_port"] = port
+        data["client_tls"]={"dot_port":18530}
+        for field in ("cert","key"):
+            path=root/("placeholder-"+field)
+            path.write_text("mock fixture only")
+            path.chmod(0o600)
+            data["client_tls"][field]=str(path)
         fixture.source.write_text(json.dumps(data))
         cache=fixture.persistent_core()
         with fixture.running("--cache-dir",cache):
             fixture.api("save",dict(settings={"listen_port":21554},revision=0))
             tab.go(fixture.origin + "/")
             login(tab,fixture)
+            tab.click("[data-view=routing]")
+            tab.click("#connection summary")
+            assert tab.js("document.getElementById('dot_port').value")=="18530"
+            tab.fill("doh_port","18530")
+            tab.click("#preview")
+            tab.wait("document.getElementById('notice').classList.contains('bad')")
+            tab.fill("doh_port","18443")
+            tab.fill("doq_port","18530")
+            tab.click("#preview")
+            tab.wait("document.getElementById('notice').textContent.includes('DoQ 埠')")
+            tab.click("#save")
+            tab.wait("document.getElementById('notice').textContent.includes('未套用')")
+            assert fixture.policy["client_tls"]==dict(dot_port=18530,doh_port=18443,doq_port=18530)
+            assert fixture.api("status")["active"]["doh_port"] is None
             tab.click("[data-view=runtime]")
             tab.click("#skip_snapshot")
             tab.wait("document.getElementById('cache_state').textContent.includes('不儲存快照')")
@@ -601,7 +621,7 @@ def live_lookup(tab, root):
             udp.sendto(reply(packet,"192.0.2.123"),peer)
             time.sleep(.1)
             assert not tab.text("live_result") and not tab.js("document.getElementById('live_name').value")
-            assert fixture.revision == 1 and not tab.text("cache_state")
+            assert fixture.revision == 2 and not tab.text("cache_state")
     print("PASS live query targets startup port and late answers cannot repopulate locked UI")
 
 

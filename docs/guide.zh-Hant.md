@@ -335,6 +335,12 @@ mkdir -m 700 runtime/cache
 }
 ```
 
+開發版的 Web「分流與代理」→「DNS 監聽埠與加密上游」→「本地加密入口」可修改既有 `client_tls` 的三個埠。初次設定須在主機配置憑證、私鑰與至少一個入口。Web 僅讀寫埠欄位，鎖定後清除表單。留白停用個別協定，至少保留一個。全部停用須在政策移除整個區段。
+
+試算和差異預覽會檢查埠衝突，分流政策仍由所有入口共用。草稿只保留原有憑證及金鑰路徑，管理 API 不傳回路徑，也不接受路徑變更。儲存不開啟新埠。用 `check` 核對新檔案配對，透過 `status` 比對啟動埠與草稿埠。實際綁定、憑證內容及用戶端信任須另外驗證。
+
+[入口隔離測試](../tests/tls_draft.py) 可在只有回環的 Linux 測試命名空間執行 `python3 -B tests/tls_draft.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl`。測試經管理 API 建立草稿，獨立啟動新配對，檢查 DoT、DoH GET／POST、錯誤名稱及 DoQ UDP 埠。只有現有 OpenSSL 支援 QUIC 時才送出 DoQ 查詢。
+
 | 客戶端入口 | 連線目的地 | 協定及核心插件 |
 |---|---|---|
 | DoT | `127.0.0.1:18530` TCP | [tcp_server](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/server/tcp_server/tcp_server.go#L76-L101) 加 TLS |

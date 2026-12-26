@@ -21,6 +21,7 @@ pub const LOG_UNAVAILABLE: &str = "log input unavailable";
 pub const LIMIT: usize = 4 * 1024 * 1024;
 const INVALID: &str = "政策欄位或格式不正確";
 const GROUPS: [&str; 5] = ["records", "resolution", "filter", "local", "remote"];
+const TLS_PORTS: [&str; 3] = ["dot_port", "doh_port", "doq_port"];
 const SECONDARY: [&str; 2] = ["local_secondary", "remote_secondary"];
 const FIELDS: [&str; 15] = [
     "upstream_groups",
@@ -88,6 +89,7 @@ impl<'de> Deserialize<'de> for Unique {
 
 fn shape(data: &Value) -> Result<(), String> {
     if !data.is_object()
+        || !(data["client_tls"].is_null() || data["client_tls"].is_object())
         || GROUPS.iter().any(|&k| {
             data.get(k)
                 .is_some_and(|v| !v.is_object() && !(k == "filter" && v.is_null()))
@@ -123,12 +125,21 @@ fn view(policy: &Value) -> Value {
             out[field] = value.clone();
         }
     }
+    // Never project the client's certificate or key paths.
+    if policy["client_tls"].is_object() {
+        for port in TLS_PORTS {
+            if !policy["client_tls"][port].is_null() {
+                out["client_tls"][port] = policy["client_tls"][port].clone();
+            }
+        }
+    }
     out
 }
 fn normalized(policy: &Value, network: bool) -> Value {
     let mut v = view(policy);
     if !network {
         for field in [
+            "client_tls",
             "local",
             "remote",
             "listen_port",
@@ -205,7 +216,11 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
     for k in fields {
-        if GROUPS.contains(&k) {
+        if k == "client_tls" {
+            for port in TLS_PORTS {
+                compare(format!("client_tls.{port}"), &a[k][port], &b[k][port]);
+            }
+        } else if GROUPS.contains(&k) {
             let fields: &[&str] = match k {
                 "filter" => &["enabled", "rules", "response"],
                 "records" => &[
@@ -460,6 +475,20 @@ impl Editor {
         }
         let mut next = self.policy.clone();
         for (key, v) in req["settings"].as_object().ok_or(INVALID)? {
+            if key == "client_tls" {
+                let current = next["client_tls"].as_object_mut().ok_or(INVALID)?;
+                for (field, value) in v.as_object().ok_or(INVALID)? {
+                    if !TLS_PORTS.contains(&field.as_str()) {
+                        return Err(INVALID.into());
+                    }
+                    if value.is_null() {
+                        current.remove(field);
+                    } else {
+                        current.insert(field.clone(), value.clone());
+                    }
+                }
+                continue;
+            }
             if !FIELDS.contains(&key.as_str()) {
                 return Err(INVALID.into());
             }
@@ -523,6 +552,7 @@ impl Editor {
             }
         }
         let network = [
+            "client_tls",
             "local",
             "remote",
             "listen_port",

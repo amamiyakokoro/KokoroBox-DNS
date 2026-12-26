@@ -2,6 +2,12 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["本地加密入口",["Encrypted client listeners","本地加密入口"]],
+  ["請先在政策中配置用戶端 TLS 憑證、私鑰及至少一個入口。",["Configure the TLS certificate, private key and at least one listener in the policy first.","请先在策略中配置客户端 TLS 证书、私钥及至少一个入口。"]],
+  ["沿用原有憑證。留白可停用個別入口，至少保留一個。DoT 和 DoH 使用不同的 TCP 埠，DoQ 使用 UDP。",["The configured certificate is reused. Clear a port to disable that listener. Keep at least one. DoT and DoH use separate TCP ports. DoQ uses UDP.","沿用原有证书。留空可停用单个入口，至少保留一个。DoT 和 DoH 使用不同的 TCP 端口，DoQ 使用 UDP。"]],
+  ["DoT 埠",["DoT port","DoT 端口"]],
+  ["DoH 埠",["DoH port","DoH 端口"]],
+  ["DoQ 埠",["DoQ port","DoQ 端口"]],
   ["重啟快取",["Cache on restart","重启缓存"]],
   ["這次正常停止時可略過寫入快照。現在的快取會繼續使用，服務不會重啟。",["Skip the next shutdown snapshot to start cold later. The live cache stays in use and the service keeps running.","这次正常停止时可跳过写入快照。当前缓存会继续使用，服务不会重启。"]],
   ["下次冷啟動",["Start cold next time","下次冷启动"]],
