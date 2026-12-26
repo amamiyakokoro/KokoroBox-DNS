@@ -90,9 +90,13 @@ def local_tls(openssl, folder, name="resolver.test"):
     return ctx, str(cert)
 
 
-@contextmanager
 def running(core, policy, config, env, log=None, flags=(), status=None):
-    proc = subprocess.Popen([CLI, "run", policy, config, core, *flags], cwd=config.parent, env=env,
+    return managed([CLI, "run", policy, config, core, *flags], config.parent, env, log, status)
+
+
+@contextmanager
+def managed(command, folder, env, log, status=None):
+    proc = subprocess.Popen(command, cwd=folder, env=env,
                             stdin=subprocess.PIPE if status else subprocess.DEVNULL,
                             stdout=log, stderr=subprocess.STDOUT)
     try:
@@ -294,6 +298,25 @@ def exercise(folder, args, local, remote):
                     assert stats["blocked"] == (13 if args.client_tls else 9), stats["blocked"]
                     assert stats["total"] == (64 if args.client_tls else 40), stats["total"]
                     print("PASS: live filter unaffected by draft, summaries", stats["total"], stats["blocked"])
+        # Gray re-evaluation is based on answers only. An untrusted local
+        # connection must terminate without retrying the other resolver.
+        data["resolution"] = {"gray_domains": ["gray.example"], "local_ips": ["192.0.2.0/24"],
+                              "deny_ips": ["203.0.113.0/24"], "cache_entries": 128}
+        policy.write_text(json.dumps(data))
+        config = folder / "gray.json"
+        subprocess.run([CLI, "render", policy, config], check=True)
+        with tempfile.TemporaryFile(dir=folder) as log:
+            with running(args.core, policy, config, env, log) as proc:
+                ready(proc)
+                for tcp in (False, True):
+                    for kind, route in [(1, 1), (28, 1), (16, 2)]:
+                        before = len(attempts)
+                        answer = query(port, tcp, "gray.example", kind)
+                        assert answer[3] & 15 == 2 and answer[6:8] == bytes(2)
+                        assert set(attempts[before:]) == {(route, "resolver.test")}, attempts[before:]
+            log.seek(0)
+            assert b"certificate signed by unknown authority" in log.read()
+        print("PASS: untrusted gray A/AAAA stopped locally; TXT only went to remote")
         print("PASS: real MosDNS rejected untrusted CA. Trusted DoT answers NOT tested.")
         return
 

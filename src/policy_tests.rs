@@ -295,3 +295,299 @@ fn block_before_routing_with_allow_override_and_opt_in_summary() {
     input["filter"]["rules"] = json!(["good.test", "||bad.test^$client=x"]);
     assert!(compile(input).unwrap_err().contains("line 2"));
 }
+
+#[test]
+fn private_zones_exempt_exact_static_owners_only() {
+    let mut input = policy();
+    input["records"] = json!({
+        "private_domains":["Corp.Test"],
+        "hosts":["NAS.corp.test 192.0.2.4 2001:0db8::4","cam.local 192.0.2.5","web.example 192.0.2.6"],
+        "redirects":["desk.corp.test NAS.corp.test"]
+    });
+    let cfg = compile(input).unwrap();
+    assert_eq!(
+        plugin(&cfg, "private_names")["args"]["exps"],
+        json!(["domain:corp.test"])
+    );
+    assert_eq!(
+        plugin(&cfg, "private_owners")["args"]["exps"],
+        json!([
+            "full:cam.local",
+            "full:nas.corp.test",
+            "full:desk.corp.test"
+        ])
+    );
+    assert_eq!(
+        plugin(&cfg, "static_hosts")["args"]["entries"][0],
+        "full:nas.corp.test 192.0.2.4 2001:db8::4"
+    );
+    assert_eq!(
+        plugin(&cfg, "static_names")["args"]["exps"],
+        json!(["full:cam.local", "full:nas.corp.test", "full:web.example"])
+    );
+    let rules = plugin(&cfg, "dispatch")["args"].as_array().unwrap();
+    assert_eq!(rules[2]["matches"][1], "!qname $private_owners");
+    assert_eq!(
+        rules[3],
+        json!({"matches":["qname $private_names","!qname $private_owners"],"exec":"reject 5"})
+    );
+    assert_eq!(rules[4]["exec"], "$aliases");
+    assert_eq!(
+        rules[5],
+        json!({"matches":["qname $static_names"],"exec":"goto static_route"})
+    );
+    // A skipped rewrite (e.g. a non-IN query) must still stop before any network route.
+    assert_eq!(
+        rules[6],
+        json!({"matches":["qname $private_owners"],"exec":"reject 5"})
+    );
+    assert_eq!(rules[7]["exec"], "goto local_route");
+    // An absent type at an exact local owner must not trigger the default upstream.
+    assert_eq!(
+        plugin(&cfg, "static_route")["args"],
+        json!([
+            {"exec":"$static_hosts"},{"matches":["!has_resp"],"exec":"reject 0"}
+        ])
+    );
+}
+
+#[test]
+fn static_ptr_precedes_terminal_refusal_for_unknown_reverse_names() {
+    let mut input = policy();
+    input["query_log"] = json!(true);
+    input["records"] = json!({"ptr":[
+        "192.0.2.7 Desk.Corp.Test",
+        "1234:5678:9abc:def0:1234:5678:9abc:def0 nas.home.arpa"
+    ]});
+    let cfg = compile(input).unwrap();
+    assert_eq!(plugin(&cfg, "static_ptr")["type"], "arbitrary");
+    assert_eq!(plugin(&cfg,"static_ptr")["args"]["rules"],json!([
+        "7.2.0.192.in-addr.arpa. 60 IN PTR desk.corp.test.",
+        "0.f.e.d.c.b.a.9.8.7.6.5.4.3.2.1.0.f.e.d.c.b.a.9.8.7.6.5.4.3.2.1.ip6.arpa. 60 IN PTR nas.home.arpa."
+    ]));
+    let rules = plugin(&cfg, "dispatch")["args"].as_array().unwrap();
+    assert_eq!(
+        rules[1],
+        json!({"matches":["qtype 12"],"exec":"$static_ptr"})
+    );
+    assert_eq!(
+        rules[2],
+        json!({"matches":["qtype 12","has_resp"],"exec":"accept"})
+    );
+    assert_eq!(rules[3], json!({"matches":["qtype 12"],"exec":"reject 5"}));
+}
+
+#[test]
+fn redirect_filters_both_names_then_routes_the_destination() {
+    let mut input = policy();
+    input["records"] = json!({"redirects":["shop.local.example AdS.Remote.Example"]});
+    input["filter"] =
+        json!({"enabled":true,"rules":["||remote.example^","@@||shop.local.example^"]});
+    let cfg = compile(input).unwrap();
+    assert_eq!(
+        plugin(&cfg, "aliases")["args"]["rules"],
+        json!(["full:shop.local.example ads.remote.example"])
+    );
+    let rules = plugin(&cfg, "dispatch")["args"].as_array().unwrap();
+    let i = rules.iter().position(|r| r["exec"] == "$aliases").unwrap();
+    assert_eq!(
+        rules[i - 1],
+        json!({"matches":["qname $deny","!qname $allow"],"exec":"goto blocked"})
+    );
+    assert_eq!(rules[i + 1], rules[i - 1]);
+    assert_eq!(rules[i + 2]["exec"], "goto local_route");
+    assert_eq!(rules[i + 3]["exec"], "goto remote_route");
+}
+
+#[test]
+fn reject_record_injection_collisions_redirect_chains_and_private_leaks() {
+    for records in [
+        json!({"hosts":["bad.test"]}),
+        json!({"hosts":["localhost 192.0.2.3"]}),
+        json!({"hosts":["x.ip6.arpa 192.0.2.3"]}),
+        json!({"hosts":["*.test 192.0.2.3"]}),
+        json!({"hosts":["x.test 192.0.2.3\nother.test 192.0.2.4"]}),
+        json!({"hosts":["x.test 192.0.2.3","X.TEST ::1"]}),
+        json!({"hosts":["x.test 0.0.0.0"]}),
+        json!({"hosts":["x.test 255.255.255.255"]}),
+        json!({"hosts":["x.test ff02::1"]}),
+        json!({"hosts":["x.test ::ffff:192.0.2.3"]}),
+        json!({"ptr":["::1 x.test","0:0:0:0:0:0:0:1 y.test"]}),
+        json!({"ptr":["192.0.2.1 test.example extra"]}),
+        json!({"ptr":["192.0.2.1 test.example\r"]}),
+        json!({"redirects":["x.test x.test"]}),
+        json!({"redirects":["a.test B.Test","b.test c.test"]}),
+        json!({"redirects":["a.test b.test","b.test a.test"]}),
+        json!({"redirects":["x.test y.test","X.TEST z.test"]}),
+        json!({"hosts":["x.test 192.0.2.5"],"redirects":["X.TEST y.test"]}),
+        json!({"redirects":["x.home.arpa outside.example"]}),
+        json!({"redirects":["outside.example missing.local"]}),
+        json!({"private_domains":["corp.test"],"redirects":["x.CORP.TEST remote.example"]}),
+        json!({"private_domains":["corp.test"],"redirects":["public.test y.corp.test"]}),
+        json!({"private_domains":["Remote.Example"]}),
+        json!({"private_domains":["test.cn"]}),
+        json!({"private_domains":["x.local"]}),
+        json!({"private_domains":["corp.test","sub.corp.test"]}),
+        json!({"unknown":[]}),
+    ] {
+        let mut input = policy();
+        input["records"] = records.clone();
+        assert!(compile(input).is_err(), "{records}");
+    }
+}
+
+#[test]
+fn cache_is_per_route_and_ddns_bypasses_cache_before_ttl_cap() {
+    let mut input = policy();
+    input["resolution"] = json!({
+        "cache_entries":128,"ddns_domains":["My.Ddns.Test"],"ddns_ttl":15,
+        "gray_domains":["gray.test"],"local_ips":["192.0.2.0/24"],"deny_ips":["203.0.113.42"]
+    });
+    let cfg = compile(input).unwrap();
+    assert_eq!(
+        plugin(&cfg, "dynamic_names")["args"]["exps"],
+        json!(["domain:my.ddns.test"])
+    );
+    for route in ["local", "remote", "gray"] {
+        let cache = format!("{route}_cache");
+        let lookup = format!("{route}_lookup");
+        assert_eq!(
+            plugin(&cfg, &cache)["args"],
+            json!({"size":128,"lazy_cache_ttl":0})
+        );
+        let inner = plugin(&cfg, &lookup)["args"].as_array().unwrap();
+        assert_eq!(
+            inner[0],
+            json!({"matches":["!qname $dynamic_names"],"exec":format!("${cache}")})
+        );
+        assert_eq!(inner[1], json!({"matches":["has_resp"],"exec":"accept"}));
+        assert_eq!(
+            inner.last().unwrap(),
+            &json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"})
+        );
+        assert_eq!(
+            plugin(&cfg, &format!("{route}_route"))["args"],
+            json!([
+                {"exec":format!("${lookup}")},
+                {"matches":["!has_resp"],"exec":"reject 2"},
+                {"matches":["qname $dynamic_names"],"exec":"ttl 0-15"}
+            ])
+        );
+    }
+}
+
+#[test]
+fn ttl_cap_and_caching_are_independent() {
+    let mut input = policy();
+    input["resolution"] = json!({"cache_entries":1_000_000});
+    let cfg = compile(input.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "local_route")["args"],
+        json!([
+            {"exec":"$local_cache"},{"matches":["has_resp"],"exec":"accept"},{"exec":"$local_tls"}
+        ])
+    );
+    for ttl in [1, 3600] {
+        input["resolution"] =
+            json!({"cache_entries":0,"ddns_domains":["dynamic.example"],"ddns_ttl":ttl});
+        let cfg = compile(input.clone()).unwrap();
+        assert!(!cfg["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["type"] == "cache"));
+        assert_eq!(
+            plugin(&cfg, "remote_route")["args"][2]["exec"],
+            format!("ttl 0-{ttl}")
+        );
+    }
+}
+
+#[test]
+fn gray_checks_every_address_before_local_accept_and_rechecks_remote_deny() {
+    let mut input = policy();
+    input["resolution"] = json!({
+        "gray_domains":["Gray.Test"],"local_ips":["0.0.0.0/1"],
+        "remote_ips":["10.0.0.0/8"],"deny_ips":["203.0.113.8","203.0.113.9"]
+    });
+    let cfg = compile(input).unwrap();
+    assert_eq!(
+        plugin(&cfg, "gray_domains")["args"]["exps"],
+        json!(["domain:gray.test"])
+    );
+    let routes = plugin(&cfg, "dispatch")["args"].as_array().unwrap();
+    assert_eq!(
+        routes[routes.len() - 2],
+        json!({"matches":["qname $gray_domains"],"exec":"goto gray_route"})
+    );
+    assert_eq!(routes.last().unwrap()["exec"], "goto remote_route");
+    // A local IPv4 hit must not excuse a second outside IP or any IPv6 address.
+    let outside = plugin(&cfg, "outside_local")["args"]["ips"]
+        .as_array()
+        .unwrap();
+    assert_eq!(outside[0], "128.0.0.0/1");
+    // The IPv6 complement must exclude the mapped IPv4 space.
+    assert_eq!(outside.len(), 97);
+    assert!(!outside.contains(&json!("::/0")));
+    assert_eq!(
+        plugin(&cfg, "prefer_remote")["args"]["ips"],
+        json!(["10.0.0.0/8"])
+    );
+    assert_eq!(
+        plugin(&cfg, "unsafe_ips")["args"]["ips"],
+        json!(["203.0.113.8/31"])
+    );
+    assert_eq!(
+        plugin(&cfg, "gray_lookup")["args"],
+        json!([
+            {"matches":["qtype 1 28"],"exec":"$local_tls"},
+            {"matches":["qtype 1 28","rcode 0","has_wanted_ans","!resp_ip $outside_local",
+                       "!resp_ip $prefer_remote","!resp_ip $unsafe_ips"],"exec":"accept"},
+            {"exec":"drop_resp"},
+            {"exec":"$remote_tls"},
+            {"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}
+        ])
+    );
+    assert_eq!(
+        plugin(&cfg, "gray_route")["args"][1],
+        json!({"matches":["!has_resp"],"exec":"reject 2"})
+    );
+    assert_eq!(
+        plugin(&cfg, "remote_lookup")["args"],
+        json!([
+            {"exec":"$remote_tls"},{"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}
+        ])
+    );
+}
+
+#[test]
+fn reject_incomplete_resolution_policies_and_overlapping_trust_zones() {
+    for resolution in [
+        json!({"cache_entries":1_000_001}),
+        json!({"cache_entries":-1}),
+        json!({"ddns_ttl":30}),
+        json!({"ddns_domains":["dyn.test"]}),
+        json!({"ddns_domains":["dyn.test"],"ddns_ttl":0}),
+        json!({"ddns_domains":["dyn.test"],"ddns_ttl":3601}),
+        json!({"ddns_domains":["*"],"ddns_ttl":30}),
+        json!({"ddns_domains":["single"],"ddns_ttl":30}),
+        json!({"deny_ips":["192.0.2.1/24"]}),
+        json!({"remote_ips":["192.0.2.0/24"]}),
+        json!({"local_ips":["192.0.2.0/24"]}),
+        json!({"gray_domains":["gray.test"]}),
+        json!({"gray_domains":["gray.test"],"local_ips":["0.0.0.0/0","::/0"]}),
+        json!({"gray_domains":["gray.test"],"local_ips":["::/129"]}),
+        json!({"gray_domains":["gray.test"],"local_ips":["::/1"],"remote_ips":["bad"]}),
+        json!({"gray_domains":["corp.test"],"local_ips":["::/1"]}),
+        json!({"gray_domains":["foo.remote.example"],"local_ips":["::/1"]}),
+        json!({"gray_domains":["CN"],"local_ips":["::/1"]}),
+        json!({"gray_domains":["foo.localhost"],"local_ips":["::/1"]}),
+        json!({"gray_domains":["gray.test","sub.gray.test"],"local_ips":["::/1"]}),
+        json!({"fallback":"direct"}),
+    ] {
+        let mut input = policy();
+        input["records"] = json!({"private_domains":["corp.test"]});
+        input["resolution"] = resolution.clone();
+        assert!(compile(input).is_err(), "{resolution}");
+    }
+}

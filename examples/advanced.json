@@ -1,0 +1,34 @@
+{
+  "listen_port": 15353,
+  "default": "remote",
+  "local_domains": ["cn", "local.example"],
+  "remote_domains": ["remote.example"],
+  "records": {
+    "hosts": ["nas.home.arpa 192.0.2.5 2001:db8::5", "printer.office.example 192.0.2.6"],
+    "redirects": ["files.home.arpa nas.home.arpa"],
+    "ptr": ["192.0.2.5 nas.home.arpa", "2001:db8::5 nas.home.arpa"],
+    "private_domains": ["office.example"]
+  },
+  "resolution": {
+    "gray_domains": ["gray.example"],
+    "local_ips": ["192.0.2.0/24", "2001:db8::/48"],
+    "remote_ips": ["192.0.2.128/25"],
+    "deny_ips": ["192.0.2.40", "203.0.113.0/24", "2001:db8:ffff::/48"],
+    "cache_entries": 1024,
+    "ddns_domains": ["dyn.example"],
+    "ddns_ttl": 20
+  },
+  "local": {
+    "transport": "doh",
+    "server_name": "local-resolver.example",
+    "dial_ip": "192.0.2.10",
+    "port": 443
+  },
+  "remote": {
+    "transport": "dot",
+    "server_name": "remote-resolver.example",
+    "dial_ip": "198.51.100.20",
+    "port": 853
+  },
+  "remote_path": {"socks5": "127.0.0.1:7890"}
+}

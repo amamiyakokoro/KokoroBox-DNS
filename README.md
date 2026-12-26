@@ -19,7 +19,7 @@ Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產
 
 - AdGuard Home 保留前端過濾、用戶端識別、日誌、統計與私有反查。不要讓前端的備用上游、平行查詢或重寫繞過嚴格政策。前端快取也會影響實際答案。
 - Mihomo 或其他 SOCKS5 服務只提供可選的本機出口。這裡不接管 TUN、路由、訂閱、節點、系統 DNS 或任何服務管理器。代理節點的 bootstrap 不可依賴此 DNS 鏈。
-- 僅監聽 IPv4 回環高埠。相同網路命名空間的其他程序也能查詢。容器的 loopback 可能與主機不同。無管理 API、公開監聽或自動安裝功能。
+- 僅監聽 IPv4 回環高埠。相同網路命名空間的其他程序也能查詢。容器的 loopback 可能與主機不同。未開啟 MosDNS 管理 API，無公開監聽或自動安裝功能。
 
 ## 離線建置及檢查
 
@@ -47,7 +47,34 @@ mkdir -m 700 runtime
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
 | `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。代理必須是回環 IP 和高埠，不接受帳密。local 永遠不指定 SOCKS5。 |
 
-同一清單或兩份清單間有重複、父子網域重疊時會拒絕產生。例如已有 `cn` 時，不能再加入 `example.cn`。避免隱含的覆蓋順序。第一版對所有 PTR，以及 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa` 名稱回覆 REFUSED，這些後綴保留給前端處理。這沒有涵蓋所有內部名稱，除下述 localhost 規則外，其他內網區域及單標籤名稱須在前端先分流。
+本地、境外、灰名單、私有區及保留後綴之間不允許重複或父子重疊。例如已有 `cn` 時，不能再加入 `example.cn`。未指定進階欄位的政策沿用原行為。
+
+### 本地紀錄與私有網域
+
+[完整範例](examples/advanced.json) 使用文件保留位址，僅供離線檢查。可執行 `./target/debug/kokorobox-dns check examples/advanced.json`。新增的 `records` 與 `resolution` 都是最外層的選填物件，字串陣列每項一行，不能填入路徑或 MosDNS 指令。
+
+| `records` 欄位 | 語法與處理 |
+|---|---|
+| `hosts` | `nas.home.arpa 192.0.2.5 2001:db8::5`。精確匹配，僅接受一筆主機名配一個或多個位址。未設定的記錄類型回空答案，不轉發。 |
+| `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。未列出的 PTR 一律 REFUSED。 |
+| `redirects` | `files.home.arpa nas.home.arpa`。單次精確改寫，回覆含 CNAME。禁止同名 hosts、串接與循環。來源或目標涉及私有區時，目標須有靜態 hosts。 |
+| `private_domains` | 額外保護的後綴，如 `office.example`。內建 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa`。區內未指定的名稱回 REFUSED。 |
+
+先處理 PTR、localhost 與私有區保護，再檢查廣告規則。若有轉址，原名和目標都須通過過濾。其後依目標查 hosts、分流、快取及套用上游 TTL 政策。靜態記錄由管理者信任，無上游 IP 檢查。未列出的內網後綴與單標籤名稱可能走預設分流，請明列或先由前端處理。
+
+### 回應 IP、灰名單與快取
+
+| `resolution` 欄位 | 語意 |
+|---|---|
+| `deny_ips` | 任一上游最終 Answer 區的 A／AAAA 命中時，捨棄整包並回 SERVFAIL，不把該答案存入快取。 |
+| `gray_domains` | 明確同意先向本地查詢 A／AAAA 的後綴。其他類型走境外路徑，前置保護仍適用。 |
+| `local_ips`、`remote_ips` | 僅適用於灰名單。前者必填，後者可選，重疊時優先向境外重查。接受單一 IP 或網路位址對齊的 IPv4／IPv6 CIDR。IPv4 請直接用點分十進位。 |
+| `cache_entries` | 每個啟用的分支各自的記憶體快取上限，0 或省略為停用，最多 1,000,000 筆／分支。無持久化、無過期答覆。核心也可能快取負面結果。 |
+| `ddns_domains`、`ddns_ttl` | 動態網域後綴與 1–3600 秒上限需一起提供。跳過本服務的路由快取，只縮短較長的上游 TTL。客戶端或前端仍可另行快取。 |
+
+**灰名單會向本地上游透露查詢名稱。** 需保密的名稱請指定為 `remote_domains`。灰名單僅在本地回覆 NOERROR、有要求的記錄類型，且 Answer 內全部 A／AAAA 都屬於 `local_ips`、都未命中 `remote_ips` 或 `deny_ips` 時採用。其餘回覆（含混合 IP、空答案和 NXDOMAIN）丟棄後由境外重新查詢，境外結果仍套用 `deny_ips`。本地 TLS 失敗時停止，不以境外重查掩蓋連線錯誤。境外失敗也不回用已丟棄的答案。
+
+核心的 [resp_ip](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/matcher/resp_ip/resp_ip.go) 是任一位址命中，因此編譯器計算本地清單的補集，依 [netlist 的映射方式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/matcher/netlist/list.go) 排除 IPv6 範圍中的 IPv4 映射區。IPv4 映射位址按 IPv4 政策判斷。大量零散位址會增加產生檔大小，請先檢查實際資源用量。
 
 ### 本地客戶端的加密入口
 
@@ -97,7 +124,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 "$bin" render "$policy" runtime/direct.json --proxy off
 ```
 
-- 三個命令均支援此參數。未指定時使用政策的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列。
+- 三個命令均支援此參數。未指定時使用政策的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列，並移除灰名單及其 `local_ips`、`remote_ips`。
 - 使用相同選項產生、檢查和啟動。設定不同時拒絕啟動，請另存新檔。沒有背景自動切換或重載。若需持久保存位址，修改政策的 `remote_path` 或用 Web 儲存新版本。
 - `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
 - 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 主機名。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
@@ -117,9 +144,9 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 }
 ```
 
-1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"`。所有查詢類型按原始 QNAME 判斷，不解析網頁或回應中的別名。
-2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。Web 讀取指定日誌並合併標記，顯示最近查詢、封鎖數、錯誤數和常見封鎖網域。這是有限視窗的近似統計，切檔、截斷或混用多個進程可能漏算。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
-3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意 hosts 重寫、CNAME 過濾、清單訂閱更新、每客戶端政策、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
+1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"`。自訂轉址會額外檢查目標名稱，不解析網頁或上游回應中的別名。
+2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。Web 以查詢 ID、類型和結果合併同一核心的標記，將轉址後的命中計入原始名稱，顯示最近查詢、封鎖數、錯誤數和常見封鎖網域。這是有限視窗的近似統計，切檔、截斷或混用多個進程可能漏算。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
+3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意記錄重寫、上游 CNAME 過濾、清單訂閱更新、每客戶端政策、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
 
 ## 本機 Web 管理
 
@@ -156,10 +183,10 @@ bin=./target/debug/kokorobox-dns
 ## 防污染能力及限制
 
 1. **傳輸與 bootstrap**　上游只接受 DoH／DoT。設定將憑證名稱保留在 `addr`，另以 `dial_addr` 指定已知 IP 和埠，保持 TLS 驗證開啟。沒有額外的明文 bootstrap 查詢。從可信渠道確認 IP，若供應商換址需更新政策。這沒有釘選憑證或公鑰。參考 [MosDNS 上游連線](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。
-2. **分流與 fallback**　以原始查詢名稱選擇唯一的終止分支。每支只有一個上游，並行數為 1。沒有跨路徑 fallback、同時競速、明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
-3. **信任界線**　TLS 降低上游傳輸被偽造或竄改的風險。仍需信任本機、CA、上游及政策來源。未自行驗證 DNSSEC、回應 IP、CNAME 鏈或 HTTPS／SVCB hints。不能防止惡意上游、阻斷、客戶端繞過服務或本機回環流量遭觀察。核心錯誤日誌可能包含查詢名稱。
+2. **分流與 fallback**　一般分流按最終名稱決定單一路徑，僅明確設定的灰名單可依回覆循序重查。每個 forward 只有一個上游，並行數為 1。沒有傳輸故障時的跨路徑 fallback、同時競速、明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
+3. **信任界線**　TLS 降低上游傳輸被偽造或竄改的風險。仍需信任本機、CA、上游及政策來源。IP 清單只檢查 Answer 內的 A／AAAA，無法證明 IP 正確或排除清單內的偽造答案。未自行驗證 DNSSEC、CNAME 鏈、其他區段或 HTTPS／SVCB hints。不能防止惡意上游、阻斷、客戶端繞過服務或本機回環流量遭觀察。核心錯誤日誌可能包含查詢名稱。
 4. **代理出口**　MosDNS v5.3.4 的 SOCKS5 路徑採無帳密 TCP。需要認證的入口不相容，勿停用既有認證。連上代理不保證最終走指定節點，代理可能選 DIRECT，TUN 也可能攔截直連。以受控上游紀錄、代理記錄及隔離環境的流量觀察驗證實際出口與失敗時無外洩。
-5. **後續範圍**　尚未加入 IP 清單判斷、灰名單重查、自訂 hosts、redirect、完整 PTR、快取與 DDNS TTL、規則更新、服務託管或高可用性。目前不適合直接替代兩台主機的完整政策。
+5. **後續範圍**　尚未加入動態私有反查、清單自動更新與回退、服務託管或高可用性。目前不適合直接替代兩台主機的完整政策。
 
 ## 測試
 
@@ -192,11 +219,15 @@ python3 -B tests/loopback.py --core "$core" --openssl "$openssl" --untrusted-ca 
 
 # 以 CLI 狀態樣本和臨時 SOCKS5 轉送，核對數字 IP、DoT 握手和斷線時的失敗路徑
 python3 -B tests/proxy.py --core "$core" --openssl "$openssl"
+
+# 真實核心的本地記錄及健康檢查，再用核心內的固定回覆測試解析政策
+python3 -B tests/advanced.py --core "$core"
 ```
 
 - `--client-tls` 可加在任一模式。需要 OpenSSL 支援 `req -addext` 和 `s_client -quic`。客戶端以獨立的測試憑證驗證 DoT、DoH HTTP/1.1 GET／POST、DoQ，測試錯誤主機名、localhost A／AAAA、保留名稱及兩條上游路徑。
-- `--untrusted-ca` 刻意不把上游測試憑證交給核心信任。檢查 UDP／TCP 的兩種預設政策、上游收到的 TLS SNI 和目標埠、核心的未知 CA 錯誤及 SERVFAIL，並驗證 PTR 和 `.local` 被拒絕。此測試不會放寬任何 TLS 驗證，也不能證實受信任上游可成功轉發。
-- **實測**　在 macOS arm64 使用官方 v5.3.4 和 OpenSSL 4.0.3，第二、第三條測試通過。另驗證真實核心運行時另存關閉過濾的草稿，原政策、設定與有效封鎖行為保持不變。第一條測試在上游回報 `x509: certificate signed by unknown authority`，未能取得正常上游答案。[Go 的 Darwin 實作](https://go.dev/src/crypto/x509/root_darwin.go) 依賴系統信任，[使用 SSL_CERT_FILE 的 Unix 實作](https://go.dev/src/crypto/x509/root_unix.go) 不含 Darwin。未變更鑰匙圈或系統信任。
+- `--untrusted-ca` 刻意不把上游測試憑證交給核心信任。檢查 UDP／TCP 的兩種預設政策、上游收到的 TLS SNI 和目標埠、核心的未知 CA 錯誤及 SERVFAIL，並驗證未配置的 PTR 和 `.local` 被拒絕。另查灰名單 A／AAAA 與 TXT，確認前者遇到不可信憑證停在本地，後者只嘗試境外上游。此測試不會放寬任何 TLS 驗證，也不能證實受信任上游可成功轉發。
+- `advanced.py` 先用 `run` 啟動經比對的原始輸出，驗證本地記錄、轉址、過濾、統計與 `doctor`。第二輪僅在測試副本中將兩個 forward 換成核心內的固定答案，直接啟動測試核心。以回覆和各路查詢次數確認混合位址、境外重查、拒絕 IP、快取和 DDNS 上限。此輪沒有網路上游，不提供受信任 TLS 成功轉發的證據。
+- **實測**　在 macOS arm64 使用官方 v5.3.4 和 OpenSSL 4.0.3，拒絕不可信憑證、代理與進階政策三項測試通過。另驗證真實核心運行時另存關閉過濾的草稿，原政策、設定與有效封鎖行為保持不變。第一條測試在上游回報 `x509: certificate signed by unknown authority`，未能取得正常上游答案。[Go 的 Darwin 實作](https://go.dev/src/crypto/x509/root_darwin.go) 依賴系統信任，[使用 SSL_CERT_FILE 的 Unix 實作](https://go.dev/src/crypto/x509/root_unix.go) 不含 Darwin。未變更鑰匙圈或系統信任。
 - 尚未驗證 Linux、受信任上游成功轉發與上游主機名不匹配、DoH 上游、HTTP/2、正式 Mihomo 代理、真實 TUN、AGH 或完整出口流量。測試觀察範圍限兩個本機測試上游。
 
 ## 授權

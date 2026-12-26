@@ -1,0 +1,128 @@
+//! Optional post-routing policies. Remote never re-enters the local route.
+use crate::{
+    networks::cidrs,
+    policy::{suffixes, valid_name},
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Resolution {
+    cache_entries: u32,
+    ddns_ttl: Option<u32>,
+    ddns_domains: Vec<String>,
+    deny_ips: Vec<String>,
+    pub gray_domains: Vec<String>,
+    local_ips: Vec<String>,
+    remote_ips: Vec<String>,
+}
+
+fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
+    if !ips.is_empty() {
+        plugins.push(json!({"tag":name,"type":"ip_set","args":{"ips":ips}}));
+    }
+}
+
+impl Resolution {
+    pub fn prepare(&self, plugins: &mut Vec<Value>) -> Result<(), String> {
+        if self.cache_entries > 1_000_000 {
+            return Err("cache_entries exceeds 1000000 per route".into());
+        }
+        if self.ddns_domains.is_empty() != self.ddns_ttl.is_none()
+            || self.ddns_ttl.is_some_and(|n| !(1..=3600).contains(&n))
+            || self
+                .ddns_domains
+                .iter()
+                .any(|s| !valid_name(s) || !s.contains('.'))
+        {
+            return Err("DDNS requires valid domain suffixes and ddns_ttl in 1..3600".into());
+        }
+        if !self.ddns_domains.is_empty() {
+            plugins.push(json!({"tag":"dynamic_names","type":"domain_set","args":{"exps":suffixes(&self.ddns_domains)}}));
+        }
+        ip_set(
+            plugins,
+            "unsafe_ips",
+            cidrs(&self.deny_ips, false).map_err(|e| format!("deny_ips: {e}"))?,
+        );
+        if self.gray_domains.is_empty() {
+            if !self.remote_ips.is_empty() || !self.local_ips.is_empty() {
+                return Err("local_ips and remote_ips require explicit gray_domains".into());
+            }
+        } else {
+            if self.local_ips.is_empty() {
+                return Err("gray_domains requires local_ips".into());
+            }
+            // resp_ip is existential, so reject ANY address outside the allowed union.
+            let outside = cidrs(&self.local_ips, true).map_err(|e| format!("local_ips: {e}"))?;
+            if outside.is_empty() {
+                return Err("gray local_ips cannot cover all addresses".into());
+            }
+            ip_set(plugins, "outside_local", outside);
+            ip_set(
+                plugins,
+                "prefer_remote",
+                cidrs(&self.remote_ips, false).map_err(|e| format!("remote_ips: {e}"))?,
+            );
+        }
+        Ok(())
+    }
+
+    pub fn route(&self, name: &str, plugins: &mut Vec<Value>) {
+        let mut steps = Vec::new();
+        if self.cache_entries > 0 {
+            let cache = format!("{name}_cache");
+            plugins.push(json!({"tag":cache,"type":"cache",
+                "args":{"size":self.cache_entries,"lazy_cache_ttl":0}}));
+            let mut call = json!({"exec":format!("${cache}")});
+            if self.ddns_ttl.is_some() {
+                call["matches"] = json!(["!qname $dynamic_names"]);
+            }
+            steps.push(call);
+            // MosDNS cache runs its continuation even on hits.
+            steps.push(json!({"matches":["has_resp"],"exec":"accept"}));
+        }
+
+        if name == "gray" {
+            // No race: only explicitly opted-in A/AAAA names go to local first.
+            steps.push(json!({"matches":["qtype 1 28"],"exec":"$local_tls"}));
+            let mut checks = vec![
+                "qtype 1 28",
+                "rcode 0",
+                "has_wanted_ans",
+                "!resp_ip $outside_local",
+            ];
+            if !self.remote_ips.is_empty() {
+                checks.push("!resp_ip $prefer_remote");
+            }
+            if !self.deny_ips.is_empty() {
+                checks.push("!resp_ip $unsafe_ips");
+            }
+            steps.push(json!({"matches":checks,"exec":"accept"}));
+            steps.push(json!({"exec":"drop_resp"}));
+            steps.push(json!({"exec":"$remote_tls"}));
+        } else {
+            steps.push(json!({"exec":format!("${name}_tls")}));
+        }
+        if !self.deny_ips.is_empty() {
+            // Drop inside the cache continuation. Only the outer chain creates SERVFAIL.
+            steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
+        }
+
+        if self.ddns_ttl.is_some() || !self.deny_ips.is_empty() {
+            let lookup = format!("{name}_lookup");
+            plugins.push(json!({"tag":lookup,"type":"sequence","args":steps}));
+            steps = vec![
+                json!({"exec":format!("${lookup}")}),
+                json!({"matches":["!has_resp"],"exec":"reject 2"}),
+            ];
+            if let Some(max) = self.ddns_ttl {
+                steps.push(
+                    json!({"matches":["qname $dynamic_names"],"exec":format!("ttl 0-{max}")}),
+                );
+            }
+        }
+        plugins.push(json!({"tag":format!("{name}_route"),"type":"sequence","args":steps}));
+    }
+}

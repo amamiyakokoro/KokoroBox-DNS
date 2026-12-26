@@ -52,15 +52,18 @@ def summarize(raw):
             continue
         try:
             msg = json.loads(parts[4])
-            key = (msg["uqid"], msg["qname"], msg["qtype"])
-            if type(key[0]) is not int or not isinstance(key[1], str) or type(key[2]) is not int:
+            # A redirect changes the name inside the block marker. Pair by
+            # query ID, type and result; display only the original query.
+            uid, name, kind = msg["uqid"], msg["qname"], msg["qtype"]
+            if type(uid) is not int or not isinstance(name, str) or type(kind) is not int:
                 continue
+            code = msg.get("rcode")
+            key = (uid, kind, code if type(code) is int else None)
             if parts[3] == b"kbox_block":
                 blocked.add(key)
                 continue
-            code = msg.get("rcode")
-            rows.append(dict(time=parts[0][:19].decode(), name=key[1][:255], kind=key[2],
-                             code=code if type(code) is int else None, blocked=key in blocked))
+            rows.append(dict(time=parts[0][:19].decode(), name=name[:255], kind=kind,
+                             code=key[2], blocked=key in blocked))
             blocked.discard(key)
         except (ValueError, TypeError, KeyError, RecursionError):
             continue

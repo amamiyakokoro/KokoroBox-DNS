@@ -148,6 +148,17 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(),self.original)
         self.assertEqual(len(list(self.drafts.iterdir())),1)
 
+    def test_redirect_blocks_count_original_query_only(self):
+        marker = b'2026-01-01T01:02:03\tINFO\tblocked.r0\tkbox_block\t'
+        query = b'2026-01-01T01:02:03\tINFO\tdispatch.r0\tkbox_query\t'
+        fields = b'{"uqid":42,"qtype":1,"rcode":3,"qname":"shortcut.example"}\n'
+        log = marker + fields.replace(b"shortcut", b"target") + query + fields + query + fields
+        stats = summarize(log)
+        self.assertEqual(stats["total"], 2)
+        self.assertEqual(stats["blocked"], 1)
+        self.assertEqual(stats["top"], [("shortcut.example", 1)])
+        self.assertNotIn("target.example", str(stats))
+
     def test_log_minimization_and_symlinks(self):
         prefix = b"2026-01-01T01:02:03+0800\tINFO\tdispatch.r0\t"
         detail = b'\t{"uqid":1,"client":"10.9.8.7","qname":"ads.example","qtype":1,"rcode":3,"error":"secret"}\n'

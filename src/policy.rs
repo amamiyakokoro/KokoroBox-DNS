@@ -7,6 +7,10 @@ use std::net::{IpAddr, SocketAddr};
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub listen_port: u16,
+    #[serde(default)]
+    records: crate::records::Records,
+    #[serde(default)]
+    resolution: crate::resolution::Resolution,
     filter: Option<crate::filter::Filter>,
     #[serde(default)]
     query_log: bool,
@@ -61,12 +65,22 @@ pub(crate) fn valid_name(name: &str) -> bool {
         })
 }
 
-const PRIVATE: [&str; 4] = ["local", "home.arpa", "in-addr.arpa", "ip6.arpa"];
+pub(crate) const PRIVATE: [&str; 4] = ["local", "home.arpa", "in-addr.arpa", "ip6.arpa"];
 
-fn validate_domains(local: &[String], remote: &[String]) -> Result<(), String> {
+fn validate_domains(
+    local: &[String],
+    remote: &[String],
+    gray: &[String],
+    private: &[String],
+) -> Result<(), String> {
     let mut names = HashSet::from(PRIVATE.map(String::from));
     names.insert(String::from("localhost"));
-    for (key, list) in [("local_domains", local), ("remote_domains", remote)] {
+    for (key, list) in [
+        ("local_domains", local),
+        ("remote_domains", remote),
+        ("gray_domains", gray),
+        ("private_domains", private),
+    ] {
         for (i, name) in list.iter().enumerate() {
             if !valid_name(name) || !names.insert(name.to_ascii_lowercase()) {
                 return Err(format!("{key}[{i}]: invalid, reserved or duplicate suffix"));
@@ -128,7 +142,7 @@ impl Upstream {
     }
 }
 
-fn suffixes(names: &[impl AsRef<str>]) -> Vec<String> {
+pub(crate) fn suffixes(names: &[impl AsRef<str>]) -> Vec<String> {
     names
         .iter()
         .map(|s| format!("domain:{}", s.as_ref().to_ascii_lowercase()))
@@ -154,7 +168,12 @@ impl Policy {
                 Some(addr)
             }
         };
-        validate_domains(&self.local_domains, &self.remote_domains)?;
+        validate_domains(
+            &self.local_domains,
+            &self.remote_domains,
+            &self.resolution.gray_domains,
+            &self.records.private_domains,
+        )?;
         let mut plugins = vec![
             self.local.plugin("local_tls", listen, None)?,
             self.remote.plugin("remote_tls", listen, proxy)?,
@@ -165,26 +184,30 @@ impl Policy {
         ];
         // goto replaces the current chain. Even an empty answer cannot fall
         // through into the next route or a different trust boundary.
-        let mut rules = vec![
-            json!({"matches":["qtype 12"],"exec":"reject 5"}),
-            json!({"matches":["qname domain:localhost"],"exec":"goto loopback_route"}),
-            json!({"matches":[format!("qname {}",suffixes(&PRIVATE).join(" "))],"exec":"reject 5"}),
-        ];
-        if let Some(filter) = &self.filter {
-            filter.append(&mut plugins, &mut rules, self.query_log)?;
-        }
+        let mut rules = Vec::new();
         if self.query_log {
-            // Outer summary counts every question. Blocked questions also get a marker.
-            rules.insert(0, json!({"exec":"query_summary kbox_query"}));
+            rules.push(json!({"exec":"query_summary kbox_query"}));
         }
+        self.records.append_ptr(&mut plugins, &mut rules)?;
+        rules.push(json!({"matches":["qtype 12"],"exec":"reject 5"}));
+        rules.push(json!({"matches":["qname domain:localhost"],"exec":"goto loopback_route"}));
+        let mut filter_rules = Vec::new();
+        if let Some(filter) = &self.filter {
+            filter.append(&mut plugins, &mut filter_rules, self.query_log)?;
+        }
+        self.records
+            .append(&mut plugins, &mut rules, &filter_rules)?;
+        self.resolution.prepare(&mut plugins)?;
         for (name, domains) in [
             ("local", &self.local_domains),
             ("remote", &self.remote_domains),
+            ("gray", &self.resolution.gray_domains),
         ] {
+            if name == "gray" && domains.is_empty() {
+                continue;
+            }
             let chain = format!("{name}_route");
-            plugins.push(
-                json!({"tag":chain,"type":"sequence","args":[{"exec":format!("${name}_tls")}]}),
-            );
+            self.resolution.route(name, &mut plugins);
             if !domains.is_empty() {
                 let set = format!("{name}_domains");
                 plugins

@@ -1,8 +1,11 @@
 mod client_tls;
 mod doctor;
 mod filter;
+mod networks;
 mod policy;
 mod proxy;
+mod records;
+mod resolution;
 
 use policy::{Policy, RemotePath};
 use std::env;
