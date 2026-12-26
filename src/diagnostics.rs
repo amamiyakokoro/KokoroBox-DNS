@@ -90,6 +90,10 @@ impl Language {
                 ("無法載入政策，請執行 check", "无法加载策略，请执行 check")
             }
             "invalid policy, run check" => ("政策無效，請執行 check", "策略无效，请执行 check"),
+            "invalid route case at line" => ("無效的分流樣本行號","无效的分流样本行号"),
+            "expected 1..32 route cases within 16384 bytes" => ("請輸入 1 至 32 筆分流樣本，限 16384 位元組","请输入 1 至 32 条分流样本，限 16384 字节"),
+            "route expectations failed" => ("分流與預期不符","分流与预期不符"),
+            "expected UTF-8 route cases" => ("請使用 UTF-8 分流樣本","请使用 UTF-8 分流样本"),
             "invalid query name" => ("查詢名稱無效", "查询名称无效"),
             "expected A, AAAA, CNAME, PTR, MX, TXT, HTTPS or 1..65535" => (
                 "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、HTTPS 或 1..65535",

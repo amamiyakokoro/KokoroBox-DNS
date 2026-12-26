@@ -354,6 +354,24 @@ bin=./target/debug/kokorobox-dns
 - 需轉送時，`lookup` 列出快取資格、DDNS TTL 上限、拒絕 IP 檢查及可能上游的協定和代理方式。灰名單 A／AAAA 的第二條 `local_answer_rejected` 表示本地回覆未通過接受條件才重查，本地連線失敗仍會失敗。其他灰名單類型直接使用境外路徑。
 - 不查 DNS、不讀取 TLS 檔案、不測試連線或快取，也看不到 AGH 前端。請另以 `check` 檢查政策和設定。預測結果不能當成遷移樣本中的實測 `route`。輸出省略查詢名稱、上游及代理位址，但命令列參數可能出現在 shell 歷史或程序清單。
 
+### 批次驗收分流
+
+`route-check` 以一份政策離線核對多筆預期，適合在更新清單前後或準備候選與回退設定時重跑。Web 在「分流與代理 → 試算草稿分流」貼上同一段純文字。「驗收草稿」讀取尚未儲存的表單，`run` 另可選「驗收運行中政策」使用啟動時的政策。兩者都不向 DNS 發出查詢。鎖定時清除輸入與結果。
+
+```sh
+./target/debug/kokorobox-dns route-check examples/policy.json <<'CASES'
+# NAME QTYPE ROUTE [RULE|-]
+www.example.cn A local -
+example.test AAAA remote
+missing.home.arpa A refused -
+CASES
+```
+
+- 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
+- 省略第四欄只核對路徑。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
+- 完整批次輸出 JSON 的 `total`、`passed` 和 `failures`。失敗項記錄輸入行號（含註解及空行）、預測路徑、規則及原因。報告可能包含群組代號，省略查詢名稱。全部通過才以 0 結束。任何格式錯誤會拒絕整批且不輸出局部報告。
+- CLI 依政策檔本身試算，不接受 `--proxy` 覆寫。驗收僅比較分流決策，無法保證實際出口、上游答案、快取、TTL 或 AGH 行為。實際查詢結果另用 [遷移前離線比對](#遷移前離線比對) 核對。
+
 ### 本地紀錄與私有網域
 
 [完整範例](../examples/advanced.json) 使用文件保留位址，僅供離線檢查。可執行 `./target/debug/kokorobox-dns check examples/advanced.json`。新增的 `records` 與 `resolution` 都是最外層的選填物件，字串陣列每項一行，不能填入路徑或 MosDNS 指令。

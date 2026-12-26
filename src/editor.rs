@@ -449,6 +449,15 @@ impl Editor {
             skip.store(cold, std::sync::atomic::Ordering::SeqCst);
             return Ok(json!({"cache_next":req["mode"]}));
         }
+        if action == "/api/route-check-active" && req.as_object().is_some_and(|obj| obj.len() == 1)
+        {
+            let running = self.runtime.as_ref().ok_or("run required")?;
+            return crate::explain::checks::check(
+                &serde_json::from_value(running.policy.clone()).map_err(|_| INVALID)?,
+                req["cases"].as_str().ok_or(INVALID)?,
+            )
+            .map_err(|e| lang.message(&e));
+        }
         if action == "/api/explain-active" && req.as_object().is_some_and(|obj| obj.len() == 2) {
             let running = self.runtime.as_ref().ok_or("run required")?;
             return crate::explain::predict(
@@ -542,10 +551,13 @@ impl Editor {
             )
             .map_err(|e| lang.message(&e));
         }
-        let explain = action == "/api/explain";
-        if !matches!(action, "/api/preview" | "/api/save" | "/api/explain")
-            || req.as_object().map(|m| m.len()) != Some(if explain { 4 } else { 2 })
-        {
+        let fields = match action {
+            "/api/preview" | "/api/save" => 2,
+            "/api/route-check" => 3,
+            "/api/explain" => 4,
+            _ => return Err(INVALID.into()),
+        };
+        if req.as_object().map(|m| m.len()) != Some(fields) {
             return Err(INVALID.into());
         }
         if req["revision"].as_u64() != Some(self.revision) {
@@ -606,7 +618,11 @@ impl Editor {
             return Err("policy too large".into());
         }
         let model: Policy = serde_json::from_str(&bytes).map_err(|_| INVALID)?;
-        if explain {
+        if action == "/api/route-check" {
+            return crate::explain::checks::check(&model, req["cases"].as_str().ok_or(INVALID)?)
+                .map_err(|e| lang.message(&e));
+        }
+        if action == "/api/explain" {
             return crate::explain::predict(
                 &model,
                 req["name"].as_str().ok_or(INVALID)?,

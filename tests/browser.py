@@ -205,6 +205,12 @@ def check_languages(tab, editor, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert {"en":"Static hosts","zh-Hans":"固定解析","zh-Hant":"固定解析"}[lang] in tab.text("test_result")
         assert "nas.home.arpa" not in tab.text("test_result")
+        tab.fill("route_cases", "nas.home.arpa AAAA static -\nads.example A local")
+        tab.click("#verify_routes")
+        tab.wait("!document.getElementById('workspace').inert")
+        summary = {"en":"Passed","zh-Hans":"通过","zh-Hant":"通過"}[lang]
+        assert summary + " 1 / 2" in tab.text("batch_result")
+        assert "blocked" in tab.text("batch_result") and "ads.example" not in tab.text("batch_result")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
         tab.fill("local_transport", "doq")
@@ -835,6 +841,12 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert "運行中政策" in tab.text("active_result") and "第 6 行" not in tab.text("active_result")
         assert tab.text("test_result") == route
+        tab.fill("route_cases", "stream.example A fallback 6")
+        for button in ("verify_routes","verify_active"):
+            tab.click("#" + button)
+            tab.wait("!document.getElementById('workspace').inert")
+        assert "通過 1 / 1" in tab.text("batch_result")
+        assert "通過 0 / 1" in tab.text("batch_active")
         tab.click("#preview")
         tab.wait("document.getElementById('notice').textContent.includes('優先規則')")
         assert "境外第二上游" in tab.text("notice")
@@ -842,6 +854,8 @@ def exercise(tab, tmp):
         tab.click("#save")
         tab.wait("document.getElementById('notice').textContent.includes('未套用')")
         tab.click("#logout")
+        assert not tab.text("batch_active") and not tab.text("batch_result")
+        assert not tab.js("document.getElementById('route_cases').value")
         login(tab, native)
         assert tab.js("document.getElementById('remote_server_name').value") == "new.remote.example"
         assert tab.js("document.getElementById('listen_port').value") == "21553"

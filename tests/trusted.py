@@ -386,7 +386,12 @@ def ordered_pair_check(core, trusted, root, contexts):
                     [CLI, "explain", Path(tmp)/"policy.json", name, kind, "--proxy", "off"]))
                 assert result["route"] == route and result["rule"] == lines[0]
                 assert [m["rule"] for m in result["ordered_trace"]["matches"]] == lines
-            print("PASS ordered keyword and TYPE65 predictions match UDP/TCP outcomes")
+            plan = (b"keep.remote.example A local 1\nxtrustme.remote.example A local 2\n"
+                    b"child.remote.example HTTPS nxdomain 3\nchild.keep.remote.example A remote 4\n"
+                    b"unknown.test A gray -\n")
+            batch = json.loads(subprocess.check_output([CLI,"route-check",Path(tmp)/"policy.json"],input=plan))
+            assert batch["passed"] == batch["total"] == 5
+            print("PASS ordered offline batch matches five UDP/TCP outcomes")
             # A single fast response does not establish fan-out. Require each
             # controlled upstream to have seen the matching names only.
             for _ in range(50):

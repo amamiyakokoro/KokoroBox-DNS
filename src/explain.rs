@@ -4,7 +4,38 @@ use crate::policy::{valid_name, Policy};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-type Plugins<'a> = BTreeMap<&'a str, &'a Value>;
+#[path = "route_checks.rs"]
+pub mod checks;
+
+struct Plugins<'a> {
+    tags: BTreeMap<&'a str, &'a Value>,
+    regex: BTreeMap<&'a str, regex::bytes::Regex>,
+}
+
+impl<'a> Plugins<'a> {
+    // Share the compiled dispatch and its bounded regexp set across all cases.
+    fn load(compiled: &'a Value) -> Result<Self, &'static str> {
+        let mut tags = BTreeMap::new();
+        let mut regex = BTreeMap::new();
+        for plugin in compiled["plugins"].as_array().ok_or("missing plugins")? {
+            let tag = plugin["tag"].as_str().ok_or("missing tag")?;
+            let args = &plugin["args"];
+            tags.insert(tag, args);
+            if tag.starts_with("priority_") {
+                for expr in args["exps"].as_array().ok_or("missing expressions")? {
+                    if let Some(pattern) = expr.as_str().and_then(|s| s.strip_prefix("regexp:")) {
+                        regex.insert(
+                            pattern,
+                            crate::policy::domain_regex(pattern)
+                                .ok_or("invalid policy, run check")?,
+                        );
+                    }
+                }
+            }
+        }
+        Ok(Self { tags, regex })
+    }
+}
 
 fn qtype(text: &str) -> Option<u16> {
     match text.to_ascii_uppercase().as_str() {
@@ -20,11 +51,9 @@ fn qtype(text: &str) -> Option<u16> {
     }
 }
 
-fn matcher(name: &str, pattern: &str) -> Option<bool> {
+fn matcher(p: &Plugins, name: &str, pattern: &str) -> Option<bool> {
     match pattern.split_once(':')? {
-        ("regexp", pattern) => {
-            Some(crate::policy::domain_regex(pattern)?.is_match(name.as_bytes()))
-        }
+        ("regexp", pattern) => Some(p.regex.get(pattern)?.is_match(name.as_bytes())),
         ("keyword", word) => Some(name.contains(word)),
         ("full", exact) => Some(name == exact),
         ("domain", suffix) => {
@@ -36,14 +65,14 @@ fn matcher(name: &str, pattern: &str) -> Option<bool> {
 
 fn matches_name(p: &Plugins, name: &str, expr: &str) -> Option<bool> {
     if let Some(tag) = expr.strip_prefix('$') {
-        for pattern in p.get(tag)?["exps"].as_array()? {
-            if matcher(name, pattern.as_str()?)? {
+        for pattern in p.tags.get(tag)?["exps"].as_array()? {
+            if matcher(p, name, pattern.as_str()?)? {
                 return Some(true);
             }
         }
     } else {
         for pattern in expr.split_ascii_whitespace() {
-            if matcher(name, pattern)? {
+            if matcher(p, name, pattern)? {
                 return Some(true);
             }
         }
@@ -53,8 +82,8 @@ fn matches_name(p: &Plugins, name: &str, expr: &str) -> Option<bool> {
 
 fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
     let key = format!("{route}_tls");
-    let call = p.get(key.as_str())?;
-    let wire = p.get(format!("{key}_wire").as_str());
+    let call = p.tags.get(key.as_str())?;
+    let wire = p.tags.get(format!("{key}_wire").as_str());
     let servers = wire.unwrap_or(call)["upstreams"].as_array()?;
     let describe = |server: &Value| -> Option<Value> {
         let transport = match server["addr"].as_str()?.split_once(':')?.0 {
@@ -86,9 +115,9 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
 }
 
 fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
-    let dynamic = p.contains_key("dynamic_names") && matches_name(p, name, "$dynamic_names")?;
+    let dynamic = p.tags.contains_key("dynamic_names") && matches_name(p, name, "$dynamic_names")?;
     let ttl = if dynamic {
-        let steps = p.get(format!("{route}_route").as_str())?.as_array()?;
+        let steps = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
         let max = steps
             .iter()
             .find_map(|step| step["exec"].as_str()?.strip_prefix("ttl 0-"))?;
@@ -96,7 +125,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     } else {
         None
     };
-    let cache = !dynamic && p.contains_key(format!("{route}_cache").as_str());
+    let cache = !dynamic && p.tags.contains_key(format!("{route}_cache").as_str());
     let first = if cache { "cache_miss" } else { "lookup" };
     let steps = match route {
         "fallback" => vec![
@@ -104,7 +133,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
             upstream(
                 p,
                 "remote",
-                if p.get("standby")?["always_standby"].as_bool()? {
+                if p.tags.get("standby")?["always_standby"].as_bool()? {
                     "always_standby"
                 } else {
                     "primary_failed_or_threshold"
@@ -119,7 +148,10 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         "remote" | "local" => vec![upstream(p, route, first)?],
         r if r.starts_with("group_") => {
             let mut batches = Vec::new();
-            while p.contains_key(format!("{r}_batch{}_tls", batches.len()).as_str()) {
+            while p
+                .tags
+                .contains_key(format!("{r}_batch{}_tls", batches.len()).as_str())
+            {
                 let i = batches.len();
                 let mut step = upstream(
                     p,
@@ -142,9 +174,10 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         _ => return None,
     };
     let mut info = json!({"cache_eligible":cache,"ddns_ttl":ttl,
-                "deny_ip_check":p.contains_key("unsafe_ips"),"upstreams":steps});
+                "deny_ip_check":p.tags.contains_key("unsafe_ips"),"upstreams":steps});
     if ["lookup", "route"].iter().any(|suffix| {
-        p.get(format!("{route}_{suffix}").as_str())
+        p.tags
+            .get(format!("{route}_{suffix}").as_str())
             .and_then(|steps| steps.as_array())
             .is_some_and(|steps| {
                 steps
@@ -156,20 +189,25 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     }
     if let Some(group) = route.strip_prefix("group_") {
         info["group"] = json!(group);
-        if let Some(ms) = p.get(format!("{route}_tls").as_str())?.get("threshold") {
+        if let Some(ms) = p
+            .tags
+            .get(format!("{route}_tls").as_str())?
+            .get("threshold")
+        {
             info["threshold_ms"] = ms.clone();
         }
     }
     if route == "fallback" {
         let strict = p
+            .tags
             .get("fallback_primary")?
             .as_array()?
             .iter()
             .any(|step| step["matches"][0] == "resp_ip $outside_local");
-        info["fallback"] = json!({"threshold_ms":p.get("standby")?["threshold"],
-            "always_standby":p.get("standby")?["always_standby"],
+        info["fallback"] = json!({"threshold_ms":p.tags.get("standby")?["threshold"],
+            "always_standby":p.tags.get("standby")?["always_standby"],
             "primary_match":if strict { "all_local_ips" } else { "any_local_ip" },
-            "prefer_remote_check":p.contains_key("prefer_remote")});
+            "prefer_remote_check":p.tags.contains_key("prefer_remote")});
     }
     Some(info)
 }
@@ -189,7 +227,7 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
             matches.push(json!({"rule":number,"kind":ty}));
         }
     };
-    for step in p.get("dispatch")?.as_array()? {
+    for step in p.tags.get("dispatch")?.as_array()? {
         let Some(test) = step["matches"][0].as_str() else {
             continue;
         };
@@ -202,16 +240,16 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
             if tag.parse::<usize>().ok()? != line + 1 {
                 return None;
             }
-            for expr in p.get(format!("priority_{tag}").as_str())?["exps"].as_array()? {
+            for expr in p.tags.get(format!("priority_{tag}").as_str())?["exps"].as_array()? {
                 line += 1;
                 let pattern = expr.as_str()?;
                 let ty = pattern.split_once(':')?.0;
-                if matcher(name, pattern)? {
+                if matcher(p, name, pattern)? {
                     hit(line, ty);
                 } else if matches!(ty, "full" | "domain") {
                     // Never reinterpret a regexp or feed a possible tag into dispatch.
                     if let Some((bare, _)) = pattern.split_once(":@") {
-                        if matcher(name, &bare.to_ascii_lowercase())? {
+                        if matcher(p, name, &bare.to_ascii_lowercase())? {
                             hints += 1;
                             if tagged.len() < LIMIT {
                                 tagged.push(line);
@@ -238,7 +276,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
     let mut name = query;
     let mut ptr = false;
     let mut exception = false;
-    'step: for step in p.get("dispatch")?.as_array()? {
+    'step: for step in p.tags.get("dispatch")?.as_array()? {
         if let Some(conditions) = step.get("matches") {
             for condition in conditions.as_array()? {
                 let cond = condition.as_str()?;
@@ -266,7 +304,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             "query_summary kbox_query" => continue,
             "$static_ptr" => {
                 let owner = format!("{name}. ");
-                let rules = p.get("static_ptr")?["rules"].as_array()?;
+                let rules = p.tags.get("static_ptr")?["rules"].as_array()?;
                 ptr = rules
                     .iter()
                     .any(|rr| rr.as_str().is_some_and(|s| s.starts_with(&owner)));
@@ -289,7 +327,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             "goto loopback_route" => ("loopback", "localhost"),
             "goto static_route" => ("static", "hosts"),
             "goto blocked" => {
-                let reject = p.get("blocked")?.as_array()?.last()?;
+                let reject = p.tags.get("blocked")?.as_array()?.last()?;
                 report["rcode"] = match reject["exec"].as_str()? {
                     "reject 3" => json!(3),
                     "reject 5" => json!(5),
@@ -298,9 +336,9 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 ("blocked", "filter")
             }
             "$aliases" => {
-                for rule in p.get("aliases")?["rules"].as_array()? {
+                for rule in p.tags.get("aliases")?["rules"].as_array()? {
                     let (pattern, target) = rule.as_str()?.split_once(' ')?;
-                    if matcher(name, pattern)? {
+                    if matcher(p, name, pattern)? {
                         name = target;
                         break;
                     }
@@ -337,7 +375,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
     None
 }
 
-pub fn predict(policy: &Policy, query: &str, kind: &str) -> Result<Value, &'static str> {
+fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
     let query = query
         .strip_suffix('.')
         .unwrap_or(query)
@@ -346,15 +384,13 @@ pub fn predict(policy: &Policy, query: &str, kind: &str) -> Result<Value, &'stat
         return Err("invalid query name");
     }
     let kind = qtype(kind).ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, HTTPS or 1..65535")?;
+    Ok((query, kind))
+}
+
+pub fn predict(policy: &Policy, query: &str, kind: &str) -> Result<Value, &'static str> {
+    let (query, kind) = parse_query(query, kind)?;
     let compiled = policy.compile().map_err(|_| "invalid policy, run check")?;
-    let mut plugins = Plugins::new();
-    for plugin in compiled["plugins"].as_array().ok_or("missing plugins")? {
-        plugins.insert(
-            plugin["tag"].as_str().ok_or("missing tag")?,
-            &plugin["args"],
-        );
-    }
-    dispatch(&plugins, &query, kind).ok_or("unsupported compiled policy")
+    dispatch(&Plugins::load(&compiled)?, &query, kind).ok_or("unsupported compiled policy")
 }
 
 #[cfg(test)]

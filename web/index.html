@@ -150,6 +150,13 @@
       <button type="button" id="explain_active" hidden>試算運行中政策</button>
       <output id="test_result" aria-live="polite"></output>
       <output id="active_result" aria-live="polite"></output>
+      <label for="route_cases">批次驗收（最多 32 筆）</label>
+      <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
+      <textarea id="route_cases" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <button type="button" id="verify_routes">驗收草稿</button>
+      <button type="button" id="verify_active" hidden>驗收運行中政策</button>
+      <output id="batch_result" aria-live="polite"></output>
+      <output id="batch_active" aria-live="polite"></output>
     </details>
     <details id="groups">
       <summary>上游群組</summary>

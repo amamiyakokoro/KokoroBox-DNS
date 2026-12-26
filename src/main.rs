@@ -46,6 +46,7 @@ kokorobox-dns upstream-stats < LOG_WINDOW
 kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns explain POLICY.json NAME QTYPE
+kokorobox-dns route-check POLICY.json < CASES.txt
 kokorobox-dns import-set domain_set|ip_set [SHA256] < FILE
 kokorobox-dns source-add DIR ID TARGET [SHA256] < FILE
 kokorobox-dns sources DIR
@@ -73,6 +74,7 @@ doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopb
 source-status locates a version in startup and saved policies. source-plan and source-restore replace a unique block in a new draft.
 source-add archives a local list in a private workspace. sources lists versions. source-show verifies and prints the entries.
 import-set checks a local text list from stdin and prints JSON. No policy is changed.
+route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-]). A mismatch exits nonzero.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
 web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web disables the console.
@@ -96,6 +98,7 @@ doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 
 source-status 定位啟動及已儲存政策中的版本內容。source-plan 比較後可用 source-restore 僅替換唯一區段，另存新草稿。
 source-add 保存清單到私有工作目錄。sources 列出版本。source-show 核對並輸出內容。
 import-set 從標準輸入核對本機清單，輸出 JSON，不變更政策。
+route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-]，不符時退出碼非零。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
 run 可用 --cache-dir DIR 將正向快取儲存到私人目錄（絕對路徑，0700）。
@@ -118,6 +121,7 @@ doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost �
 source-status 定位启动及已保存策略中的版本内容。source-plan 比较后可用 source-restore 仅替换唯一区段，另存新草稿。
 source-add 保存列表到私有工作目录。sources 列出版本。source-show 核对并输出内容。
 import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
+route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-]，不符时退出码非零。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
 run 可用 --cache-dir DIR 将正向缓存保存到私有目录（绝对路径，0700）。
@@ -350,6 +354,20 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             let expected = rest.first().map_or("", String::as_str);
             println!("{}", sets::parse(kind, &bytes, expected)?);
+        }
+        [cmd, policy] if cmd == "route-check" => {
+            use std::io::Read;
+            let policy = load_policy(policy, None).map_err(|_| "cannot load policy, run check")?;
+            let mut text = String::new();
+            io::stdin()
+                .take(explain::checks::MAX as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|_| "expected UTF-8 route cases")?;
+            let report = explain::checks::check(&policy, &text)?;
+            println!("{report}");
+            if report["total"] != report["passed"] {
+                return Err("route expectations failed".into());
+            }
         }
         [cmd, policy, name, kind] if cmd == "explain" => {
             let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;

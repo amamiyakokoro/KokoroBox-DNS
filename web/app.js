@@ -4,6 +4,7 @@ let token = "", data, recent = [], generation = 0;
 const note = (text, error = false) => {
   el("comparison").hidden = true;
   el("test_result").textContent = "";
+  el("batch_result").textContent = "";
   el("notice").textContent = text;
   el("notice").classList.toggle("bad", error);
 };
@@ -182,7 +183,7 @@ function port(id) {
 function fill() {
   forgetSet();
   el("set_hash").value = "";
-  el("test_result").textContent = "";
+  el("test_result").textContent = el("batch_result").textContent = "";
   forgetImport();
   const v = data.settings, f = v.filter || {};
 
@@ -312,7 +313,7 @@ async function loadStatus() {
     if (session !== generation || id !== statusSequence) return;
     const active = state.active;
     el("archive_check").hidden = !active;
-    el("live_panel").hidden = el("explain_active").hidden = !active;
+    el("live_panel").hidden = el("explain_active").hidden = el("verify_active").hidden = !active;
     el("change_panel").hidden = !active;
     if (state.revision !== data.revision) clearPlan();
     el("cache_plan").hidden = !active?.cache_persistence;
@@ -420,7 +421,7 @@ function lock() {
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
   el("archive_check").hidden = true;
-  el("cache_plan").hidden = el("live_panel").hidden = el("explain_active").hidden = true;
+  el("cache_plan").hidden = el("live_panel").hidden = el("explain_active").hidden = el("verify_active").hidden = true;
   el("change_panel").hidden = true;
   clearPlan();
   resetReview();
@@ -444,7 +445,7 @@ function lock() {
   forgetSet();
   for (const panel of document.querySelectorAll("details")) panel.open = false;
   for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
-                    "top", "test_result", "active_result", "process_status", "cache_state", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
+                    "top", "test_result", "active_result", "batch_result", "batch_active", "process_status", "cache_state", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
   el("endpoint").textContent = t("本機管理");
   el("version").textContent = t("政策草稿");
   document.querySelectorAll("nav button")[0].onclick();
@@ -837,18 +838,28 @@ function describeRoute(result) {
   }
   return lines.join("\n");
 }
+el("verify_routes").onclick = () => explain(false, true);
+el("verify_active").onclick = () => explain(true, true);
 el("explain").onclick = () => explain(false);
 el("explain_active").onclick = () => explain(true);
-async function explain(active) {
-  const session = generation, output = el(active ? "active_result" : "test_result");
+async function explain(active, batch = false) {
+  const session = generation;
+  const output = batch ? el(active ? "batch_active" : "batch_result") : el(active ? "active_result" : "test_result");
   el("workspace").inert = true;
   output.classList.toggle("bad", false);
   output.textContent = t("正在離線檢查草稿…");
   try {
-    const query = {name:el("test_name").value.trim(), qtype:el("test_qtype").value};
-    const result = active ? await api("explain-active",query)
-      : await api("explain", {revision:data.revision, settings:settings(), ...query});
-    if (session === generation) output.textContent = t(active ? "運行中政策" : "政策草稿") + "\n" + describeRoute(result);
+    const action = batch ? "route-check" : "explain";
+    const query = batch ? {cases:el("route_cases").value} : {name:el("test_name").value.trim(), qtype:el("test_qtype").value};
+    const result = active ? await api(action + "-active",query)
+      : await api(action, {revision:data.revision, settings:settings(), ...query});
+    if (session !== generation) return;
+    const title = t(active ? "運行中政策" : "政策草稿");
+    if (batch) {
+      output.classList.toggle("bad", result.failures.length > 0);
+      output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
+        ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-"))].join("\n");
+    } else output.textContent = title + "\n" + describeRoute(result);
   } catch (e) {
     if (session === generation) {
       output.classList.toggle("bad", true);
@@ -859,6 +870,10 @@ async function explain(active) {
   }
 };
 el("workspace").oninput = e => {
+  if (e.target.id === "route_cases") {
+    el("batch_result").textContent = el("batch_active").textContent = "";
+    return;
+  }
   if (e.target.id.startsWith("live_")) {
     el("live_result").textContent = "";
     return;
@@ -870,6 +885,7 @@ el("workspace").oninput = e => {
     el("active_result").textContent = "";
     return;
   }
+  el("batch_result").textContent = "";
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));
 };
 const labels = {

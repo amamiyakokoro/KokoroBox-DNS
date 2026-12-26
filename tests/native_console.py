@@ -719,7 +719,36 @@ class Native(unittest.TestCase):
             preview = f.api("preview", candidate)
             counts = {item["field"]:item["added"] for item in preview["diff"]["changes"]}
             self.assertEqual(counts, {"ordered_rules":19920, "resolution.deny_ips":92349})
+            cases = "cdn146.test A remote 147\nx1259.test AAAA remote -\nsuffix0.test A remote 1408"
+            self.assertEqual(f.api("route-check",dict(candidate,cases=cases))["passed"],3)
             self.assertEqual(f.revision,0)
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+
+    def test_route_checks_compare_draft_and_startup_without_writes(self):
+        f = self.f
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        group = dict(name="media",path="direct",upstreams=[json.loads(f.source.read_bytes())["local"]])
+        settings = dict(upstream_groups=[group],
+                        ordered_rules=[r"group:media regexp:^cdn\d+\.test$", "nxdomain qtype:65",
+                                       "local domain:example.test:@keep", "local keyword:trusted"])
+        cases = "cdn7.test A group:media 1\nx.test HTTPS nxdomain 2\nexample.test A remote -\ntrusted.test 28 local"
+        body = dict(revision=0, settings=settings, cases=cases)
+        with f.running():
+            for text, passed in [(cases,4),(cases.replace("group:media","group:other"),3),
+                                 (cases.replace("local","local -"),3)]:
+                request = dict(body,cases=text)
+                response = f.api("route-check",request)
+                self.assertEqual(response,reference.request("/api/route-check",request))
+                self.assertNotIn(".test",json.dumps(response))
+                self.assertEqual(response["passed"],passed)
+            self.assertEqual(f.api("route-check-active",dict(cases=cases))["passed"],1)
+            self.assertEqual(f.request("/api/route-check-active",body)[0],400)
+            for bad in [dict(cases=1),dict(revision=1),dict(extra=True),dict(cases="bad..test A remote")]:
+                self.assertEqual(f.request("/api/route-check",dict(body,**bad))[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/route-check",dict(body,**bad))
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            self.assertFalse(list(reference.workspace.iterdir()))
             self.assertFalse(list(f.workspace.glob("draft-*")))
 
     def test_unsaved_route_preview_matches_python_without_writes(self):

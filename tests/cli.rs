@@ -53,6 +53,62 @@ fn rocky_probe_policy_uses_only_loopback_and_local_answers() {
 }
 
 #[test]
+fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
+    let run = |text: &[u8]| {
+        let mut child = cli()
+            .args(["route-check", "examples/policy.json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(text).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let good = "SECRET.cn. 28 local -\r\n";
+    let valid = run(good.repeat(32).as_bytes());
+    assert!(valid.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&valid.stdout).unwrap(),
+        serde_json::json!({"mode":"offline","total":32,"passed":32,"failures":[]})
+    );
+    let input = format!("{good}# comment\n\nsecret.cn A remote\nother.test A remote 1");
+    let failed = run(input.as_bytes());
+    assert_eq!(failed.status.code(), Some(1));
+    let data: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(data["passed"], 1);
+    assert_eq!(
+        data["failures"],
+        serde_json::json!([
+        {"line":4,"route":"local","reason":"suffix","rule":null},
+        {"line":5,"route":"remote","reason":"default","rule":null}])
+    );
+    assert!(!data.to_string().contains("secret"));
+    let mut boundary = format!("{good}#").into_bytes();
+    boundary.resize(16384, b'a');
+    assert!(run(&boundary).status.success());
+    boundary.push(b'a');
+    assert!(!run(&boundary).status.success());
+    for bad in [
+        "#empty",
+        "",
+        "secret.cn bad local",
+        "secret.cn A group:",
+        "secret.cn A local 0",
+        "secret.cn A ANY",
+        "secret.cn A local - extra",
+        "secret..cn A local",
+        &good.repeat(33),
+        &format!("{good}secret.cn A"),
+    ] {
+        let result = run(bad.as_bytes());
+        assert!(!result.status.success() && result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("secret"));
+    }
+    assert!(!run(b"\xff").status.success());
+}
+
+#[test]
 fn import_set_uses_stdin_without_echoing_partial_invalid_data() {
     let run = |kind: &str, text: &str| {
         let mut child = cli()

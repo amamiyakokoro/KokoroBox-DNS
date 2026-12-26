@@ -223,6 +223,11 @@ class Editor:
         r = subprocess.run([self.binary, *flags, *args], input=content,
                            stdin=subprocess.DEVNULL if content is None else None, capture_output=True,
                            timeout=12, cwd=HERE)
+        # route-check emits a complete report on a failed expectation.
+        # A malformed batch or invalid policy produces no report.
+        if args[0] == "route-check" and r.returncode == 1 and r.stdout:
+            if json.loads(r.stdout).get("failures"):
+                return r.stdout
         if r.returncode:
             # Serde errors may quote submitted values, and overlapping suffixes
             # include private names. Keep line-based rule diagnostics useful.
@@ -280,7 +285,11 @@ class Editor:
                 fields.update(("name", "qtype"))
                 if not all(isinstance(body.get(k), str) and len(body[k]) <= 254 for k in ("name", "qtype")):
                     raise ValueError("invalid query")
-            if action not in ("/api/save", "/api/preview", "/api/explain") or set(body) != fields:
+            if action == "/api/route-check":
+                fields.add("cases")
+                if not isinstance(body.get("cases"),str):
+                    raise ValueError("invalid request")
+            if action not in ("/api/save", "/api/preview", "/api/explain", "/api/route-check") or set(body) != fields:
                 raise ValueError("invalid request")
             if type(body["revision"]) is not int or body["revision"] != self.revision:
                 raise ValueError("版本已變更，請重新載入")
@@ -371,6 +380,9 @@ class Editor:
             with policy.open("xb") as f:
                 f.write(payload)
             policy.chmod(0o600)
+            if action == "/api/route-check":
+                return json.loads(self.render("route-check", policy.absolute(), language=language,
+                                              content=body["cases"].encode()))
             if action == "/api/explain":
                 return json.loads(self.render("explain", policy.absolute(), body["name"],
                                               body["qtype"], language=language))
