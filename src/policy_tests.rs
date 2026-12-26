@@ -57,6 +57,52 @@ fn ordered_dispatch_is_first_match_after_privacy_and_filtering() {
 }
 
 #[test]
+fn regex_and_tagged_rules_do_not_broaden_matches() {
+    let mut p = policy();
+    let pattern = r"^cdn[0-9]{1,3}\.(foo|bar)\.example$";
+    p["ordered_rules"] = json!([
+        "local domain:foo.example:@CN",
+        "local full:exact.test:@one:@two",
+        format!("local regexp:{pattern}"),
+        r"local regexp:^UPPER\.test$",
+        r"local regexp:^api.*\.test$"
+    ]);
+    let cfg = compile(p.clone()).unwrap();
+    let exps = &plugin(&cfg, "priority_1")["args"]["exps"];
+    assert_eq!(exps[0], "domain:foo.example:@CN");
+    assert_eq!(exps[3], r"regexp:^UPPER\.test$");
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let predict = |n| crate::explain::predict(&model, n, "A").unwrap();
+    assert_eq!(predict("cdn2.FOO.example")["rule"], 3);
+    assert_eq!(predict("api-abc.test")["rule"], 5);
+    for n in [
+        "other.foo.example",
+        "exact.test",
+        "upper.test",
+        "cdn3333.foo.example",
+    ] {
+        assert_eq!(predict(n)["reason"], "default");
+    }
+    for invalid in [
+        "full:ok.test:@",
+        "domain:ok.test@cn",
+        "domain:ok.test:@a go",
+        "regexp:.*",
+        "regexp:[",
+        "regexp:^a(?=b)",
+        "regexp:a{1001}",
+        r"regexp:\pL",
+        "regexp:[a-z&&b]",
+        "regexp:injected\nfull:x",
+    ] {
+        p["ordered_rules"] = json!([format!("remote {invalid}")]);
+        assert!(compile(p.clone()).is_err(), "{invalid}");
+    }
+    p["ordered_rules"] = json!(vec!["local regexp:^a"; 257]);
+    assert!(compile(p).is_err());
+}
+
+#[test]
 fn ordered_lists_are_bounded_and_cannot_inject_mosdns_actions() {
     let mut p = policy();
     for bad in [

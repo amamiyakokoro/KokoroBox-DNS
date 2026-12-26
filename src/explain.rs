@@ -22,6 +22,9 @@ fn qtype(text: &str) -> Option<u16> {
 
 fn matcher(name: &str, pattern: &str) -> Option<bool> {
     match pattern.split_once(':')? {
+        ("regexp", pattern) => {
+            Some(crate::policy::domain_regex(pattern)?.is_match(name.as_bytes()))
+        }
         ("keyword", word) => Some(name.contains(word)),
         ("full", exact) => Some(name == exact),
         ("domain", suffix) => {

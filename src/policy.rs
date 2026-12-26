@@ -194,6 +194,67 @@ pub(crate) fn suffixes(names: &[impl AsRef<str>]) -> Vec<String> {
         .collect()
 }
 
+// Restrict both matchers to an ASCII subset. Never case-fold the pattern:
+// escapes, character classes and case-sensitive literals carry meaning.
+pub(crate) fn domain_regex(pattern: &str) -> Option<regex::bytes::Regex> {
+    if pattern.len() > 512
+        || !pattern.bytes().all(|b| b.is_ascii_graphic())
+        || ["&&", "--", "~~", "[:", "[[", "#"]
+            .iter()
+            .any(|s| pattern.contains(s))
+    {
+        return None;
+    }
+    let mut chars = pattern.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                let (_, esc) = chars.next()?;
+                if !r".-+*?()[]{}^$|\dDwWsSbB".contains(esc) {
+                    return None;
+                }
+            }
+            '(' if pattern[i..].starts_with("(?")
+                && !["(?:", "(?i)", "(?i:"]
+                    .iter()
+                    .any(|s| pattern[i..].starts_with(s)) =>
+            {
+                return None
+            }
+            '{' => {
+                let (counts, _) = pattern[i + 1..].split_once('}')?;
+                if counts
+                    .split(',')
+                    .any(|n| !n.is_empty() && n.parse::<u16>().map_or(true, |n| n > 1000))
+                {
+                    return None;
+                }
+            }
+            _ => (),
+        }
+    }
+    let re = regex::bytes::RegexBuilder::new(pattern)
+        .unicode(false)
+        .size_limit(128 * 1024)
+        .nest_limit(64)
+        .build()
+        .ok()?;
+    (!re.is_match(b"")).then_some(re)
+}
+
+fn literal_domain(value: &str) -> bool {
+    let mut fields = value.split(":@");
+    let name = fields.next().unwrap_or_default();
+    value.len() <= 253
+        && valid_name(name)
+        && fields.all(|tag| {
+            !tag.is_empty()
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._!-".contains(&b))
+        })
+}
+
 // Consecutive expressions with the same outcome are one set. Never merge
 // across an intervening action: overlaps use first-match, not longest-suffix.
 fn ordered(
@@ -203,6 +264,7 @@ fn ordered(
 ) -> Result<(), String> {
     let mut start = 0;
     let mut groups = 0;
+    let mut regex_count = 0;
     while start < lines.len() {
         groups += 1;
         if groups > 256 {
@@ -224,7 +286,11 @@ fn ordered(
         let mut exps = Vec::new();
         while let Some(expr) = lines.get(start).and_then(|s| s.strip_prefix(prefix)) {
             let ok = match expr.split_once(':') {
-                Some(("domain" | "full", name)) => valid_name(name),
+                Some(("domain" | "full", name)) => literal_domain(name),
+                Some(("regexp", pattern)) => {
+                    regex_count += 1;
+                    regex_count <= 256 && domain_regex(pattern).is_some()
+                }
                 Some(("keyword", word)) => {
                     (1..=253).contains(&word.len())
                         && word.bytes().any(|b| b.is_ascii_alphanumeric())
@@ -237,7 +303,11 @@ fn ordered(
             if !ok {
                 return Err(format!("ordered_rules[{start}]: invalid ordered rule"));
             }
-            exps.push(expr.to_ascii_lowercase());
+            exps.push(if expr.starts_with("regexp:") || expr.contains(":@") {
+                expr.to_string()
+            } else {
+                expr.to_ascii_lowercase()
+            });
             start += 1;
         }
         plugins.push(json!({"tag":tag,"type":"domain_set","args":{"exps":exps}}));

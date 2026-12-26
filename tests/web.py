@@ -72,7 +72,8 @@ class WebTest(unittest.TestCase):
     def test_ordered_group_edits(self):
         local = dict(transport="doh", server_name="192.0.2.12", dial_ip="192.0.2.12", port=443)
         remote = dict(transport="dot", server_name="dns.test", dial_ip="198.51.100.32", port=853)
-        rules = ["remote full:secret.example.cn", "local domain:cn"]
+        rules = ["remote full:secret.example.cn", r"remote regexp:^api\d+\.test$",
+                 "local domain:foo.example:@cn", "local domain:cn"]
         for bad in [{"remote_secondary":dict(remote, dial_ip="127.0.0.1", port=self.port)},
                     {"local_secondary":dict(local, server_name="192.0.2.44")},
                     {"remote_secondary":list(remote.values())}, {"ordered_rules":["local regexp:.*"]},
