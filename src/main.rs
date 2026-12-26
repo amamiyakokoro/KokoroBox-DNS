@@ -21,7 +21,8 @@ use std::os::unix::{
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "kokorobox-dns --help [en|zh-Hant|zh-Hans]
+const USAGE: &str = "kokorobox-dns --version
+kokorobox-dns --help [en|zh-Hant|zh-Hans]
 kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
@@ -146,6 +147,9 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
         _ => (args, None),
     };
     match args {
+        [flag] if flag == "--version" || flag == "-V" => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        }
         [flag, rest @ ..] if matches!(flag.as_str(), "--help" | "-h") && rest.len() <= 1 => {
             let selected = rest
                 .first()

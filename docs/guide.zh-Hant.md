@@ -366,6 +366,8 @@ python3 -B tools/compare_answers.py --plan plan.json baseline.json candidate.jso
 
 ## 測試
 
+執行 `kokorobox-dns --version` 核對 Cargo 套件版本。這不會檢查外部核心或判定檔案來源。[Rocky 測試政策](../packaging/rocky-smoke.json) 僅供隔離測試。埠號 31553–31555 是示例，先確認本機未使用。31553 只在回環提供查詢，另外兩個是未啟用的回環上游佔位。只使用本地記錄、封鎖與私有區案例。
+
 ```sh
 cargo fmt -- --check
 cargo test --locked --offline

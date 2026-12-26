@@ -8,6 +8,51 @@ fn cli() -> Command {
 }
 
 #[test]
+fn version_matches_manifest_without_starting_a_core() {
+    for flag in ["--version", "-V"] {
+        let out = cli().arg(flag).output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty());
+        assert_eq!(
+            out.stdout,
+            concat!("kokorobox-dns ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+        );
+    }
+    assert!(!cli()
+        .args(["--version", "extra"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+}
+
+#[test]
+fn rocky_probe_policy_uses_only_loopback_and_local_answers() {
+    let path = "packaging/rocky-smoke.json";
+    let policy: Value =
+        serde_json::from_str(include_str!("../packaging/rocky-smoke.json")).unwrap();
+    assert_eq!(policy["listen_port"], 31553);
+    assert_eq!(policy["remote_path"], "direct");
+    assert!(policy.get("client_tls").is_none() && policy.get("query_log").is_none());
+    for (key, port) in [("local", 31554), ("remote", 31555)] {
+        assert_eq!(policy[key]["dial_ip"], "127.0.0.1");
+        assert_eq!(policy[key]["port"], port);
+    }
+    for (name, kind, route) in [
+        ("probe.home.arpa", "A", "static"),
+        ("probe.home.arpa", "AAAA", "static"),
+        ("17.2.0.192.in-addr.arpa", "PTR", "static_ptr"),
+        ("ads.example", "A", "blocked"),
+        ("missing.home.arpa", "A", "refused"),
+    ] {
+        let out = cli().args(["explain", path, name, kind]).output().unwrap();
+        assert!(out.status.success());
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["route"], route);
+        assert!(result.get("lookup").is_none());
+    }
+}
+
+#[test]
 fn localized_help_keeps_the_same_syntax() {
     let default = cli().arg("--help").output().unwrap();
     let en = cli().args(["-h", "en"]).output().unwrap();
