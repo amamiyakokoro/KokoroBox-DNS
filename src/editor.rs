@@ -185,11 +185,10 @@ fn normalized(policy: &Value, network: bool) -> Value {
     if v["records"]["ptr_nxdomain"] == json!([]) {
         v["records"].as_object_mut().unwrap().remove("ptr_nxdomain");
     }
-    if v["records"]["ptr_from_hosts"] == false {
-        v["records"]
-            .as_object_mut()
-            .unwrap()
-            .remove("ptr_from_hosts");
+    for flag in ["ptr_from_hosts", "disable_hosts"] {
+        if v["records"][flag] == false {
+            v["records"].as_object_mut().unwrap().remove(flag);
+        }
     }
     if let Some(lines) = v["filter"]["rules"].as_array_mut() {
         lines.retain(|l| l.as_str().is_some_and(|s| !s.trim().is_empty()));
@@ -234,6 +233,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 "filter" => &["enabled", "rules", "response"],
                 "records" => &[
                     "hosts",
+                    "disable_hosts",
                     "ptr",
                     "ptr_from_hosts",
                     "ptr_nxdomain",

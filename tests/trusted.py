@@ -47,7 +47,7 @@ def check_pair(port, suffix, ip=None):
 
 @contextmanager
 def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
-          resolution=None, *, front_test=False, unreachable_lan=False, pair=None, standby=False, ordered=None, groups=None):
+          resolution=None, *, records=None, front_test=False, unreachable_lan=False, pair=None, standby=False, ordered=None, groups=None):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
@@ -56,6 +56,8 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         data["query_log"] = True
         data["filter"] = dict(enabled=True, rules=["blocked.remote.example"])
         data["records"] = dict(hosts=["private.home.arpa 192.0.2.82"])
+    if records:
+        data["records"] = records
     if resolution:
         data["resolution"] = resolution
         if resolution.get("cache_log") or resolution.get("upstream_log"):
@@ -369,6 +371,30 @@ def lan_down_check(core, trusted, root, contexts):
         assert [name for _, name, _ in local.requests] == names
         assert b"network is unreachable" in (Path(tmp) / "core.log").read_bytes()
     print("PASS unreachable LAN SOCKS5, no direct or local fallback, UDP+TCP", flush=True)
+
+
+def hosts_switch_check(core, trusted, root, contexts):
+    with Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        for disabled in (False, True):
+            records = dict(disable_hosts=disabled, ptr_from_hosts=True,
+                           hosts=["nas.home.arpa 192.0.2.5", "site.remote.example 192.0.2.6"],
+                           ptr=["192.0.2.6 explicit.test"])
+            with tempfile.TemporaryDirectory(dir=root) as tmp, \
+                    start(Path(tmp), core, trusted, local, remote, relay, True,
+                          "resolver.test", records=records) as port:
+                for tcp in (False, True):
+                    assert answers(port,tcp,"6.2.0.192.in-addr.arpa",12)[0][0] == 12
+                    for name, kind in [("nas.home.arpa",1), ("5.2.0.192.in-addr.arpa",12)]:
+                        rows = answers(port,tcp,name,kind,rcode=5 if disabled else 0)
+                        assert bool(rows) != disabled
+                    expected = remote.ip if disabled else "192.0.2.6"
+                    assert answers(port,tcp,"site.remote.example")[0][2] == ip_address(expected).packed
+            assert not local.questions
+            assert remote.questions == [("site.remote.example",1)] * (2 if disabled else 0)
+            assert bool(relay.targets) == disabled
+    print("PASS Hosts switch, manual and derived PTR, private refusal, UDP/TCP via SOCKS5")
 
 
 def aaaa_policy_check(core, trusted, root, contexts):
@@ -686,6 +712,7 @@ def run(core, openssl, root, expiry):
     trusted = root / "trusted.pem"
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
     lan_down_check(core, trusted, root, (local, remote))
+    hosts_switch_check(core, trusted, root, (local, remote))
     aaaa_policy_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
     fallback_checks(core, trusted, root, (local, remote))

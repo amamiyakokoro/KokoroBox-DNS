@@ -410,6 +410,7 @@ CASES
 | `hosts` | `nas.home.arpa 192.0.2.5 2001:db8::5`。精確匹配，僅接受一筆主機名配一個或多個位址。未設定的記錄類型回空答案，不轉發。 |
 | `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。找不到本地記錄時預設回 REFUSED。 |
 | `ptr_nxdomain` | 開發版選填反向區後綴陣列，例如 `["127.in-addr.arpa","ip6.arpa"]`。靜態 PTR 優先，命中此區的其餘 PTR 回 NXDOMAIN。未命中仍拒絕，不向上游轉發。 |
+| `disable_hosts` | 選填布林值，預設 `false`。設為 `true` 暫停固定解析及其衍生 PTR，保留記錄、手動 PTR 和私有區保護。 |
 | `ptr_from_hosts` | 選填布林值，預設 `false`。開啟後從 `hosts` 的每個 IPv4／IPv6 位址產生靜態 PTR。明列的 `ptr` 優先，別名不參與。 |
 | `redirects` | `files.home.arpa nas.home.arpa`。單次精確改寫，回覆含 CNAME。禁止同名 hosts、串接與循環。來源或目標涉及私有區時，目標須有靜態 hosts。 |
 | `private_domains` | 額外保護的後綴，如 `office.example`。內建 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa`。區內未指定的名稱回 REFUSED。 |
@@ -425,6 +426,8 @@ CASES
   }
 }
 ```
+
+在 Web「本地紀錄」勾選「停用固定解析」可保留清單，切換前先用 `explain` 或試算檢查路徑。非私有名稱可能改由上游解析，內網名稱請先列入私有區。停用時仍核對 Hosts 格式，依賴固定目標的私有轉址會使驗證失敗。重新啟用時會重驗共用 IP 的衍生 PTR 衝突。儲存草稿不影響運行中的服務。
 
 反查在產生設定時固定，不讀系統 hosts、DHCP 租約或其他 DNS 服務。更改政策後需要重新產生、檢查並明確啟動新設定。動態私有反查仍交由前端處理。
 

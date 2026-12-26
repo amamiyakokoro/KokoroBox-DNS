@@ -270,6 +270,8 @@ const messages = new Map([
   ["127.0.0.1:連接埠", ["127.0.0.1:port","127.0.0.1:端口"]],
   ["依 CLI 實際狀態填寫。關閉代理將明確改用直連加密上游。", ["Check the CLI status for the address. Turning off the proxy connects directly to the encrypted upstream.","请根据 CLI 的实际状态填写。关闭代理会改为直连加密上游。"]],
   ["每行一個網域後綴，請勿加入重疊項目。", ["Enter one domain suffix per line. Avoid overlaps.","每行一个域名后缀，请勿添加重叠项。"]],
+  ["停用固定解析", ["Disable static hosts","停用固定解析"]],
+  ["保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。", ["Keep the entries and suspend derived PTR records. Public names may reach upstreams. Private redirects require active static hosts.","保留 Hosts 内容，暂停由它生成的 PTR。非私有名称可能发送至上游，私有重定向仍需启用固定解析。"]],
   ["固定解析 · Hosts", ["Static hosts","固定解析 · Hosts"]],
   ["每行填寫完整主機名，再以空格分隔一個或多個 IP。", ["Enter one hostname per line followed by space-separated IPs.","每行填写完整主机名，再以空格分隔一个或多个 IP。"]],
   ["反向解析 · PTR", ["Reverse records · PTR","反向解析 · PTR"]],

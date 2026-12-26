@@ -10,6 +10,7 @@ use std::net::IpAddr;
 #[serde(default, deny_unknown_fields)]
 pub struct Records {
     hosts: Vec<String>,
+    disable_hosts: bool,
     ptr: Vec<String>,
     ptr_nxdomain: Vec<String>,
     ptr_from_hosts: bool,
@@ -112,7 +113,7 @@ impl Records {
             let mut entry = format!("full:{name}");
             for ip in &f[1..] {
                 let ip = address(ip)?;
-                if self.ptr_from_hosts && !records.contains_key(&ip) {
+                if !self.disable_hosts && self.ptr_from_hosts && !records.contains_key(&ip) {
                     let owner = derived.entry(ip).or_insert_with(|| name.clone());
                     if *owner != name {
                         return Err("shared address requires an explicit PTR");
@@ -124,6 +125,11 @@ impl Records {
             entries.push(entry);
             Ok(())
         })?;
+        // Validate dormant rows too. Private overrides must only use active owners.
+        if self.disable_hosts {
+            names.clear();
+            entries.clear();
+        }
         records.extend(derived);
         if !records.is_empty() {
             let rr: Vec<_> = records

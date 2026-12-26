@@ -366,6 +366,8 @@
     <h1>本地紀錄</h1>
     <div class="fields">
       <div>
+        <label class="switch">停用固定解析<input autocomplete="off" id="disable_hosts" type="checkbox" role="switch"></label>
+        <p>保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。</p>
         <label for="hosts">固定解析 · Hosts</label>
         <p>每行填寫完整主機名，再以空格分隔一個或多個 IP。</p>
         <textarea autocomplete="off" id="hosts" rows="5" spellcheck="false" placeholder="nas.home.arpa 192.168.1.10 fd00::10"></textarea>

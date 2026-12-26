@@ -929,6 +929,8 @@ class Native(unittest.TestCase):
                 {"filter":{"enabled": True,"rules":["private.test","! 備註","private.test",""]},
                  "records":{"hosts":["nas.home.arpa 192.0.2.4"],"ptr_from_hosts":True},
                  "query_log":True,"resolution":{"cache_entries":100,"cache_log":True,"upstream_log":True,"suppress_upstream_aaaa":True}},
+                {"records":{"disable_hosts":True}},
+                {"records":{"disable_hosts":False}},
                 {"local":{"doh_path":"/profile/resolver"},"ordered_rules":["gray keyword:cdn","fallback domain:cn"],
                  "resolution":{"fallback_threshold_ms":250,"fallback_always_standby":False,
                                "fallback_require_all":True,"local_ips":["192.0.2.0/24"]}},

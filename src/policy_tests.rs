@@ -19,6 +19,37 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn hosts_switch_preserves_private_guards_and_manual_ptr() {
+    let mut p = policy();
+    p["records"] = json!({"hosts":["nas.home.arpa 192.0.2.5","site.cn 192.0.2.6"],
+        "ptr_from_hosts":true,"ptr":["192.0.2.6 explicit.test"]});
+    let normal = compile(p.clone()).unwrap();
+    p["records"]["disable_hosts"] = json!(false);
+    assert_eq!(compile(p.clone()).unwrap(), normal);
+    p["records"]["disable_hosts"] = json!("true");
+    assert!(compile(p.clone()).is_err());
+    p["records"]["disable_hosts"] = json!(true);
+    let model = serde_json::from_value(p.clone()).unwrap();
+    for (name, kind, route) in [
+        ("nas.home.arpa", "A", "refused"),
+        ("site.cn", "AAAA", "local"),
+        ("5.2.0.192.in-addr.arpa", "PTR", "refused"),
+        ("6.2.0.192.in-addr.arpa", "PTR", "static_ptr"),
+        ("localhost", "A", "loopback"),
+    ] {
+        assert_eq!(
+            crate::explain::predict(&model, name, kind).unwrap()["route"],
+            route
+        );
+    }
+    p["records"]["redirects"] = json!(["files.home.arpa nas.home.arpa"]);
+    assert!(compile(p.clone()).unwrap_err().contains("private alias"));
+    p["records"]["redirects"] = json!([]);
+    p["records"]["hosts"] = json!(["bad.test not-an-ip"]);
+    assert!(compile(p).is_err());
+}
+
+#[test]
 fn suppress_only_forwarded_aaaa_and_preserve_local_decisions() {
     let mut p = policy();
     let original = compile(p.clone()).unwrap();

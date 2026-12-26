@@ -28,6 +28,7 @@ async function api(name, body = {}) {
 function updateCount() {
   el("count").textContent = t("{0} 個非空白行", el("rules").value.split("\n").filter(x => x.trim()).length);
 }
+const recordFlags = ["ptr_from_hosts", "disable_hosts"];
 const lists = {
   records: ["hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
   resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
@@ -210,7 +211,7 @@ function fill() {
   el("address").value = v.remote_path.lan_socks5 || v.remote_path.socks5 || "";
   el("address").disabled = !el("proxy").checked;
   el("querylog").checked = v.query_log === true;
-  el("ptr_from_hosts").checked = v.records?.ptr_from_hosts === true;
+  for (const flag of recordFlags) el(flag).checked = v.records?.[flag] === true;
   el("listen_port").value = String(v.listen_port);
   el("tls_ports").hidden = !v.client_tls;
   el("tls_missing").hidden = !!v.client_tls;
@@ -273,8 +274,10 @@ function settings() {
       // Preserve original spacing in unchanged records and omit unused defaults.
       if (el(key).value !== (values[key] || []).join("\n")) values[key] = names(key);
     }
-    if (group === "records" && el("ptr_from_hosts").checked !== (values.ptr_from_hosts ?? false)) {
-      values.ptr_from_hosts = el("ptr_from_hosts").checked;
+    if (group === "records") {
+      for (const flag of recordFlags) {
+        if (el(flag).checked !== (values[flag] ?? false)) values[flag] = el(flag).checked;
+      }
     }
     if (group === "resolution") {
       for (const [key, initial] of Object.entries(resolutionFlags)) {
@@ -925,7 +928,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };
