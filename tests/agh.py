@@ -155,8 +155,8 @@ def exercise(root, core, agh, openssl):
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 
 
-def cache_checks(root, core, agh, openssl):
-    """Only AGH caches here. Distinguish a cached answer from a new lookup."""
+def cache_checks(root, core, agh, openssl, *, stacked):
+    """Distinguish AGH hits, MosDNS hits, and upstream refreshes."""
     local_ctx, lca = make_identity(root, openssl, "local.test")
     remote_ctx, rca = make_identity(root, openssl)
     trusted = root / "bundle.pem"
@@ -168,9 +168,10 @@ def cache_checks(root, core, agh, openssl):
         remote.records[name, 1] = (0, 2, [remote.ip])
         remote.records[name, 28] = (0, 60, [v6])
         ddns = "dynamic.remote.example"
-        negative = [("missing.remote.example", 3), ("empty.remote.example", 0)]
+        missing = "missing.remote.example"
+        negative = [(missing, 3), ("empty.remote.example", 0), ("missing." + ddns, 3)]
         remote.records[ddns, 1] = (0, 60, [remote.ip])
-        opts = dict(ddns_domains=[ddns], ddns_ttl=2)
+        opts = dict(ddns_domains=[ddns], ddns_ttl=2, cache_entries=128 if stacked else 0)
         with start(root, core, trusted, local, remote, relay, True, "resolver.test", opts) as backend:
             port = clients.enter_context(frontend(root, agh, backend, cache=True))
 
@@ -201,8 +202,21 @@ def cache_checks(root, core, agh, openssl):
                 remote.records[owner, 28] = (0, 60, [v6])
                 check(True, 28, None, owner=owner, hit=True, code=code)
             time.sleep(3)
+            refreshed = []
             for owner, _ in negative:
-                check(True, 28, v6, owner=owner, hit=False)
+                before = len(remote.questions)
+                if stacked and owner == missing:
+                    # AGH has expired the SOA, but MosDNS still has NXDOMAIN.
+                    check(True, 28, None, owner=owner, hit=False, code=3)
+                    assert len(remote.questions) == before
+                else:
+                    check(True, 28, v6, owner=owner, hit=False)
+                    refreshed.append((owner, 28))
+                    assert remote.questions[before:] == [(owner, 28)]
+            if stacked:
+                time.sleep(28)
+                check(False, 28, v6, owner=missing, hit=False)
+                refreshed.append((missing, 28))
             check(True, 1, "198.51.100.31", owner=ddns, hit=False, ttl=2)
             check(False, 1, "198.51.100.30", hit=False, ttl=2)
             assert answers(port, True, "healthy.local.example")[0][2] == ip_address(local.ip).packed
@@ -218,9 +232,11 @@ def cache_checks(root, core, agh, openssl):
         assert udp_counter("NoPorts") - missed == 2
     check_connections(local, remote, relay, True)
     negatives = [(owner, 28) for owner, _ in negative]
-    assert remote.questions == [(name, 1), (name, 28), (ddns, 1)] + negatives * 2 + [(ddns, 1), (name, 1)]
+    expected = [(name, 1), (name, 28), (ddns, 1)] + negatives + refreshed + [(ddns, 1), (name, 1)]
+    assert remote.questions == expected, remote.questions
     assert local.questions == [("healthy.local.example", 1)]
-    print("PASS AGH cache: A/AAAA isolation, DDNS, NXDOMAIN/NODATA expiry, proxy loss, backend outage", flush=True)
+    print("PASS", "AGH + MosDNS" if stacked else "AGH only",
+          "A/AAAA isolation, DDNS, NXDOMAIN/NODATA expiry, proxy loss, backend outage", flush=True)
 
 
 if __name__ == "__main__":
@@ -233,5 +249,6 @@ if __name__ == "__main__":
     require_isolated(parser)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         exercise(Path(tmp), args.core, args.agh, args.openssl)
-    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
-        cache_checks(Path(tmp), args.core, args.agh, args.openssl)
+    for stacked in (False, True):
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            cache_checks(Path(tmp), args.core, args.agh, args.openssl, stacked=stacked)
