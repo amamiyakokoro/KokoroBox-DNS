@@ -59,6 +59,23 @@ class WebTest(unittest.TestCase):
         finally:
             client.close()
 
+    def test_ip_identity_and_explicit_lan_draft(self):
+        route = {"lan_socks5":"10.1.2.3:1080"}
+        settings = {"remote_path":route, "local":{"server_name":"192.0.2.10"}}
+        body = {"revision":0,"settings":settings}
+        for bad in ({"remote_path":{"socks5":"10.1.2.3:1080"}},
+                    {"remote_path":{"lan_socks5":"192.0.2.5:1080"}},
+                    {"local":{"server_name":"192.0.2.9"}}):
+            self.assertEqual(self.request("/api/save",{"revision":0,"settings":bad})[0],400)
+        preview = json.loads(self.request("/api/preview",body)[2])
+        self.assertNotIn("10.1.2.3",str(preview))
+        result = json.loads(self.request("/api/save",body)[2])
+        self.assertEqual(preview["diff"],result["diff"])
+        state = json.loads(self.request("/api/state")[2])
+        self.assertEqual(state["settings"]["remote_path"],route)
+        self.assertEqual(state["settings"]["local"]["server_name"],"192.0.2.10")
+        self.assertEqual(self.source.read_bytes(),self.original)
+
     def test_endpoint_draft_and_listener_isolation(self):
         settings = {"listen_port": 21553, "local": {"transport":"dot", "port":8853},
                     "remote":{"dial_ip":"192.0.2.123", "server_name":"alt.example"}}

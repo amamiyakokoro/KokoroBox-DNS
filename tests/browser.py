@@ -551,12 +551,21 @@ def exercise(tab, tmp):
         tab.click("#connection summary")
         tab.fill("listen_port", "21553")
         tab.fill("remote_server_name", "new.remote.example")
+        tab.fill("local_server_name", "192.0.2.10")
+        tab.click("#lanProxy")
+        tab.fill("address", "10.1.2.3:1080")
         tab.click("#save")
         tab.wait("document.getElementById('notice').textContent.includes('未套用')")
         tab.click("#logout")
         login(tab, native)
         assert tab.js("document.getElementById('remote_server_name').value") == "new.remote.example"
         assert tab.js("document.getElementById('listen_port').value") == "21553"
+        assert tab.js("document.getElementById('local_server_name').value") == "192.0.2.10"
+        assert tab.js("document.getElementById('lanProxy').checked")
+        assert tab.js("document.getElementById('address').value") == "10.1.2.3:1080"
+        tab.click("[data-view=routing]")
+        tab.click("#proxy")
+        assert tab.js("document.getElementById('lanProxy').disabled && !document.getElementById('lanProxy').checked")
         assert tab.text("endpoint") == "127.0.0.1:15353"
         assert native.revision == 2 and native.source.read_bytes() == original
         tab.click("#logout")

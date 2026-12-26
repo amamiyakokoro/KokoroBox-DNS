@@ -3,7 +3,7 @@
 
 面向 Linux 無頭環境的獨立 DNS 服務。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。各階段的完成條件與缺口見 [開發路線圖](../ROADMAP.md)。
 
-**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。[隔離 Linux arm64 測試](#隔離-linux-上游驗證) 已通過受信任 DoT／DoH 的直連和 SOCKS5 轉發、憑證錯誤與中斷案例。另以[測試用 AdGuard Home 前端](#隔離-agh-串接驗證)確認過濾、重寫與故障行為。尚未驗證現用主機的政策，請勿直接取代現有 DNS。
+**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。[隔離 Linux arm64 測試](#隔離-linux-上游驗證) 已通過受信任 DoT／DoH 的直連和 SOCKS5 轉發、憑證錯誤與中斷案例。另以[測試用 AdGuard Home 前端](#隔離-agh-串接驗證)確認過濾、重寫與故障行為。已在一台 Linux x86_64 主機以少量公開樣本進行回環對照。分流、封鎖和反查仍有差異，請勿直接取代現有 DNS。
 
 ## 元件邊界
 
@@ -38,7 +38,7 @@ python3 -B packaging/verify_cores.py mosdns linux-amd64 "$MOSDNS_ZIP" --compare 
 python3 -B packaging/verify_cores.py adguardhome linux-amd64 "$AGH_TGZ" --compare "$AGH_FILE"
 ```
 
-`run` 本身沿用外部路徑，沒有自動驗證傳入檔案的版本或摘要。更換檔案需重新核對。官方 GitHub release API 的大小與摘要可用於檔案一致性核對，不能證實發布者身分或證明二進位由指定原始碼建置。此次兩個上游 commit 及 AGH 附註標籤的 GitHub 驗證狀態均為 unsigned，未獨立核驗二進位簽章。ARM64 另有實檔的執行檔摘要，amd64 目前只有官方壓縮檔中繼資料。
+`run` 本身沿用外部路徑，沒有自動驗證傳入檔案的版本或摘要。更換檔案需重新核對。官方 GitHub release API 的大小與摘要可用於檔案一致性核對，不能證實發布者身分或證明二進位由指定原始碼建置。此次兩個上游 commit 及 AGH 附註標籤的 GitHub 驗證狀態均為 unsigned，未獨立核驗二進位簽章。鎖檔中的執行檔摘要僅涵蓋 ARM64。已另外比對一台 amd64 主機的 MosDNS 磁碟檔及運行中的執行檔，未變更鎖檔。
 
 ## Linux x86_64 發行準備
 
@@ -51,7 +51,7 @@ python3 -B packaging/verify_cores.py adguardhome linux-amd64 "$AGH_TGZ" --compar
 5. 如另獲建立標籤及 Release 草稿的授權，先核對既有標籤或由維護者另建標籤指向同一提交，再於 main 以同一 SHA、`test_upstreams=true` 及 `create_draft=true` 執行。缺少核心測試授權時拒絕建立草稿。獨立的寫入工作只驗證重建包和遠端標籤，執行 [gh release create](https://cli.github.com/manual/gh_release_create) 的 `--verify-tag --draft --prerelease`。不修改標籤或覆寫舊資產。公開前另行確認最終 SHA、校驗值、標籤及對應完整原始碼並人工審核。未公開草稿的存取受限。
 6. 按 [Rocky 核驗手冊](ROCKY.md) 使用獨立目錄與已核驗的現有 MosDNS v5.3.4。先核實空閒回環埠，只查詢新程序。保留原 AGH 53 和 MosDNS 2053。這輪不切換服務、不接入線上流量。真實上游、代理與正式政策需另行驗收。
 
-只有另行授權勾選 `test_upstreams` 才會在 Actions 使用[整合測試腳本](../packaging/test_upstreams.sh)，取得鎖定的 Linux amd64 官方壓縮檔及固定摘要的 [Python 測試映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/python/remote/3.12-bookworm.md)。先核對大小、SHA-256 與架構，再將測試副本和解包的 CLI 送入非 root、無外網容器，執行進階政策、受信任上游與 AGH 合成案例。任何失敗會阻止後續草稿。更新版本時先以候選鎖檔跑此關卡，另重驗 ARM64，再審核升版。未在本機或 Actions 實跑此 amd64 流程。
+只有另行授權勾選 `test_upstreams` 才會在 Actions 使用[整合測試腳本](../packaging/test_upstreams.sh)，取得鎖定的 Linux amd64 官方壓縮檔及固定摘要的 [Python 測試映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/python/remote/3.12-bookworm.md)。先核對大小、SHA-256 與架構，再將測試副本和解包的 CLI 送入非 root、無外網容器，執行進階政策、受信任上游與 AGH 合成案例。任何失敗會阻止後續草稿。更新版本時先以候選鎖檔跑此關卡，另重驗 ARM64，再審核升版。本輪主機回環測試未重新執行 Actions。
 
 本機離線測試 `python3 -B tests/release.py -v` 使用 Python、Ruby YAML、Bash 和 sha256sum，需先有 `target/` 工作目錄。只使用合成資料，不會執行 GitHub CLI、拉取映像或啟動服務。
 
@@ -80,9 +80,24 @@ mkdir -m 700 runtime
 | `default` | 必填的 `"local"` 或 `"remote"`，只處理未命中的名稱。若未知網域也應避免送至本地，選 `"remote"`。 |
 | `local`、`remote` | 各指定一個 TLS 上游，兩條路徑都必須提供。 |
 | `transport` | `"dot"` 或 `"doh"`。DoH 固定使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
-| `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。 |
+| `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。開發版 DoH 另支援與 `dial_ip` 相同的 IP。 |
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
-| `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。代理必須是回環 IP 和高埠，不接受帳密。local 永遠不指定 SOCKS5。 |
+| `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。開發版另提供 `lan_socks5`。local 永遠不指定 SOCKS5。 |
+
+### 開發版的 IP DoH 與區網代理
+
+正式版 0.1.1 不支援以下兩個擴充。可各自選用。下列是政策片段，位址僅供示例。
+
+```json
+{
+  "local": {"transport":"doh","server_name":"192.0.2.10","dial_ip":"192.0.2.10","port":443},
+  "remote_path": {"lan_socks5":"10.1.2.3:1080"}
+}
+```
+
+- DoH 的 `server_name` 可直接填 IPv4 或 IPv6，必須與固定 IP 相符。核心仍須驗證信任鏈與憑證 IP SAN。只有 DNS 名稱的憑證不適用。DoT 仍需 DNS 名稱。每組上游只有一個端點，不會自動選擇其他伺服器。
+- 僅在已信任並隔離的網段才啟用 `lan_socks5`，或在 Web 草稿中開啟「境外經 SOCKS5」與「信任區網代理」。只接受 RFC1918 私有 IPv4 和 1024–65535 的埠。沒有代理身分驗證或代理層加密，區網可觀察目的 IP、連線中繼資料或干擾代理。上游仍須通過 TLS 驗證。代理中斷時不得依靠直連備援。
+- 原有 `socks5` 和 `--proxy on|IP:PORT` 保持回環限制。CLI 覆寫優先於政策，`--proxy off` 會改用直連。舊版無法讀取這些新草稿，請保留先前版本的政策和輸出。
 
 本地、境外、灰名單、私有區及保留後綴之間不允許重複或父子重疊。例如已有 `cn` 時，不能再加入 `example.cn`。未指定進階欄位的政策沿用原行為。
 
@@ -195,7 +210,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 - `check`、`render`、`run` 及 `explain` 均支援此參數。未指定時使用政策的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列，並移除灰名單及其 `local_ips`、`remote_ips`。
 - 使用相同選項產生、檢查和啟動。設定不同時拒絕啟動，請另存新檔。沒有背景自動切換或重載。若需持久保存位址，修改政策的 `remote_path` 或用 Web 儲存新版本。
 - `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
-- 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 主機名。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
+- 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 名稱或 IP 身分驗證。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
 
 ## DNS 過濾與 AdGuard Home 邊界
 
@@ -521,7 +536,7 @@ Linux arm64 官方 v5.3.4 的 [整合測試](../tests/trusted.py) 通過 14 組�
 
 `--expiry` 另對兩種協定的 SOCKS5 路徑各等候約 31 秒，隔離腳本已啟用。測試上游的 SOA TTL 和 MINIMUM 同為 2 秒，第一次負回應後立即把上游改成正向答案。第 3 秒 NODATA 已恢復，NXDOMAIN 仍命中負快取。第 31 秒 NXDOMAIN 才在本次探測中取得新答案。這與 [MosDNS v5.3.4 的 NXDOMAIN 固定 30 秒規則](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/utils.go#L173-L185) 一致。需快速恢復的動態名稱請規劃 `ddns_domains`，並另行確認前端快取行為。
 
-測試比對各端的實際連線及名稱，並在成對查詢前後核對 Linux `/proc/net/snmp` 的 UDP 送出計數，預期只有回環客戶端的一問一答。這份證據限於受控路徑與測試期間，無完整封包擷取，也無法證明其他網路環境不會洩漏。上游 DoH 實際使用 HTTP/1.1 GET。控制測試另涵蓋 POST。尚未驗證 MosDNS 上游 POST、HTTP/2、公共上游、真實 Mihomo／TUN、兩台 Linux 主機或現有 AGH 設定的遷移。TLS 與政策測試無法證實上游答案必然正確。
+測試比對各端的實際連線及名稱，並在成對查詢前後核對 Linux `/proc/net/snmp` 的 UDP 送出計數，預期只有回環客戶端的一問一答。這份證據限於受控路徑與測試期間，無完整封包擷取，也無法證明其他網路環境不會洩漏。上游 DoH 實際使用 HTTP/1.1 GET。控制測試另涵蓋 POST。另在 Linux x86_64 上以開發版實測 IP DoH 及區網 SOCKS5，逐組取樣時曾出現 SERVFAIL。未驗證 MosDNS 上游 POST、HTTP/2、實際代理出口、真實 Mihomo／TUN 或兩台 Linux 主機及其 AGH 設定的完整遷移。TLS 與政策測試無法證實上游答案必然正確。
 
 ### 隔離 AGH 串接驗證
 

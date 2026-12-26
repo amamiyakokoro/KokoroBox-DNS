@@ -93,7 +93,8 @@
         <label for="fallback">未分類網域</label>
         <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option></select>
         <label class="switch">境外經 SOCKS5<input autocomplete="off" id="proxy" type="checkbox" role="switch"></label>
-        <label for="address">本機代理位址</label>
+        <label class="switch">信任區網代理（私有 IPv4）<input autocomplete="off" id="lanProxy" type="checkbox" role="switch"></label>
+        <label for="address">代理位址</label>
         <input autocomplete="off" id="address" placeholder="127.0.0.1:連接埠" spellcheck="false">
         <p>依 CLI 實際狀態填寫。關閉代理將明確改用直連加密上游。</p>
         <p>每行一個網域後綴，請勿加入重疊項目。</p>
@@ -101,7 +102,7 @@
     </div>
     <details id="connection">
       <summary>DNS 監聽埠與加密上游</summary>
-      <p>只修改草稿。上游使用固定 IP 連線，以伺服器名稱驗證 TLS。</p>
+      <p>只修改草稿。DoH 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
       <label for="listen_port">回環 DNS 埠</label>
       <input id="listen_port" autocomplete="off" inputmode="numeric" placeholder="1024–65535">
       <div class="fields">

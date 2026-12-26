@@ -46,7 +46,9 @@ function fill() {
   el("response").value = f.response || "nxdomain";
   el("fallback").value = v.default;
   el("proxy").checked = v.remote_path !== "direct";
-  el("address").value = v.remote_path.socks5 || "";
+  el("lanProxy").checked = !!v.remote_path.lan_socks5;
+  el("lanProxy").disabled = !el("proxy").checked;
+  el("address").value = v.remote_path.lan_socks5 || v.remote_path.socks5 || "";
   el("address").disabled = !el("proxy").checked;
   el("querylog").checked = v.query_log === true;
   el("ptr_from_hosts").checked = v.records?.ptr_from_hosts === true;
@@ -71,7 +73,7 @@ function settings() {
     filter: {enabled: el("enabled").checked, rules: el("rules").value ? el("rules").value.split("\n") : [],
              response: el("response").value},
     default: el("fallback").value, local_domains: names("local"), remote_domains: names("remote"),
-    remote_path: el("proxy").checked ? {socks5: el("address").value.trim()} : "direct",
+    remote_path: el("proxy").checked ? {[el("lanProxy").checked ? "lan_socks5" : "socks5"]: el("address").value.trim()} : "direct",
     query_log: el("querylog").checked
   };
   next.listen_port = port("listen_port");
@@ -134,7 +136,7 @@ function lock() {
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("workspace").inert = false;
-  el("address").disabled = el("refresh").disabled = true;
+  el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
   el("report").hidden = el("comparison").hidden = true;
   el("rows").replaceChildren();
   for (const field of document.querySelectorAll("input,textarea")) {
@@ -159,7 +161,10 @@ document.querySelectorAll("nav button").forEach(button => {
     document.querySelectorAll("section").forEach(s => { s.hidden = s.id !== button.dataset.view; });
   };
 });
-el("proxy").onchange = () => { el("address").disabled = !el("proxy").checked; };
+el("proxy").onchange = () => {
+  el("lanProxy").disabled = el("address").disabled = !el("proxy").checked;
+  if (!el("proxy").checked) el("lanProxy").checked = false;
+};
 // Keep just one unsaved change in this document. An undo touches only rules.
 let lastImport;
 function forgetImport() {

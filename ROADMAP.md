@@ -4,7 +4,7 @@
 
 | 階段 | 已實作與證據 | 下一個完成條件 |
 |---|---|---|
-| 1 · 獨立服務 | [政策與入口](src/policy.rs)、[客戶端 TLS](src/client_tls.rs)、[代理選擇](src/proxy.rs)。外部 MosDNS v5 處理回環 UDP／TCP、本地 DoT／DoH／DoQ。DoT／DoH 上游使用固定 IP 與 TLS 名稱。可選 CLI 的本機 SOCKS5。 | P0 [隔離 Linux 上游驗證](docs/guide.zh-Hant.md#隔離-linux-上游驗證) 已通過。實際出口仍需與正式代理分開驗收。 |
+| 1 · 獨立服務 | [政策與入口](src/policy.rs)、[客戶端 TLS](src/client_tls.rs)、[代理選擇](src/proxy.rs)。外部 MosDNS v5 處理回環 UDP／TCP、本地 DoT／DoH／DoQ。DoT／DoH 上游使用固定 IP 與 TLS 名稱，DoH 也可驗證 IP。可選 CLI 的本機 SOCKS5 或明確啟用區網代理。 | P0 [隔離 Linux 上游驗證](docs/guide.zh-Hant.md#隔離-linux-上游驗證) 已通過。實際出口仍需與正式代理分開驗收。 |
 | 2 · 主機政策 | [本地資料](src/records.rs)、[IP 清單](src/networks.rs)、[回應與快取](src/resolution.rs)、[廣告過濾](src/filter.rs)。精確 hosts、單跳別名、明列 PTR、選用的 Hosts 靜態反查、私有區、灰名單、IP 拒絕、分支快取及 DDNS 上限。 | [離線樣本比對](tools/compare_answers.py) 和[獨立驗收清單](docs/guide.zh-Hant.md#按驗收清單比對) 已用合成資料驗證。P0 仍需取得各台授權樣本，檢查每台例外、前端重寫、CNAME、快取與動態私有反查差異。 |
 | 3 · 診斷和變更 | [doctor](src/doctor.rs) 主動驗證四種回環查詢，支援 `--wait` 限時等候。[啟動測試](tests/readiness.py) 涵蓋 TCP 延遲、共用時限、無效回覆及預設單輪模式。[內嵌管理頁](src/console.rs) 隨 `run` 啟停，亦可單獨 `web`。[編輯器](src/editor.rs) 提供[離線差異預覽](docs/guide.zh-Hant.md#本機-web-管理)、可編輯欄位摘要、回環 DNS 埠與兩組加密上游表單及獨立草稿，保留原檔。支援[本機清單的 SHA-256 核對](docs/guide.zh-Hant.md#本機清單的-sha-256-核對)、按代號更新單一來源及復原最近一次未儲存的匯入。[隔離回退演練](docs/guide.zh-Hant.md#隔離回退演練) 已通過 mock 和 macOS 真實核心測試。 | P1 已在隔離 Linux arm64 通過受信任上游回退與未知 CA 拒絕。正式出口及現場回退仍需另行驗收。尚無自動回退。 |
 | 4 · AGH 並存與遷移 | [Web 介面](web/index.html) 編輯過濾、分流、紀錄和解析政策，提供選用的短期查詢統計。[隔離 AGH 串接驗證](docs/guide.zh-Hant.md#隔離-agh-串接驗證) 已通過。 | P0 隔離前端快取、DDNS 及中斷測試已通過。雙層快取已用合成資料驗證。仍需另驗兩台 Linux 的實際政策及代理出口。保留 AGH 的每客戶端規則、動態反查、完整過濾語法與長期統計。 |
@@ -12,11 +12,13 @@
 
 ## 驗證及遷移關卡
 
+開發版已加入 [DoH IP 身分與明確選用的區網 SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理)，未包含在 0.1.1 發行檔。[政策測試](src/policy_tests.rs) 覆蓋位址範圍、埠衝突與 TLS 設定。[測試上游](tests/trusted.py) 已在只啟用回環的 Linux x86_64 網路命名空間核對 IP SAN 正反例。區網代理無路由時，UDP／TCP 均回 SERVFAIL，受控上游未觀察到直連或轉送至本地，UDP 計數符合預期。多上游並行、未知網域回退、完整清單語法及前端封鎖回應仍需獨立驗收。
+
 [原生管理頁測試](tests/native_console.py) 與[共用 HTTP 測試](tests/web.py) 核對 UI 資源、預覽、摘要、跨後端讀寫、埠衝突及權限。Chrome 159 已對兩種後端驗證匯入、鎖定、返回、跨站拒絕與 CSP。Rust 使用本身的政策編譯器，舊版可用 `--bin` 另選工具。保留 [Python 入口](web/server.py)，待跨版本流程與 Linux 實際運行確認後再評估移除。
 
-[獨立上游核心](docs/guide.zh-Hant.md#獨立上游核心) 共用[版本鎖檔](packaging/cores.lock.json)。[離線測試](tests/cores.py) 檢查格式、來源限制、平台、大小、摘要與現有檔案比對。已重新核驗兩份 ARM64 快取，amd64 實檔與現場核心身份待驗。
+[獨立上游核心](docs/guide.zh-Hant.md#獨立上游核心) 共用[版本鎖檔](packaging/cores.lock.json)。[離線測試](tests/cores.py) 檢查格式、來源限制、平台、大小、摘要與現有檔案比對。已重新核驗兩份 ARM64 快取及 Linux x86_64 執行中的 MosDNS v5.3.4。現場 AGH 未按鎖檔核驗。
 
-Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](packaging/rocky-smoke.json)。[CLI 測試](tests/cli.rs) 離線核對版本、回環位址與五種查詢路徑。[手動發行流程](.github/workflows/release.yml) 預設只建置候選包。候選包內嵌原介面，另附上游鎖檔與離線核驗工具。建立未公開草稿須另行授權兩核心的[隔離測試](packaging/test_upstreams.sh)並通過。已離線測試封裝、雜湊、版本、核心測試授權與標籤拒絕條件。仍需實跑 Actions、musl ELF、Rocky 8.10 容器及[主機回環驗收](docs/ROCKY.md)。
+Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](packaging/rocky-smoke.json)。[CLI 測試](tests/cli.rs) 離線核對版本、回環位址與五種查詢路徑。[手動發行流程](.github/workflows/release.yml) 預設只建置候選包。候選包內嵌原介面，另附上游鎖檔與離線核驗工具。建立未公開草稿須另行授權兩核心的[隔離測試](packaging/test_upstreams.sh)並通過。已離線測試封裝、雜湊、版本、核心測試授權與標籤拒絕條件。已在 Rocky 8.10 驗證 0.1.1 發行包摘要、musl 執行檔、回環 UDP／TCP 就緒及內嵌管理頁權限。該版本須轉接才可測試上述兩種入口。另以開發版 GNU 建置直接測試兩組上游，每次各選一個端點。公開樣本有回覆差異及偶發 SERVFAIL，尚未通過完整[主機遷移驗收](docs/ROCKY.md)。新功能仍需測試未來 musl 成品。
 
 1. [回環測試](tests/loopback.py) 和 [代理測試](tests/proxy.py) 分別檢查本地加密入口、不可接受的上游憑證、代理斷線與錯誤路徑。macOS 的系統信任未接受測試 CA。[隔離腳本](tests/linux_arm64.sh) 在 Linux arm64 使用短效 CA 完成受信任 DoT／DoH、未知 CA、錯誤主機名、上游與代理中斷驗證，保持 TLS 驗證開啟。腳本可用 `--cached` 重用兩個指定版本的官方壓縮檔，每次核驗檔案大小及 SHA-256，測後只清理臨時副本。[離線快取測試](tests/release_cache.py) 以隔離資料驗證缺檔、符號連結、長度差一位元組及等長錯檔均遭拒絕。
 2. [進階測試](tests/advanced.py) 以真實核心的本地答案驗證客戶端，另以固定回覆檢查政策。已於隔離 Linux arm64 實測 UDP／TCP 的 Hosts 衍生 IPv4／IPv6 PTR、共用位址明列優先及未知 PTR 拒絕。[真實加密上游測試](tests/trusted.py) 另核對 A 查詢、灰名單重查、拒絕 IP、快取和 DDNS，觀察兩條路徑的名稱、TLS SNI、SOCKS5 連線與 UDP 數量。隔離 Linux 的 DoT 和 DoH 已通過直連／SOCKS5 的 AAAA、同一回覆混合位址、NXDOMAIN 與 NODATA 命中測試。透過 SOCKS5 另驗證負快取到期，需注意 [NXDOMAIN 固定 30 秒](docs/guide.zh-Hant.md#隔離-linux-上游驗證)。未驗證正式網路的快取行為。IP 所屬區域或上游速度都不能證實答案真偽。

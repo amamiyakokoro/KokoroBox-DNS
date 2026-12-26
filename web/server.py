@@ -94,7 +94,7 @@ def check_form(policy):
         if not isinstance(policy.get(key, {}), dict):
             raise ValueError(f"{key} must be an object")
     path = policy.get("remote_path")
-    if path != "direct" and not (isinstance(path, dict) and set(path) == {"socks5"}):
+    if path != "direct" and not (isinstance(path, dict) and set(path) in ({"socks5"}, {"lan_socks5"})):
         raise ValueError("invalid remote_path")
     if not isinstance(policy.get("default"), str):
         raise ValueError("invalid default route")
