@@ -165,6 +165,62 @@ class OfflineComparison(unittest.TestCase):
         for owner in (None, 123, "x..test", "bad name"):
             self.compare(both(links), both([{**links[0], "owner":owner}]), 2)
 
+    def planned(self, qtype, expected, actual, status, rcode=0):
+        path = self.old.with_name("plan.json")
+        case = dict(case_id="c1", qtype=qtype, rcode=rcode, expected_answers=expected,
+                    routes={"udp": "hidden-local", "tcp": "hidden-local"})
+        path.write_text(json.dumps(dict(host_id="hidden-site", cases=[case])))
+        both = sample(*(row(transport=t, qtype=qtype, rcode=rcode, answers=actual)
+                        for t in ("udp", "tcp")))
+        self.compare(both, both, 0)
+        return self.cli(status, "--plan", path, self.old, self.new)
+
+    def test_pinned_answers_catch_identical_wrong_results_and_nodata(self):
+        for kind, want, wrong in [
+            ("A", "192.0.2.1", "192.0.2.2"), ("AAAA", "2001:db8::1", "2001:db8::2"),
+            ("PTR", "NAS.private.test.", "other.private.test"),
+        ]:
+            expected = [dict(type=kind, value=want)]
+            self.planned(kind, expected, [rr(kind, want.lower().rstrip("."), 2)], 0)
+            for answers in ([], [rr(kind, wrong)], [rr(kind, wrong), rr(kind, want)]):
+                result = self.planned(kind, expected, answers, 1)
+                self.assertEqual([d["fields"] for d in result["differences"]], [["unexpected_answers"]] * 2)
+                for secret in (want, wrong, "private", "hidden"):
+                    self.assertNotIn(secret, str(result))
+        self.planned("A", [], [], 0)
+        self.planned("A", [], [rr("A", "192.0.2.1")], 1)
+        self.planned("A", [], [], 0, rcode=3)
+
+    def test_pinned_chain_normalizes_rrs_and_checks_owners(self):
+        links = [dict(type="CNAME", owner="alias.test", value="edge.test"),
+                 dict(type="CNAME", owner="edge.test", value="cdn.test"),
+                 dict(type="AAAA", owner="cdn.test", value="2001:db8::1")]
+        actual = [dict(r, ttl=10, owner=r["owner"].upper() + ".") for r in reversed(links)]
+        actual[0]["value"] = "2001:DB8:0::1"
+        self.planned("AAAA", links, actual, 0)
+        actual[0]["owner"] = "different.test"
+        result = self.planned("AAAA", links, actual, 1)
+        self.assertNotIn(".test", str(result))
+        self.assertEqual(result["different"], 2)
+        self.planned("CNAME", links[:1], [dict(links[0], ttl=0)], 0)
+        self.planned("AAAA", links[:1], [dict(links[0], ttl=0)], 0, rcode=3)
+
+    def test_invalid_pins_reject_conflicts_and_unsafe_aliases(self):
+        alias = dict(type="CNAME", owner="alias.test", value="edge.test")
+        address = dict(type="A", owner="edge.test", value="192.0.2.1")
+        for expected in [None, {}, [rr("A", "192.0.2.1")], [address, address],
+                         [dict(type="AAAA", value="2001:db8::2")], [dict(address, value="bad")],
+                         [dict(type="CNAME", value="edge.test")],
+                         [alias, dict(alias, value="other.test")],
+                         [alias, dict(alias, owner="edge.test", value="alias.test")],
+                         [alias, dict(alias, owner="other.test")],
+                         [alias, dict(alias, owner="edge.test", value="loop.test"),
+                          dict(alias, owner="loop.test", value="edge.test")],
+                         [alias, dict(address, owner="unrelated.test")]]:
+            with self.subTest(expected=expected):
+                self.planned("A", expected, [], 2)
+        self.planned("A", [address], [], 2, rcode=3)
+
     def test_plan_validation(self):
         path = self.old.with_name("plan.json")
         case = dict(case_id="c1", qtype="AAAA", routes={"udp":"local", "tcp":"cache"}, rcode=0)

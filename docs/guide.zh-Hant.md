@@ -285,7 +285,10 @@ python3 -B tests/compare_answers.py -v
   "host_id": "site-a",
   "cases": [
     {"case_id":"direct-ddns","qtype":"A","rcode":0,"routes":{"udp":"remote","tcp":"remote"},"max_ttl":20},
-    {"case_id":"front-block","qtype":"AAAA","rcode":3,"routes":{"udp":"blocked","tcp":"blocked"}}
+    {"case_id":"front-block","qtype":"AAAA","rcode":3,"routes":{"udp":"blocked","tcp":"blocked"},
+     "expected_answers":[]},
+    {"case_id":"static-ptr","qtype":"PTR","rcode":0,"routes":{"udp":"static","tcp":"static"},
+     "expected_answers":[{"type":"PTR","value":"nas.home.arpa"}]}
   ]
 }
 ```
@@ -295,7 +298,9 @@ python3 -B tools/compare_answers.py --plan plan.json baseline.json candidate.jso
 ```
 
 - 答案可加去識別的記錄所屬名稱，例如 `{"type":"CNAME","owner":"alias.test","value":"edge.test","ttl":20}`。比對會保留所屬名稱與目標的對應，忽略大小寫和末尾點。使用 `--plan` 時，任一側含 CNAME 的答案必須在每筆記錄都填入 `owner`，否則回報 `owner_unknown`。兩邊都未提供名稱的舊樣本仍可做一般比對。這只比較已提供的關係，無法確認整條鏈是否完整。
-- 每個案例預期兩種傳輸，範例共四筆。`--plan` 自動要求路徑證據，保留原有的逐筆比對。候選的回覆碼與路徑須符合清單，選填的 `max_ttl` 限制所有答案記錄的 TTL。同樣的錯誤即使出現在兩份樣本中也會被標記。沒有清單時維持既有格式。
+- 每個案例預期兩種傳輸，範例共六筆。`--plan` 自動要求路徑證據，保留原有的逐筆比對。候選的回覆碼與路徑須符合清單，選填的 `max_ttl` 限制所有答案記錄的 TTL。同樣的錯誤即使出現在兩份樣本中也會被標記。沒有清單時維持既有格式。
+- 選填 `expected_answers` 可獨立指定 UDP／TCP 共用的完整答案集合，適用於固定解析、前端重寫、PTR 及空答案。省略時維持基準比對，適合會變動的答案。填入 `[]` 則必須沒有答案，可配合 `rcode: 0` 驗收 NODATA。兩份樣本即使同樣錯誤，候選多出、缺少或答錯指定記錄仍會回報 `unexpected_answers`。報告不輸出預期或實際答案。
+- 每筆預期記錄包含 `type`、`value` 及與樣本一致的選填 `owner`，不填 `ttl`，TTL 上限仍用 `max_ttl`。含 CNAME 時所有記錄均須明列 owner，且別名須形成一條無循環的鏈。若有最終記錄，其類型須與查詢相符，owner 須為鏈尾。清單未收錄原始查詢名，無法核實鏈起點或外部資料來源。僅使用已獨立確認且與樣本一致去識別的預期值。
 - `planned` 是預期筆數，`missing_both` 是兩份都缺的筆數。未列入清單、漏測、路徑或回覆碼不符、TTL 超限均回傳 1。跨主機、重複案例、空清單或缺少任一預期路徑會回傳 2。清單本身不提供實際路徑證據，也不能判定上游答案真偽。
 
 ## 測試

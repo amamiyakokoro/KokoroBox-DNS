@@ -36,12 +36,13 @@ def dns_name(value):
     return name
 
 
-def records(answers):
+def records(answers, *, planned=False):
     require(isinstance(answers, list))
     output = {}
+    fields = {"type", "value"} if planned else {"type", "value", "ttl"}
     for rr in answers:
-        require(isinstance(rr, dict) and rr.keys() - {"owner"} == {"type", "value", "ttl"})
-        kind, value, ttl = rr["type"], rr["value"], rr["ttl"]
+        require(isinstance(rr, dict) and rr.keys() - {"owner"} == fields)
+        kind, value, ttl = rr["type"], rr["value"], rr.get("ttl", 0)
         require(kind in TYPES and isinstance(value, str) and value.isascii())
         require(type(ttl) is int and 0 <= ttl <= 2**31 - 1)
         if kind in ("A", "AAAA"):
@@ -91,6 +92,36 @@ def load(path):
     return host, rows
 
 
+def expected_answers(case):
+    """None leaves variable answers unpinned. An empty list requires no answers."""
+    if "expected_answers" not in case:
+        return None
+    keys = frozenset(records(case["expected_answers"], planned=True))
+    if not keys:
+        return keys
+    require(not incomplete_alias(keys))
+    links, terminals = {}, set()
+    for kind, owner, value in keys:
+        if kind == "CNAME":
+            require(owner not in links and case["rcode"] in (0, 3))
+            links[owner] = value
+        else:
+            require(kind == case["qtype"] and case["rcode"] == 0)
+            terminals.add(owner)
+    require(len(terminals) <= 1)
+    if links:
+        # A pinned alias must be a single connected chain, irrespective of RR order.
+        destinations = set(links.values())
+        require(len(destinations) == len(links))
+        roots = links.keys() - destinations
+        require(len(roots) == 1)
+        node = roots.pop()
+        while node in links:
+            node = links.pop(node)
+        require(not links and (not terminals or terminals == {node}))
+    return keys
+
+
 def load_plan(path, host):
     """Require independent expectations for both transports on this one host."""
     doc = document(path)
@@ -98,7 +129,7 @@ def load_plan(path, host):
     require(isinstance(doc["cases"], list) and doc["cases"])
     targets = {}
     for case in doc["cases"]:
-        require(isinstance(case, dict) and case.keys() - {"max_ttl"} == {
+        require(isinstance(case, dict) and case.keys() - {"max_ttl", "expected_answers"} == {
             "case_id", "qtype", "rcode", "routes"
         })
         case_id, kind = token(case["case_id"]), case["qtype"]
@@ -107,10 +138,11 @@ def load_plan(path, host):
         require(isinstance(routes, dict) and routes.keys() == {"udp", "tcp"})
         limit = case.get("max_ttl", 2**31 - 1)
         require(type(limit) is int and 0 <= limit <= 2**31 - 1)
+        expected = expected_answers(case)
         for transport, route in routes.items():
             key = case_id, transport, kind
             require(key not in targets and token(route).lower() not in UNKNOWN_ROUTES)
-            targets[key] = code, route, limit
+            targets[key] = code, route, limit, expected
     return targets
 
 
@@ -154,10 +186,12 @@ def compare(baseline, candidate, require_route=False, plan=None):
         elif key in targets and key in new:
             # Check candidate against independent requirements, even when the
             # baseline has the same fault or omits this case altogether.
-            code, route, limit = targets[key]
+            code, route, limit, expected = targets[key]
             observed, records_by_key, via = new[key]
             if observed != code:
                 fields.append("unexpected_rcode")
+            if expected is not None and records_by_key.keys() != expected:
+                fields.append("unexpected_answers")
             if via is not None and via != route:
                 fields.append("unexpected_route")
             if any(ttl > limit for ttl in records_by_key.values()):
