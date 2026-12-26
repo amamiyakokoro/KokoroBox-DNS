@@ -7,6 +7,19 @@ pub const MAX: usize = 16384;
 pub const LIMIT: &str = "expected 1..32 route cases within 16384 bytes";
 
 pub fn check(policy: &Policy, text: &str) -> Result<Value, String> {
+    evaluate(policy, text, Version::Single)
+}
+
+// The same physical line always identifies the same query in both policies.
+// Only the expected route and its optional position may differ.
+#[derive(Clone, Copy)]
+pub enum Version {
+    Single,
+    Rollback,
+    Candidate,
+}
+
+pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, String> {
     if text.len() > MAX {
         return Err(LIMIT.into());
     }
@@ -25,9 +38,17 @@ pub fn check(policy: &Policy, text: &str) -> Result<Value, String> {
             return Err(LIMIT.into());
         }
         let invalid = || format!("invalid route case at line: {line}");
-        let mut fields = input.split_ascii_whitespace();
+        let (before, after) = match (version, input.split_once("=>")) {
+            (Version::Rollback, Some((left, _))) => (left, None),
+            (Version::Candidate, Some((left, right))) => (left, Some(right)),
+            _ => (input, None),
+        };
+        let mut fields = before.split_ascii_whitespace();
         let name = fields.next().ok_or_else(invalid)?;
         let kind = fields.next().ok_or_else(invalid)?;
+        if let Some(right) = after {
+            fields = right.split_ascii_whitespace();
+        }
         let expected = fields.next().ok_or_else(invalid)?;
         if !matches!(
             expected,

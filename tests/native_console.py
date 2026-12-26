@@ -312,7 +312,34 @@ class Native(unittest.TestCase):
         self.assertEqual(result["rollback"]["prediction"]["route"],"remote")
         self.assertEqual(result["candidate"]["prediction"]["route"],"local")
         self.assertNotIn("private.test",json.dumps(result))
+        cases=b"# both\nunchanged.test A remote -\nnews.private.test AAAA remote - => local 1\n"
+        def check_batch(text):
+            proc=subprocess.run([*cmd,"--routes"],input=text,capture_output=True,timeout=5)
+            self.assertNotIn(b"private.test",proc.stdout+proc.stderr)
+            return proc
+        ok=check_batch(cases)
+        self.assertEqual(ok.returncode,0)
+        report=json.loads(ok.stdout)
+        self.assertTrue(report["verified"] and report["routes_passed"])
+        self.assertEqual(report["candidate"]["routes"]["passed"],2)
+        for side, bad in [("rollback",cases.replace(b"remote - =>",b"local =>")),
+                          ("candidate",cases.replace(b"local 1",b"local 2")),
+                          ("candidate",cases.replace(b" => local 1",b""))]:
+            failed=check_batch(bad)
+            self.assertEqual(failed.returncode,1)
+            report=json.loads(failed.stdout)
+            self.assertTrue(report["verified"])
+            self.assertFalse(report["routes_passed"])
+            self.assertEqual(report[side]["routes"]["failures"][0]["line"],3)
+            self.assertEqual(sum(report[k]["routes"]["passed"] for k in ("candidate","rollback")),3)
+        for bad in [b"=>", b"remote =>", b"=> local", b"remote => local => remote", b"remote => bad"]:
+            failed=check_batch(b"news.private.test A "+bad)
+            self.assertEqual(failed.returncode,1)
+            self.assertFalse(failed.stdout)
         def reject():
+            batch=check_batch(cases)
+            self.assertEqual(batch.returncode,1)
+            self.assertFalse(batch.stdout)
             result=subprocess.run(cmd,capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0)
             self.assertFalse(result.stdout)

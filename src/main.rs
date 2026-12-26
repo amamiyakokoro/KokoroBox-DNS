@@ -35,6 +35,7 @@ kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
 kokorobox-dns cache-next SESSION.json cold|save
 kokorobox-dns check-change DIR [NAME QTYPE]
+kokorobox-dns check-change DIR --routes < CASES.txt
 kokorobox-dns drafts DIR
 kokorobox-dns draft-check DIR ID
 kokorobox-dns draft-plan SESSION.json ID
@@ -64,7 +65,7 @@ fn help(lang: Language) -> String {
             "check validates a policy offline and optionally compares a generated configuration.
 cache-next controls the next snapshot on shutdown. --cold-start skips restore on this run.
 draft-plan reviews a saved pair. draft-restore creates a new draft without applying it.
-check-change verifies both pairs offline and optionally predicts the same query on each.
+check-change verifies both pairs offline. --routes checks rollback and candidate expectations (OLD [RULE] => NEW [RULE]).
 plan compares startup and saved policy. prepare writes candidate and rollback files without applying them.
 metrics summarizes queries, cache and forwards from --web-log. upstream-stats reads up to 512 KiB on stdin.
 query sends one real lookup to the managed DNS listener. It may contact upstreams.
@@ -88,7 +89,7 @@ Use the same override when rendering, checking and running."
             "check 離線檢查政策，可同時比對已產生的設定。
 cache-next 指定停止時是否保留快照。--cold-start 讓本次啟動略過舊快照。
 draft-plan 比較已儲存的設定配對。draft-restore 另存新草稿，不套用。
-check-change 離線核對兩組檔案，可同時試算兩份政策的分流。
+check-change 離線核對兩組檔案。--routes 批次驗收回退與候選路徑（舊路徑 [項次] => 新路徑 [項次]）。
 plan 比較啟動政策與已儲存草稿。prepare 只產生候選和回退檔，不套用。
 metrics 彙整 --web-log 中的查詢、快取與轉送。upstream-stats 從標準輸入讀取最多 512 KiB。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
@@ -111,7 +112,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
             "check 离线检查策略，可同时比对已生成的配置。
 cache-next 指定停止时是否保留快照。--cold-start 让本次启动跳过旧快照。
 draft-plan 比较已保存的配置配对。draft-restore 另存新草稿，不应用。
-check-change 离线核对两组文件，可同时试算两份策略的分流。
+check-change 离线核对两组文件。--routes 批量验收回退与候选路径（旧路径 [序号] => 新路径 [序号]）。
 plan 比较启动策略与已保存草稿。prepare 只生成候选和回退文件，不应用。
 metrics 汇总 --web-log 中的查询、缓存和转发。upstream-stats 从标准输入读取最多 512 KiB。
 query 对受管 DNS 执行一次实际查询，可能连接上游。
@@ -204,6 +205,19 @@ fn write_config(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+fn read_cases() -> Result<String, &'static str> {
+    use std::io::Read;
+    let mut text = String::new();
+    io::stdin()
+        .take(explain::checks::MAX as u64 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "expected UTF-8 route cases")?;
+    if text.len() > explain::checks::MAX {
+        return Err(explain::checks::LIMIT);
+    }
+    Ok(text)
+}
+
 fn execute(args: &[String], lang: Language) -> Result<(), String> {
     let (args, via) = match args {
         [rest @ .., flag, value]
@@ -271,10 +285,15 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
         [cmd, folder, rest @ ..] if cmd == "check-change" => {
             let query = match rest {
                 [] => None,
-                [name, kind] => Some((name.as_str(), kind.as_str())),
+                [flag] if flag == "--routes" => Some(change::Probe::Routes(read_cases()?)),
+                [name, kind] => Some(change::Probe::One(name, kind)),
                 _ => return Err(help(lang)),
             };
-            println!("{}", change::verify(Path::new(folder), None, query)?);
+            let report = change::verify(Path::new(folder), None, query)?;
+            println!("{report}");
+            if report["routes_passed"] == false {
+                return Err("route expectations failed".into());
+            }
         }
         [cmd, file] if cmd == "plan" => management::print(file, "plan", serde_json::json!({}))?,
         [cmd, file, revision] if cmd == "prepare" => {
@@ -356,14 +375,8 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             println!("{}", sets::parse(kind, &bytes, expected)?);
         }
         [cmd, policy] if cmd == "route-check" => {
-            use std::io::Read;
             let policy = load_policy(policy, None).map_err(|_| "cannot load policy, run check")?;
-            let mut text = String::new();
-            io::stdin()
-                .take(explain::checks::MAX as u64 + 1)
-                .read_to_string(&mut text)
-                .map_err(|_| "expected UTF-8 route cases")?;
-            let report = explain::checks::check(&policy, &text)?;
+            let report = explain::checks::check(&policy, &read_cases()?)?;
             println!("{report}");
             if report["total"] != report["passed"] {
                 return Err("route expectations failed".into());

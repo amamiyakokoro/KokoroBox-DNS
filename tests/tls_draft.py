@@ -108,12 +108,18 @@ def exercise(root, core, openssl):
     check = json.loads(subprocess.check_output([CLI,"check-change",folder.parent,"extra.home.arpa","A"]))
     assert check["candidate"]["prediction"]["route"]=="static"
     assert check["rollback"]["prediction"]["route"]=="refused"
+    batch = json.loads(subprocess.check_output([CLI,"check-change",folder.parent,"--routes"],
+        input=b"extra.home.arpa A refused - => static -\nlocalhost A loopback -\n"))
+    assert batch["verified"] and batch["routes_passed"]
+    assert all(batch[k]["routes"]["passed"] == 2 for k in ("rollback","candidate"))
     policy, config = folder/"policy.json", folder/"mosdns.json"
     assert json.loads(policy.read_text())["client_tls"] == target
     subprocess.run([CLI,"check",policy,config],check=True)
     with running(core, policy, config, env, subprocess.DEVNULL) as proc:
         ready(proc,port)
-        assert answers(port,False,"extra.home.arpa")[0][2] == socket.inet_aton("192.0.2.45")
+        for tcp in (False,True):
+            assert answers(port,tcp,"extra.home.arpa")[0][2] == socket.inet_aton("192.0.2.45")
+            assert answers(port,tcp,"localhost")[0][2] == address
         for protocol in ("dot","POST","GET"):
             endpoint = target["dot_port" if protocol=="dot" else "doh_port"]
             assert tls_request(ctx,endpoint,protocol,request).endswith(address)
@@ -156,6 +162,9 @@ def exercise(root, core, openssl):
         assert api(session,"status")["active"]["config_sha256"]==plan["active_sha256"]
         assert not answers(port,False,"extra.home.arpa",rcode=5)
         assert tls_request(ctx,old,"dot",request).endswith(address)
+        for tcp in (False,True):
+            assert answers(port,tcp,"localhost")[0][2] == address
+        print("PASS verified rollback/candidate batches match static, REFUSED and localhost over UDP/TCP")
         print("PASS session draft recovery with original live answers and DoT unchanged")
         versions = [api(session,"source-add",source="media",target="remote",text=text,sha256="")["version"]
                     for text in ("full:old.test","full:new.test")]

@@ -97,6 +97,7 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
         "secret.cn A local 0",
         "secret.cn A ANY",
         "secret.cn A local - extra",
+        "secret.cn A local => remote",
         "secret..cn A local",
         &good.repeat(33),
         &format!("{good}secret.cn A"),

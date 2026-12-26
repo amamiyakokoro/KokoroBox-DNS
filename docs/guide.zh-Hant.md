@@ -314,6 +314,17 @@ kokorobox-dns check-change runtime/policy.web/change-EXAMPLE www.example.org AAA
 
 加上名稱與記錄類型時，JSON 的 `candidate.prediction` 與 `rollback.prediction` 分別列出同一查詢的預測路徑。不透過網路查詢，不確認實際回覆或快取狀態，也不會切換服務。Web 匯出採用相同的重讀驗證，沒有提供任意路徑讀取功能。
 
+要一次核對兩份設定，使用 `check-change DIR --routes`。沿用[批次驗收分流](#批次驗收分流)的上限與語法。沒有箭頭的項目同時約束兩份政策。有意變更時，以 `=>` 分隔回退版本（左）與候選版本（右）的預期。兩側可以分別指定規則項次。以下為合成情境，假設候選新增一筆 Hosts 記錄。
+
+```sh
+kokorobox-dns check-change runtime/policy.web/change-EXAMPLE --routes <<'CASES'
+localhost A loopback -
+extra.home.arpa A refused - => static -
+CASES
+```
+
+`verified` 表示檔案配對檢查通過。另看 `routes_passed` 確認兩側預期都通過。任何一側不符時退出碼非零，`rollback.routes` 與 `candidate.routes` 分別指出失敗行。樣本格式錯誤或任一份檔案驗證失敗時不輸出部分結果。這個 CLI 操作不需要運行管理服務，也不改變檔案或埠。
+
 ### 實際 DNS 查詢
 
 在開發版 `run` 的「運行狀態」輸入名稱、類型和傳輸協定，按「送出查詢」才送出一筆實際 DNS 請求。只送到啟動政策的 127.0.0.1 UDP 或 TCP 埠，略過 AGH。這可能聯絡上游、改變快取並留下查詢日誌。若只想檢查規則，請用試算。CLI 同樣使用私有管理工作階段。
