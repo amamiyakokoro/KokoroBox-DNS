@@ -2,6 +2,14 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["本地第二上游",["Second local upstream","本地第二上游"]],
+  ["境外第二上游",["Second remote upstream","境外第二上游"]],
+  ["啟用同組並行查詢",["Enable parallel queries in this group","启用同组并行查询"]],
+  ["兩個端點都可能收到查詢。並行無法驗證答案。",["Both endpoints may receive the query. Parallel requests do not verify answers.","两个端点都可能收到查询。并行无法验证答案。"]],
+  ["優先規則",["Ordered rules","优先规则"]],
+  ["每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。",["One rule per line, first match wins. Private zones, static records and filters take precedence. The suffix lists below come last.","每行一条，从上往下首次命中即停止。先应用私有区、静态记录及过滤保护，再应用此区，最后使用下方后缀。"]],
+  ["依 IP 判斷（灰名單）",["Check reply IPs (gray)","按 IP 判断（灰名单）"]],
+  ["選擇灰名單會先將未分類 A／AAAA 名稱送至本地，須填寫灰名單本地 IP。",["Gray sends unclassified A/AAAA names to local first and requires a local IP list.","选择灰名单会先将未分类 A／AAAA 名称发往本地，须填写灰名单本地 IP。"]],
   ["KokoroBox DNS · 本機管理", ["KokoroBox DNS · Local admin","KokoroBox DNS · 本地管理"]],
   ["本機管理", ["Local admin","本地管理"]],
   ["鎖定", ["Lock","锁定"]],

@@ -30,6 +30,10 @@ const lists = {
 };
 const numbers = ["cache_entries", "ddns_ttl"];
 const upstreamFields = ["transport", "server_name", "dial_ip", "port"];
+const secondary = ["local_secondary", "remote_secondary"];
+for (const k of secondary) {
+  el(k + "_enabled").onchange = () => { el(k + "_fields").hidden = !el(k + "_enabled").checked; };
+}
 function port(id) {
   const raw = el(id).value.trim();
   if (!/^[0-9]{1,5}$/.test(raw)) throw Error(t("埠號必須為整數。"));
@@ -45,6 +49,14 @@ function fill() {
   el("rules").value = (f.rules || []).join("\n");
   el("response").value = f.response || "nxdomain";
   el("fallback").value = v.default;
+  el("ordered_rules").value = (v.ordered_rules || []).join("\n");
+  for (const k of secondary) {
+    el(k + "_enabled").checked = !!v[k];
+    el(k + "_enabled").onchange();
+    for (const field of upstreamFields) {
+      el(k + "_" + field).value = String(v[k]?.[field] ?? (field === "transport" ? "doh" : ""));
+    }
+  }
   el("proxy").checked = v.remote_path !== "direct";
   el("lanProxy").checked = !!v.remote_path.lan_socks5;
   el("lanProxy").disabled = !el("proxy").checked;
@@ -77,7 +89,12 @@ function settings() {
     query_log: el("querylog").checked
   };
   next.listen_port = port("listen_port");
-  for (const k of ["local", "remote"]) {
+  if (el("ordered_rules").value || data.settings.ordered_rules) next.ordered_rules = names("ordered_rules");
+  for (const k of ["local", "remote", ...secondary]) {
+    if (secondary.includes(k) && !el(k + "_enabled").checked) {
+      if (data.settings[k]) next[k] = null;
+      continue;
+    }
     next[k] = {};
     for (const field of upstreamFields) {
       const id = k + "_" + field;
@@ -298,6 +315,7 @@ el("workspace").oninput = e => {
 };
 const labels = {
   listen_port:"回環 DNS 埠", transport:"傳輸協定", server_name:"TLS 伺服器名稱", dial_ip:"固定 IP", port:"上游埠",
+  local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
   hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",

@@ -82,6 +82,10 @@
   </section>
   <section id="routing" hidden>
     <h1>分流與代理</h1>
+    <label for="ordered_rules">優先規則</label>
+    <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
+    <p><code>local full:keep.example.cn · remote keyword:sample · nxdomain qtype:65 · local domain:cn</code></p>
+    <textarea autocomplete="off" rows="5" spellcheck="false" id="ordered_rules"></textarea>
     <div class="columns">
       <div>
         <label for="local">本地網域</label><p id="localName"></p>
@@ -91,7 +95,8 @@
       </div>
       <aside>
         <label for="fallback">未分類網域</label>
-        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option></select>
+        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option><option value="gray">依 IP 判斷（灰名單）</option></select>
+        <p>選擇灰名單會先將未分類 A／AAAA 名稱送至本地，須填寫灰名單本地 IP。</p>
         <label class="switch">境外經 SOCKS5<input autocomplete="off" id="proxy" type="checkbox" role="switch"></label>
         <label class="switch">信任區網代理（私有 IPv4）<input autocomplete="off" id="lanProxy" type="checkbox" role="switch"></label>
         <label for="address">代理位址</label>
@@ -127,6 +132,37 @@
           <input id="remote_dial_ip" autocomplete="off" spellcheck="false">
           <label for="remote_port">上游埠</label>
           <input id="remote_port" autocomplete="off" inputmode="numeric">
+        </div>
+      </div>
+      <p>兩個端點都可能收到查詢。並行無法驗證答案。</p>
+      <div class="fields">
+        <div>
+          <h2>本地第二上游</h2>
+          <label class="switch">啟用同組並行查詢<input id="local_secondary_enabled" type="checkbox" role="switch" autocomplete="off"></label>
+          <div id="local_secondary_fields" hidden>
+            <label for="local_secondary_transport">傳輸協定</label>
+            <select id="local_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+            <label for="local_secondary_server_name">TLS 伺服器名稱</label>
+            <input id="local_secondary_server_name" autocomplete="off" spellcheck="false">
+            <label for="local_secondary_dial_ip">固定 IP</label>
+            <input id="local_secondary_dial_ip" autocomplete="off" spellcheck="false">
+            <label for="local_secondary_port">上游埠</label>
+            <input id="local_secondary_port" autocomplete="off" inputmode="numeric">
+          </div>
+        </div>
+        <div>
+          <h2>境外第二上游</h2>
+          <label class="switch">啟用同組並行查詢<input id="remote_secondary_enabled" type="checkbox" role="switch" autocomplete="off"></label>
+          <div id="remote_secondary_fields" hidden>
+            <label for="remote_secondary_transport">傳輸協定</label>
+            <select id="remote_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+            <label for="remote_secondary_server_name">TLS 伺服器名稱</label>
+            <input id="remote_secondary_server_name" autocomplete="off" spellcheck="false">
+            <label for="remote_secondary_dial_ip">固定 IP</label>
+            <input id="remote_secondary_dial_ip" autocomplete="off" spellcheck="false">
+            <label for="remote_secondary_port">上游埠</label>
+            <input id="remote_secondary_port" autocomplete="off" inputmode="numeric">
+          </div>
         </div>
       </div>
     </details>

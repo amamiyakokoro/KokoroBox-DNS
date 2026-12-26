@@ -18,7 +18,8 @@ import threading
 
 HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
-NETWORK = {"listen_port", "local", "remote"}
+SECONDARY = ("local_secondary", "remote_secondary")
+NETWORK = {"listen_port", "local", "remote", *SECONDARY}
 GROUPS = ("records", "resolution", "local", "remote")
 # Defaults for editable sections mirror the Rust policy.  Treat remote_path as
 # a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
@@ -28,7 +29,7 @@ DEFAULTS = {
     "resolution": {"cache_entries": 0, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": []},
 }
-FIELDS = {*NETWORK, "query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
+FIELDS = {*NETWORK, "ordered_rules", "query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/i18n.js": ("i18n.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
@@ -93,6 +94,9 @@ def check_form(policy):
             continue
         if not isinstance(policy.get(key, {}), dict):
             raise ValueError(f"{key} must be an object")
+    for key in SECONDARY:
+        if policy.get(key) is not None and not isinstance(policy[key], dict):
+            raise ValueError("expected secondary endpoint")
     path = policy.get("remote_path")
     if path != "direct" and not (isinstance(path, dict) and set(path) in ({"socks5"}, {"lan_socks5"})):
         raise ValueError("invalid remote_path")
@@ -106,6 +110,11 @@ def projection(policy, network=False):
     if not network:  # Preserve the original API fingerprint for older clients.
         for k in NETWORK:
             view.pop(k, None)
+    for key in SECONDARY:
+        if view.get(key) is None:
+            view.pop(key, None)
+    if view.get("ordered_rules") == []:
+        del view["ordered_rules"]
     view.setdefault("query_log", False)
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
@@ -138,7 +147,7 @@ def policy_diff(base, draft, network=False):
                           removed=sum(-n for n in delta.values() if n < 0))
         changes.append(change)
 
-    for field in sorted(before):
+    for field in sorted(before.keys() | after.keys()):
         if field in ("local", "remote"):
             for key in sorted(before[field]):
                 compare(f"{field}.{key}", before[field][key], after[field][key])
@@ -146,7 +155,8 @@ def policy_diff(base, draft, network=False):
             for key in DEFAULTS[field]:
                 compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         else:
-            compare(field, before[field], after[field])
+            missing = [] if field == "ordered_rules" else None
+            compare(field, before.get(field, missing), after.get(field, missing))
     return dict(before_sha256=fingerprint(before), after_sha256=fingerprint(after), changes=changes)
 
 
@@ -222,7 +232,8 @@ class Editor:
             if self.web_port and (candidate["listen_port"] == self.web_port
                     or candidate["remote_path"] == {"socks5": f"127.0.0.1:{self.web_port}"}
                     or any(candidate[key].get("dial_ip") == "127.0.0.1"
-                           and candidate[key].get("port") == self.web_port for key in ("local", "remote"))):
+                           and candidate[key].get("port") == self.web_port
+                           for key in ("local", "remote", *SECONDARY) if candidate.get(key))):
                 raise ValueError("管理埠與政策衝突")
             payload = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
             if len(payload) > LIMIT:

@@ -30,7 +30,7 @@ bin=./target/debug/kokorobox-dns
 "$bin" explain examples/policy.json www.example.org A
 ```
 
-The examples use reserved addresses. Before starting DNS, create a private `runtime/policy.json` with trusted upstream IPs, matching TLS identities and your chosen proxy settings. The development build also supports [IP-based DoH and opt-in LAN SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理). Supply a verified [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) executable separately.
+The examples use reserved addresses. Before starting DNS, create a private `runtime/policy.json` with trusted upstream IPs, matching TLS identities and your chosen proxy settings. The development build supports [IP-based DoH and opt-in LAN SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理), two parallel TLS endpoints per route and [first-match rules](docs/guide.zh-Hant.md#開發版的優先規則). Supply a verified [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) executable separately.
 
 ```sh
 "$bin" render runtime/policy.json runtime/mosdns.json

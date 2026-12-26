@@ -238,6 +238,10 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 - `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
 - 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 名稱或 IP 身分驗證。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
 
+### 管理並行上游與優先規則
+
+在管理頁的「分流與代理」可逐行編輯優先規則。將要優先保留的例外排在較寬的條件之前，先預覽再保存。順序改變也會改變摘要。展開「DNS 監聽埠與加密上游」可分別啟用本地或境外第二上游，填入協定、TLS 身分、固定 IP 與埠。取消勾選並儲存會在新草稿停用該端點。灰名單預設路徑使用「解析策略」的 IP 清單。儲存不會套用到運行中的服務。
+
 ## DNS 過濾與 AdGuard Home 邊界
 
 政策最外層可選欄位如下。預設不開啟過濾及查詢摘要。未內建第三方封鎖資料，請使用自行核實的清單。[範例清單](../examples/filters.txt) 僅含測試名稱。

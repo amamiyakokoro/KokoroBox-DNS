@@ -21,7 +21,11 @@ pub const LOG_UNAVAILABLE: &str = "log input unavailable";
 pub const LIMIT: usize = 4 * 1024 * 1024;
 const INVALID: &str = "政策欄位或格式不正確";
 const GROUPS: [&str; 5] = ["records", "resolution", "filter", "local", "remote"];
-const FIELDS: [&str; 11] = [
+const SECONDARY: [&str; 2] = ["local_secondary", "remote_secondary"];
+const FIELDS: [&str; 14] = [
+    "local_secondary",
+    "remote_secondary",
+    "ordered_rules",
     "filter",
     "records",
     "resolution",
@@ -87,6 +91,9 @@ fn shape(data: &Value) -> Result<(), String> {
             data.get(k)
                 .is_some_and(|v| !v.is_object() && !(k == "filter" && v.is_null()))
         })
+        || SECONDARY
+            .iter()
+            .any(|k| !data[k].is_null() && !data[k].is_object())
         || !data["default"].is_string()
         || !(data["remote_path"] == "direct"
             || data["remote_path"]["socks5"].is_string()
@@ -108,9 +115,23 @@ fn view(policy: &Value) -> Value {
 fn normalized(policy: &Value, network: bool) -> Value {
     let mut v = view(policy);
     if !network {
-        for field in ["local", "remote", "listen_port"] {
+        for field in [
+            "local",
+            "remote",
+            "listen_port",
+            "local_secondary",
+            "remote_secondary",
+        ] {
             v.as_object_mut().unwrap().remove(field);
         }
+    }
+    for field in SECONDARY {
+        if v[field].is_null() {
+            v.as_object_mut().unwrap().remove(field);
+        }
+    }
+    if v["ordered_rules"] == json!([]) {
+        v.as_object_mut().unwrap().remove("ordered_rules");
     }
     let defaults = json!({"query_log":false,"filter":{"enabled":false,"response":"nxdomain","rules":[]},
         "records":{"hosts":[],"ptr":[],"ptr_from_hosts":false,"redirects":[],"private_domains":[]},
@@ -158,7 +179,14 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
         }
         changes.push(change);
     };
-    for k in a.as_object().unwrap().keys().map(String::as_str) {
+    let fields = a
+        .as_object()
+        .unwrap()
+        .keys()
+        .chain(b.as_object().unwrap().keys())
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    for k in fields {
         if GROUPS.contains(&k) {
             let fields: &[&str] = match k {
                 "filter" => &["enabled", "rules", "response"],
@@ -183,6 +211,13 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
             for &sub in fields {
                 compare(format!("{k}.{sub}"), &a[k][sub], &b[k][sub]);
             }
+        } else if k == "ordered_rules" {
+            let empty = json!([]);
+            compare(
+                k.to_string(),
+                a.get(k).unwrap_or(&empty),
+                b.get(k).unwrap_or(&empty),
+            );
         } else {
             compare(k.to_string(), &a[k], &b[k]);
         }
@@ -331,9 +366,15 @@ impl Editor {
                 counts[tag] = json!(p["args"]["exps"].as_array().map_or(0, Vec::len));
             }
         }
-        let network = ["local", "remote", "listen_port"]
-            .iter()
-            .any(|k| req["settings"].get(k).is_some());
+        let network = [
+            "local",
+            "remote",
+            "listen_port",
+            "local_secondary",
+            "remote_secondary",
+        ]
+        .iter()
+        .any(|k| req["settings"].get(k).is_some());
         let delta = diff(&self.policy, &next, network);
         let mut folder = None;
         if action == "/api/save" {

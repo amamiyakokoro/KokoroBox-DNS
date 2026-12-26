@@ -554,6 +554,15 @@ def exercise(tab, tmp):
         tab.fill("local_server_name", "192.0.2.10")
         tab.click("#lanProxy")
         tab.fill("address", "10.1.2.3:1080")
+        rules = "remote full:keep.example.cn\nlocal domain:cn"
+        tab.fill("ordered_rules", rules)
+        tab.click("#remote_secondary_enabled")
+        tab.fill("remote_secondary_server_name", "other.example")
+        tab.fill("remote_secondary_dial_ip", "198.51.100.21")
+        tab.fill("remote_secondary_port", "443")
+        tab.click("#preview")
+        tab.wait("document.getElementById('notice').textContent.includes('優先規則')")
+        assert "境外第二上游" in tab.text("notice")
         tab.click("#save")
         tab.wait("document.getElementById('notice').textContent.includes('未套用')")
         tab.click("#logout")
@@ -562,6 +571,9 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('listen_port').value") == "21553"
         assert tab.js("document.getElementById('local_server_name').value") == "192.0.2.10"
         assert tab.js("document.getElementById('lanProxy').checked")
+        assert tab.js("document.getElementById('ordered_rules').value") == rules
+        assert tab.js("document.getElementById('remote_secondary_enabled').checked")
+        assert tab.js("document.getElementById('remote_secondary_dial_ip').value") == "198.51.100.21"
         assert tab.js("document.getElementById('address').value") == "10.1.2.3:1080"
         tab.click("[data-view=routing]")
         tab.click("#proxy")

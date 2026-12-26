@@ -59,6 +59,38 @@ class WebTest(unittest.TestCase):
         finally:
             client.close()
 
+    def test_ordered_group_edits(self):
+        local = dict(transport="doh", server_name="192.0.2.12", dial_ip="192.0.2.12", port=443)
+        remote = dict(transport="dot", server_name="dns.test", dial_ip="198.51.100.32", port=853)
+        rules = ["remote full:secret.example.cn", "local domain:cn"]
+        for bad in [{"remote_secondary":dict(remote, dial_ip="127.0.0.1", port=self.port)},
+                    {"local_secondary":dict(local, server_name="192.0.2.44")},
+                    {"remote_secondary":list(remote.values())}, {"ordered_rules":["local regexp:.*"]},
+                    {"default":"gray"}]:
+            self.assertEqual(self.request("/api/save", {"revision":0,"settings":bad})[0],400)
+        body = {"revision":0, "settings":dict(local_secondary=local, remote_secondary=remote,
+                ordered_rules=rules, default="gray", resolution={"local_ips":["192.0.2.0/24"]})}
+        def submit(action, payload):
+            code, _, raw = self.request("/api/" + action, payload)
+            self.assertEqual(code, 200)
+            return json.loads(raw)
+        preview = submit("preview", body)
+        for value in ("secret.example.cn","192.0.2.12","dns.test"):
+            self.assertNotIn(value, str(preview))
+        self.assertEqual(submit("save",body)["diff"], preview["diff"])
+        state = submit("state",{})["settings"]
+        for key, value in body["settings"].items():
+            self.assertEqual(state[key],value)
+        delta = submit("preview",{"revision":1,"settings":{"ordered_rules":rules[::-1]}})["diff"]
+        self.assertEqual(delta["changes"],[{"field":"ordered_rules","added":0,"removed":0}])
+        self.assertNotEqual(delta["before_sha256"],delta["after_sha256"])
+        cleared = submit("save",{"revision":1,"settings":{"local_secondary":None,"ordered_rules":[]}})
+        self.assertIn({"field":"local_secondary"}, cleared["diff"]["changes"])
+        state = submit("state",{})["settings"]
+        self.assertIsNone(state.get("local_secondary"))
+        self.assertEqual(state["remote_secondary"],remote)
+        self.assertEqual(self.source.read_bytes(),self.original)
+
     def test_ip_identity_and_explicit_lan_draft(self):
         route = {"lan_socks5":"10.1.2.3:1080"}
         settings = {"remote_path":route, "local":{"server_name":"192.0.2.10"}}
