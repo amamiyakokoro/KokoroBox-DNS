@@ -342,6 +342,14 @@ impl Editor {
                     .map_err(|_| LOG_UNAVAILABLE.to_string());
             }
         }
+        if action == "/api/import-set" && req.as_object().is_some_and(|m| m.len() == 3) {
+            return crate::sets::parse(
+                req["kind"].as_str().ok_or(INVALID)?,
+                req["text"].as_str().ok_or(INVALID)?.as_bytes(),
+                req["sha256"].as_str().ok_or(INVALID)?,
+            )
+            .map_err(|e| lang.message(&e));
+        }
         let explain = action == "/api/explain";
         if !matches!(action, "/api/preview" | "/api/save" | "/api/explain")
             || req.as_object().map(|m| m.len()) != Some(if explain { 4 } else { 2 })

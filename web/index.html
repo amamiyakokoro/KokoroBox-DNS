@@ -110,6 +110,36 @@
       <div id="group_list"></div>
       <button type="button" id="add_group">新增群組</button>
     </details>
+    <details id="set_import">
+      <summary>匯入 MosDNS 清單</summary>
+      <p>網域清單會寫入優先規則，IP 清單會寫入解析策略。取代會清空整個目標欄位。</p>
+      <div class="fields">
+        <div>
+          <label for="set_target">匯入目標</label>
+          <select id="set_target" autocomplete="off">
+            <optgroup label="domain_set">
+              <option value="remote">境外上游</option><option value="local">本地上游</option>
+              <option value="gray">灰名單</option><option value="fallback">計時回退</option>
+            </optgroup>
+            <optgroup id="set_groups" label="domain_set · group"></optgroup>
+            <optgroup label="ip_set">
+              <option value="local_ips">local_ips</option><option value="remote_ips">remote_ips</option>
+              <option value="deny_ips">deny_ips</option>
+            </optgroup>
+          </select>
+          <label for="set_mode">加入位置</label>
+          <select id="set_mode" autocomplete="off"><option value="append">附加至末尾</option><option value="prepend">插入最前方</option><option value="replace">取代整個目標欄位</option></select>
+        </div>
+        <div>
+          <label for="set_hash">預期 SHA-256（選填）</label>
+          <input id="set_hash" autocomplete="off" spellcheck="false">
+          <label for="set_file">選取檔案並預覽</label>
+          <input id="set_file" type="file" autocomplete="off">
+        </div>
+      </div>
+      <output id="set_status" aria-live="polite"></output>
+      <button id="set_apply" type="button" disabled>加入表單</button>
+    </details>
     <label for="ordered_rules">優先規則</label>
     <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
     <p>支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。</p>
@@ -125,7 +155,7 @@
       </div>
       <aside>
         <label for="fallback">未分類網域</label>
-        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option><option value="gray">依 IP 判斷（灰名單）</option><option value="fallback">計時回退</option></select>
+        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option><option value="gray">依 IP 判斷（灰名單）</option><option value="fallback">計時回退</option><optgroup id="default_groups" label="group"></optgroup></select>
         <p>計時回退須填寫本地 IP，預設同步查詢兩組上游。可在下方調整。</p>
         <p>選擇灰名單會先將未分類 A／AAAA 名稱送至本地，須填寫灰名單本地 IP。</p>
         <label class="switch">境外經 SOCKS5<input autocomplete="off" id="proxy" type="checkbox" role="switch"></label>

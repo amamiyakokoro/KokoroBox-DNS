@@ -230,6 +230,52 @@ def check_languages(tab, editor, tmp):
     return digest
 
 
+def check_sets(tab, tmp, editor):
+    path = tmp / "set.txt"
+    tab.click("[data-view=routing]")
+    tab.click("#set_import summary")
+    root = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
+    field = tab.call("DOM.querySelector", nodeId=root, selector="#set_file")["nodeId"]
+
+    def choose(content, expected, marker, ok):
+        path.write_bytes(content)
+        tab.fill("set_hash", expected)
+        tab.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
+        tab.wait("!document.getElementById('workspace').inert && !document.getElementById('set_file').value")
+        assert marker in tab.text("set_status"), tab.text("set_status")
+        assert tab.js("document.getElementById('set_apply').disabled") != ok
+
+    raw = b"\xef\xbb\xbf# test\r\nExample.test\r\nfull:x.test:@cn\r\nregexp:^cdn\\d+\\.test$\r\n"
+    tab.fill("ordered_rules", "local domain:test")
+    tab.fill("set_target", "remote")
+    tab.fill("set_mode", "prepend")
+    choose(raw, hashlib.sha256(raw[3:]).hexdigest(), "不符", False)
+    choose(b"ok.test\nbad:private.test", "", "2", False)
+    assert "private.test" not in tab.text("set_status")
+    choose(raw, hashlib.sha256(raw).hexdigest(), "相符", True)
+    assert tab.js("document.getElementById('ordered_rules').value") == "local domain:test"
+    tab.click("#set_apply")
+    entries = tab.js("document.getElementById('ordered_rules').value").splitlines()
+    assert entries == ["remote domain:Example.test","remote full:x.test:@cn",
+                       r"remote regexp:^cdn\d+\.test$","local domain:test"]
+    tab.fill("set_target", "deny_ips")
+    tab.fill("set_mode", "replace")
+    choose(b"192.0.2.1/24", "", "1", False)
+    choose(b"192.0.2.0/24\n2001:db8::/32", "", "未驗證", True)
+    tab.click("#set_apply")
+    assert tab.js("document.getElementById('deny_ips').value") == "192.0.2.0/24\n2001:db8::/32"
+    tab.click("#route_test summary")
+    tab.fill("test_name", "cdn7.test")
+    tab.click("#explain")
+    tab.wait("!document.getElementById('workspace').inert")
+    assert "第 3 行" in tab.text("test_result") and "檢查拒絕 IP" in tab.text("test_result")
+    assert editor.revision == 0 and not list(editor.workspace.glob("draft-*"))
+    tab.click("#reset")
+    assert not tab.js("document.getElementById('ordered_rules').value")
+    tab.click("[data-view=filters]")
+    print("PASS local MosDNS domain/IP set preview, raw digest, order, rollback and explain")
+
+
 def check_import(tab, tmp, editor):
     path = tmp / "rules.txt"
     raw = b"\xef\xbb\xbf||ads.private.example^\r\n@@||ok.ads.private.example^"
@@ -449,7 +495,7 @@ def check_lock(tab, server, origin, peer):
             panels: get('comparison').hidden && !document.querySelector('details[open]'),
             logs: get('report').hidden && !get('rows').children.length && !get('stats').textContent,
             info: get('endpoint').textContent === '本機管理' && get('version').textContent === '政策草稿'
-                && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result']
+                && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result','set_status']
                 .every(id => !get(id).textContent),
             storage: !localStorage.length && !sessionStorage.length && !document.cookie
         };
@@ -533,6 +579,7 @@ def exercise(tab, tmp):
         tab.go(origin + "/")
         reference = check_languages(tab, editor, tmp)
         login(tab, editor)
+        check_sets(tab, tmp, editor)
         check_import(tab, tmp, editor)
         check_csp(tab, peer, peer_url)
         check_lock(tab, server, origin, peer_url)
@@ -550,6 +597,7 @@ def exercise(tab, tmp):
         tab.go(native.origin + "/")
         assert check_languages(tab, native, root) == reference
         login(tab, native)
+        check_sets(tab, root, native)
         check_import(tab, root, native)
         check_csp(tab, peer, peer_url)
         check_lock(tab, native, native.origin, peer_url)

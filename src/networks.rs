@@ -12,6 +12,10 @@ fn host_mask(bits: u32) -> u128 {
     }
 }
 
+pub(crate) fn valid_entry(entry: &str) -> bool {
+    parse(entry).is_ok()
+}
+
 fn parse(entry: &str) -> Result<(u32, Range), &'static str> {
     let mut parts = entry.splitn(2, '/');
     let ip = parts

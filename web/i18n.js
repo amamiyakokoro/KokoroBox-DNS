@@ -2,6 +2,20 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["匯入 MosDNS 清單",["Import a MosDNS list","导入 MosDNS 列表"]],
+  ["匯入目標",["Import into","导入目标"]],
+  ["加入位置",["Placement","加入位置"]],
+  ["附加至末尾",["Append","追加到末尾"]],
+  ["插入最前方",["Prepend","插入最前面"]],
+  ["取代整個目標欄位",["Replace the entire field","替换整个目标字段"]],
+  ["選取檔案並預覽",["Choose a file to preview","选择文件并预览"]],
+  ["加入表單",["Apply to form","加入表单"]],
+  ["原始檔 SHA-256 相符，來源真偽未驗證。",["File SHA-256 matches. Origin is unverified.","原始文件 SHA-256 相符，来源真伪未验证。"]],
+  ["未提供預期 SHA-256，清單未驗證。",["No expected SHA-256. List unverified.","未提供预期 SHA-256，列表未验证。"]],
+  ["讀取 {0} 筆，欄位原有 {1} 筆，套入後 {2} 筆。",["Read {0} entries. Field count changes from {1} to {2}.","读取 {0} 条，字段原有 {1} 条，应用后 {2} 条。"]],
+  ["與已載入政策相比新增 {0}，移除 {1}。",["Compared with the loaded policy, {0} added and {1} removed.","与已加载策略相比新增 {0} 条，移除 {1} 条。"]],
+  ["網域清單會寫入優先規則，IP 清單會寫入解析策略。取代會清空整個目標欄位。",["Domains go into ordered rules. IPs go into resolution settings. Replace clears the entire target field.","域名列表会写入优先规则，IP 列表会写入解析策略。替换会清空整个目标字段。"]],
+  ["預期 SHA-256（選填）",["Expected SHA-256 (optional)","预期 SHA-256（可选）"]],
   ["上游群組",["Upstream groups","上游组"]],
   ["群組名稱",["Group name","组名"]],
   ["上游 {0}",["Upstream {0}","上游 {0}"]],

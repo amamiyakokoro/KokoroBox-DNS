@@ -53,6 +53,39 @@ fn rocky_probe_policy_uses_only_loopback_and_local_answers() {
 }
 
 #[test]
+fn import_set_uses_stdin_without_echoing_partial_invalid_data() {
+    let run = |kind: &str, text: &str| {
+        let mut child = cli()
+            .args(["import-set", kind])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let result = run("domain_set", "example.test\nkeyword:cdn\n");
+    assert!(result.status.success());
+    let json: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(json["entries"][0], "domain:example.test");
+    assert_eq!(json["matched"], false);
+    for (kind, text) in [
+        ("ip_set", "127.0.0.1\n192.0.2.5/24"),
+        ("other", "private.test"),
+    ] {
+        let bad = run(kind, text);
+        assert!(!bad.status.success() && bad.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&bad.stderr).contains("private"));
+    }
+}
+
+#[test]
 fn localized_help_keeps_the_same_syntax() {
     let default = cli().arg("--help").output().unwrap();
     let en = cli().args(["-h", "en"]).output().unwrap();

@@ -292,6 +292,36 @@ class Native(unittest.TestCase):
             self.assertEqual(f.policy["remote_path"],"direct")
             self.assertNotEqual(json.loads(f.source.read_bytes())["remote_path"],"direct")
 
+    def test_migration_sized_synthetic_sets(self):
+        import hashlib
+        f = self.f
+        domains = [f"regexp:^cdn{i}\\.test$" for i in range(147)]
+        domains.extend(f"domain:x{i}.test:@sample" for i in range(1260))
+        domains.extend(f"suffix{i}.test" for i in range(19920 - len(domains)))
+        ips = [f"10.{i >> 16}.{i >> 8 & 255}.{i & 255}/32" for i in range(92349)]
+
+        def load(kind, lines):
+            text = "\ufeff" + "\r\n".join(lines)
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            parsed = f.api("import-set", dict(kind=kind, text=text, sha256=digest))
+            self.assertTrue(parsed["matched"])
+            self.assertEqual(len(parsed["entries"]), len(lines))
+            return parsed["entries"]
+
+        with f.running(standalone=True):
+            expressions = load("domain_set", domains)
+            self.assertEqual(expressions[:1407], domains[:1407])
+            networks = load("ip_set", ips)
+            self.assertEqual(networks, ips)
+            candidate = dict(revision=0, settings=dict(
+                ordered_rules=["remote " + s for s in expressions],
+                resolution={"deny_ips": networks}))
+            preview = f.api("preview", candidate)
+            counts = {item["field"]:item["added"] for item in preview["diff"]["changes"]}
+            self.assertEqual(counts, {"ordered_rules":19920, "resolution.deny_ips":92349})
+            self.assertEqual(f.revision,0)
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+
     def test_unsaved_route_preview_matches_python_without_writes(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

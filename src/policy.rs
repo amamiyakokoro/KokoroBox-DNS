@@ -265,6 +265,24 @@ fn literal_domain(value: &str) -> bool {
         })
 }
 
+pub(crate) fn valid_expression(expr: &str, count: &mut usize) -> bool {
+    match expr.split_once(':') {
+        Some(("domain" | "full", name)) => literal_domain(name),
+        Some(("regexp", pattern)) => {
+            *count += 1;
+            *count <= 256 && domain_regex(pattern).is_some()
+        }
+        Some(("keyword", word)) => {
+            (1..=253).contains(&word.len())
+                && word.bytes().any(|b| b.is_ascii_alphanumeric())
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        }
+        _ => false,
+    }
+}
+
 // Consecutive expressions with the same outcome are one set. Never merge
 // across an intervening action: overlaps use first-match, not longest-suffix.
 fn ordered(
@@ -293,21 +311,7 @@ fn ordered(
         let tag = format!("priority_{}", start + 1);
         let mut exps = Vec::new();
         while let Some(expr) = lines.get(start).and_then(|s| s.strip_prefix(&prefix)) {
-            let ok = match expr.split_once(':') {
-                Some(("domain" | "full", name)) => literal_domain(name),
-                Some(("regexp", pattern)) => {
-                    regex_count += 1;
-                    regex_count <= 256 && domain_regex(pattern).is_some()
-                }
-                Some(("keyword", word)) => {
-                    (1..=253).contains(&word.len())
-                        && word.bytes().any(|b| b.is_ascii_alphanumeric())
-                        && word
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-                }
-                _ => false,
-            };
+            let ok = valid_expression(expr, &mut regex_count);
             if !ok {
                 return Err(format!("ordered_rules[{start}]: invalid ordered rule"));
             }

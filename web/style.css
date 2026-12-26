@@ -22,7 +22,8 @@ section{padding:26px 0}h1{font-size:29px;letter-spacing:-.035em;margin-bottom:24
 .endpoint{min-width:0;margin:0 0 12px;border:1px solid var(--line);border-radius:8px;padding:12px}
 .endpoint legend{color:var(--muted);padding:0 6px}
 .group-actions{display:flex;gap:8px;flex-wrap:wrap}.group-actions button{font-size:14px;padding:6px 10px}
-#groups,#route_test{margin-bottom:18px}#add_group{margin-top:14px}
+#set_status{white-space:pre-wrap;margin-bottom:12px}
+#groups,#route_test,#set_import{margin-bottom:18px}#add_group{margin-top:14px}
 #route_test button{margin:12px 0}#test_result{white-space:pre-line;line-height:1.65}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 34px}.fields textarea,.fields input{min-width:0}
 .columns{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(230px,1fr);gap:46px}

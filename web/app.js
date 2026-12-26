@@ -71,8 +71,10 @@ function groupButton(parent, key, text, run) {
 function refreshGroups(selected = el("fallback").value) {
   const choice = el("fallback");
   // Keep missing references visible until explicitly changed.
-  if (!choice.options) return;
-  while (choice.options.length > 4) choice.remove(4);
+  discardSet();
+  const importChoice = el("set_target").value;
+  el("default_groups").replaceChildren();
+  el("set_groups").replaceChildren();
   const targets = new Set();
   for (const row of groupList.children) {
     const name = row.querySelector('[data-field="name"]').value.trim();
@@ -83,9 +85,13 @@ function refreshGroups(selected = el("fallback").value) {
       item.querySelector('[data-action="down"]').disabled = !item.nextElementSibling;
     }
   }
-  for (const target of targets) choice.append(new Option(target, target));
+  for (const target of targets) {
+    el("default_groups").append(new Option(target, target));
+    el("set_groups").append(new Option(target, target));
+  }
+  if (targets.has(importChoice)) el("set_target").value = importChoice;
   if (selected.startsWith("group:") && !targets.has(selected)) {
-    choice.append(new Option(selected + " (?)", selected));
+    el("default_groups").append(new Option(selected + " (?)", selected));
   }
   choice.value = selected;
 }
@@ -170,6 +176,7 @@ function port(id) {
   return Number(raw);
 }
 function fill() {
+  el("set_hash").value = "";
   el("test_result").textContent = "";
   forgetImport();
   const v = data.settings, f = v.filter || {};
@@ -442,6 +449,7 @@ async function importList(input, update) {
     if (session !== generation) return;
     const before = el("rules").value;
     const after = mergeList(before, source, expected, text, update);
+    discardSet();
     if (before !== after) {
       el("rules").value = after;
       lastImport = {before, after};
@@ -459,6 +467,67 @@ async function importList(input, update) {
     note(t("匯入失敗，草稿未變更。"), true);
   } finally { if (session === generation) el("workspace").inert = false; }
 }
+let pendingSet;
+function discardSet() {
+  pendingSet = undefined;
+  el("set_apply").disabled = true;
+  el("set_status").textContent = "";
+  el("set_file").value = "";
+}
+el("set_file").onchange = async () => {
+  const file = el("set_file").files[0];
+  discardSet();
+  if (!file || !data || el("workspace").inert) return;
+  const session = generation;
+  const status = el("set_status"), target = el("set_target").value;
+  const mode = el("set_mode").value, sha256 = el("set_hash").value.trim();
+  const ip = ["local_ips","remote_ips","deny_ips"].includes(target);
+  const field = ip ? target : "ordered_rules";
+  const before = el(field).value;
+  status.classList.toggle("bad", false);
+  status.textContent = t("正在讀取本機清單…");
+  el("workspace").inert = true;
+  try {
+    if (!file.size || file.size > 3_000_000) throw Error(t("清單需為 1 至 3,000,000 位元組，未匯入。"));
+    // Keep the BOM and CRLF in the UTF-8 round trip to the shared Rust parser.
+    const bytes = await file.arrayBuffer();
+    if (session !== generation) return;
+    const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
+    const result = await api("import-set", {kind:ip ? "ip_set" : "domain_set", text, sha256});
+    if (session !== generation) return;
+    const incoming = ip ? result.entries : result.entries.map(expr => target + " " + expr);
+    const old = before.split("\n").map(s => s.trim()).filter(Boolean);
+    const lines = mode === "replace" ? incoming : mode === "prepend" ? incoming.concat(old) : old.concat(incoming);
+    const next = settings();
+    if (ip) next.resolution = {...next.resolution, [field]:lines};
+    else next.ordered_rules = lines;
+    // Validate the complete result, including group references and combined limits.
+    const preview = await api("preview", {revision:data.revision, settings:next});
+    if (session !== generation) return;
+    const digest = result.matched ? t("原始檔 SHA-256 相符，來源真偽未驗證。") : t("未提供預期 SHA-256，清單未驗證。");
+    const change = preview.diff.changes.find(c => c.field === (ip ? "resolution." + field : field));
+    const delta = change ? t("與已載入政策相比新增 {0}，移除 {1}。", change.added, change.removed) : t("沒有差異");
+    status.textContent = [digest, t("讀取 {0} 筆，欄位原有 {1} 筆，套入後 {2} 筆。", incoming.length, old.length, lines.length),
+      delta, ...incoming.slice(0, 4), ...(incoming.length > 4 ? ["…"] : [])].join("\n");
+    pendingSet = {field, before, after:lines.join("\n")};
+    el("set_apply").disabled = false;
+  } catch (e) {
+    if (session !== generation) return;
+    status.classList.toggle("bad", true);
+    status.textContent = e.message;
+    note(t("匯入失敗，草稿未變更。"), true);
+  } finally {
+    if (session === generation) el("workspace").inert = false;
+  }
+};
+el("set_apply").onclick = () => {
+  const change = pendingSet;
+  discardSet();
+  if (!change || change.before !== el(change.field).value) return;
+  el(change.field).value = change.after;
+  el("set_hash").value = "";
+  note(t("已更新草稿中的來源，請檢查差異。"));
+};
 el("reset").onclick = () => { fill(); note(t("已還原至{0}。", el("version").textContent)); };
 function describeRoute(result) {
   const routes = {gray:"灰名單", local:"本地上游", remote:"境外上游", fallback:"計時回退",
@@ -513,6 +582,7 @@ el("explain").onclick = async () => {
   }
 };
 el("workspace").oninput = e => {
+  if (e.target.id !== "set_file" && pendingSet) discardSet();
   el("test_result").textContent = "";
   if (["test_name", "test_qtype"].includes(e.target.id)) return;
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));
@@ -558,6 +628,7 @@ for (const action of ["preview", "save"]) {
       if (session !== generation) return;
       if (result.folder) {
         forgetImport();
+        discardSet();
         data.settings = next;
         for (const k of ["local","remote"]) el(k + "Name").textContent = next[k].server_name;
         data.revision = result.revision;

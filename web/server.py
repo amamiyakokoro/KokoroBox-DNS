@@ -197,9 +197,10 @@ class Editor:
         if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
             raise ValueError("use a private workspace owned by this user (0700)")
 
-    def render(self, *args, language="en"):
+    def render(self, *args, language="en", content=None):
         flags = ["--lang", language] if language in ("zh-Hant", "zh-Hans") else []
-        r = subprocess.run([self.binary, *flags, *args], stdin=subprocess.DEVNULL, capture_output=True,
+        r = subprocess.run([self.binary, *flags, *args], input=content,
+                           stdin=subprocess.DEVNULL if content is None else None, capture_output=True,
                            timeout=12, cwd=HERE)
         if r.returncode:
             # Serde errors may quote submitted values, and overlapping suffixes
@@ -213,6 +214,12 @@ class Editor:
         return r.stdout
 
     def request(self, action, body, language="en"):
+        if action == "/api/import-set":
+            if (set(body) != {"kind", "text", "sha256"} or not all(isinstance(v, str) for v in body.values())
+                    or body["kind"] not in ("domain_set", "ip_set") or len(body["sha256"]) > 64):
+                raise ValueError("invalid set request")
+            return json.loads(self.render("import-set", body["kind"], body["sha256"],
+                                          language=language, content=body["text"].encode("utf-8")))
         if action in ("/api/logs", "/api/state") and body:
             raise ValueError("unexpected fields")
         if action == "/api/logs":

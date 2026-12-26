@@ -123,6 +123,14 @@ impl Language {
                 "請檢查上游數量、並行數與回退門檻",
                 "请检查上游数量、并发数与回退阈值",
             ),
+            "unsupported set lines" => ("不支援的清單行號", "不支持的列表行号"),
+            "invalid expected SHA-256" => ("預期 SHA-256 格式錯誤", "预期 SHA-256 格式错误"),
+            "set SHA-256 mismatch" => ("清單 SHA-256 不符", "列表 SHA-256 不符"),
+            "expected UTF-8 set" => ("清單須為 UTF-8", "列表须为 UTF-8"),
+            "set must contain 1..3000000 bytes" => {
+                ("清單須為 1 至 3000000 位元組", "列表须为 1 至 3000000 字节")
+            }
+            "set has no entries" => ("清單沒有規則", "列表没有规则"),
             "invalid ordered rule" => ("優先規則的動作或條件無效", "优先规则的动作或条件无效"),
             "too many ordered rule groups" => {
                 ("優先規則分組超過 256 組", "优先规则分组超过 256 组")

@@ -1,5 +1,6 @@
 """Real MosDNS: authenticated DoT and DoH, only inside isolated Linux networking."""
 import argparse
+import hashlib
 from contextlib import contextmanager
 from ipaddress import ip_address
 import json
@@ -480,7 +481,15 @@ def group_checks(core, trusted, root, contexts):
         def endpoint(s):
             return dict(transport=s.transport, server_name="resolver.test" if s is remote else "local.test",
                         dial_ip=HOST, port=s.addr[1])
-        ordered = ["remote full:private.group.test", "group:series domain:group.test",
+        def imported(kind, text):
+            raw = text.encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            parsed = json.loads(subprocess.check_output([CLI, "import-set", kind, digest], input=raw))
+            assert parsed["matched"]
+            return parsed["entries"]
+
+        domains = imported("domain_set", "# synthetic\nfull:private.group.test\ngroup.test\n")
+        ordered = ["remote " + domains[0], "group:series " + domains[1],
                    "group:pair domain:pair.test", "group:tunnel domain:tunnel.test"]
         groups = [
             dict(name="series", path="direct", upstreams=list(map(endpoint, (first, second, third))),
@@ -489,7 +498,7 @@ def group_checks(core, trusted, root, contexts):
                  concurrent=2, threshold_ms=250),
             # The relay will refuse the first destination. Neither may be dialed directly.
             dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))) ]
-        settings = dict(cache_entries=100, deny_ips=["203.0.113.9"],
+        settings = dict(cache_entries=100, deny_ips=imported("ip_set", "203.0.113.9\n"),
                         ddns_domains=["dyn.group.test"], ddns_ttl=4)
         with start(Path(tmp), core, trusted, first, remote, relay, True,
                    "resolver.test", settings, ordered=ordered, groups=groups) as port:

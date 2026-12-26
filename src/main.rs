@@ -12,6 +12,7 @@ mod policy;
 mod proxy;
 mod records;
 mod resolution;
+mod sets;
 
 use diagnostics::Language;
 use policy::{Policy, RemotePath};
@@ -28,6 +29,7 @@ kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
 kokorobox-dns explain POLICY.json NAME QTYPE
+kokorobox-dns import-set domain_set|ip_set [SHA256] < FILE
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns web POLICY.json [--web-port PORT] [--web-dir DIR] [--web-log FILE]
 kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS] [--cache-dir DIR]";
@@ -38,6 +40,7 @@ fn help(lang: Language) -> String {
             "check validates a policy offline and optionally compares a generated configuration.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
 --wait retries startup connection refusals and timeouts for 1 to 60 seconds.
+import-set checks a local text list from stdin and prints JSON. No policy is changed.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
 web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web disables the console.
@@ -51,6 +54,7 @@ Use the same override when rendering, checking and running."
             "check 離線檢查政策，可同時比對已產生的設定。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
+import-set 從標準輸入核對本機清單，輸出 JSON，不變更政策。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
 run 可用 --cache-dir DIR 將正向快取儲存到私人目錄（絕對路徑，0700）。
@@ -63,6 +67,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
             "check 离线检查策略，可同时比对已生成的配置。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
 --wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。
+import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
 run 可用 --cache-dir DIR 将正向缓存保存到私有目录（绝对路径，0700）。
@@ -188,6 +193,16 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             let policy = load_policy(policy, None)?;
             policy.compile()?;
             println!("{}", doctor::probe(policy.listen_port, wait)?);
+        }
+        [cmd, kind, rest @ ..] if cmd == "import-set" && rest.len() <= 1 => {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take((sets::MAX + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            let expected = rest.first().map_or("", String::as_str);
+            println!("{}", sets::parse(kind, &bytes, expected)?);
         }
         [cmd, policy, name, kind] if cmd == "explain" => {
             let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;
