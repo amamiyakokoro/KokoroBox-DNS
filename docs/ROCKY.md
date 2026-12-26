@@ -84,6 +84,18 @@ The development policy format adds optional parallel TLS endpoints, ordered rule
 4. Use a private independent listener. Compare UDP and TCP with both existing entry points. Separate response code, owner, record type, content, TTL and observed path. Investigate rotating answers with independent cold and warm trials. Check cache sizing and restart behavior. The candidate uses per-route memory caches without disk persistence.
 5. Rehearse with a separate test front end before changing any production upstream. Verify behavior during backend and proxy outages, recovery, latency under load, permissions, readiness and rollback to the prior policy and executable. Keep the original service available and require separate cutover approval. Replacing AdGuard Home requires its own acceptance tests for filtering, client behavior, reverse lookup, logging and statistics.
 
+## Observe existing backend clients
+
+With existing read access to Linux connection tracking and the `ip` utility, run the following on the target host. The observer only reads the current network namespace and never sends queries.
+
+```sh
+python3 -B tools/port_observer.py --port 2053 --seconds 180 --interval 3
+```
+
+The report contains the peak number of entries per category and distinct source address counts per transport across samples. It checks the reply tuple for translated destinations, excludes forwarded traffic to other hosts and separates loopback, same-host and external sources. Source addresses stay in memory during the run. No raw tuples, domains or addresses are printed. Unavailable tables or interface metadata fail the run.
+
+Connection tracking is a sample of retained flows. It can miss untracked or short-lived traffic and clients behind NAT. A loopback source does not identify a particular process. A wildcard listener may still have clients outside the sample window. Check representative usage periods, client configurations, firewall and forwarding rules before changing the binding. Do not enable tracking or change kernel settings to run this tool.
+
 ## Development rehearsal
 
 The development CLI ran with a separate instance of the installed MosDNS v5.3.4. Only the test processes used the candidate policy. No front-end traffic was redirected.
