@@ -1,5 +1,7 @@
 """Build the release archive from the already compiled musl executable (CI only)."""
+import argparse
 import gzip
+import io
 import hashlib
 import json
 import os
@@ -34,27 +36,35 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def build_info(tag, commit, compiler):
+    pins = verify_cores.load()
+    return (f"tag={tag}\ncommit={commit}\ntarget={TARGET}\ncompiler={compiler}\n"
+            f"cargo_lock_sha256={digest(ROOT / 'Cargo.lock')}\n"
+            f"cores_lock_sha256={digest(verify_cores.LOCK)}\n"
+            f"mosdns=external-{pins['mosdns']['version']}\n"
+            f"adguardhome=optional-external-{pins['adguardhome']['version']}\n"
+            "console=embedded\n")
+
+
+def resources():
+    return {"LICENSE": ROOT / "LICENSE",
+            "cores.lock.json": verify_cores.LOCK,
+            "verify_cores.py": ROOT / "packaging/verify_cores.py",
+            "rocky-smoke.json": ROOT / "packaging/rocky-smoke.json",
+            "ROCKY.md": ROOT / "docs/ROCKY.md"}
+
+
 def package(binary, directory, version, commit, compiler):
     tag = version
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("invalid version or commit")
-    pins = verify_cores.load()
     name = ASSET.format(tag=tag)
     directory.mkdir()
     archive = directory / (name + ".tar.gz")
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         info = Path(tmp) / "BUILDINFO"
-        info.write_text(f"tag={tag}\ncommit={commit}\ntarget={TARGET}\ncompiler={compiler}\n"
-                        f"cargo_lock_sha256={digest(ROOT / 'Cargo.lock')}\n"
-                        f"cores_lock_sha256={digest(verify_cores.LOCK)}\n"
-                        f"mosdns=external-{pins['mosdns']['version']}\n"
-                        f"adguardhome=optional-external-{pins['adguardhome']['version']}\n"
-                        "console=embedded\n")
-        files = {NAME: binary, "BUILDINFO": info, "LICENSE": ROOT / "LICENSE",
-                 "cores.lock.json": verify_cores.LOCK,
-                 "verify_cores.py": ROOT / "packaging/verify_cores.py",
-                 "rocky-smoke.json": ROOT / "packaging/rocky-smoke.json",
-                 "ROCKY.md": ROOT / "docs/ROCKY.md"}
+        info.write_text(build_info(tag, commit, compiler))
+        files = {NAME: binary, "BUILDINFO": info, **resources()}
         checks = Path(tmp) / "SHA256SUMS"
         checks.write_text("".join(f"{digest(path)}  {key}\n" for key, path in files.items()))
         # Do not include the wall clock, original ownership or runner paths.
@@ -75,6 +85,46 @@ def package(binary, directory, version, commit, compiler):
     return checksum
 
 
+def verify(archive, expected, version, commit):
+    """Inspect a local candidate against reviewed sources without running the payload."""
+    if not (re.fullmatch(r"[0-9a-f]{64}", expected) and re.fullmatch(r"[0-9a-f]{40}", commit)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)):
+        raise ValueError("invalid expectations")
+    limit = 64 * 1024 * 1024
+    with archive.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("archive digest or size mismatch")
+    prefix = ASSET.format(tag=version) + "/"
+    paths = resources()
+    keys = [NAME, "BUILDINFO", *paths]
+    contents = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+        for key in [*keys, "SHA256SUMS"]:
+            item = tar.next()
+            if (item is None or item.name != prefix + key or item.type != tarfile.REGTYPE
+                    or item.mode != (0o755 if key == NAME else 0o644)
+                    or not 0 < item.size <= limit):
+                raise ValueError("unexpected archive member")
+            limit -= item.size
+            contents[key] = tar.extractfile(item).read()
+        if tar.next() is not None:
+            raise ValueError("extra archive member")
+    sums = "".join(f"{hashlib.sha256(contents[k]).hexdigest()}  {k}\n" for k in keys)
+    if sums.encode() != contents["SHA256SUMS"]:
+        raise ValueError("internal hash mismatch")
+    if any(contents[k] != p.read_bytes() for k, p in paths.items()):
+        raise ValueError("reviewed resource mismatch")
+    info = contents["BUILDINFO"].decode()
+    compiler = re.search(r"^compiler=(rustc [^\r\n]+)$", info, re.M)
+    if not compiler or info != build_info(version, commit, compiler[1]):
+        raise ValueError("build metadata mismatch")
+    with tempfile.TemporaryDirectory() as folder:
+        binary = Path(folder) / NAME
+        binary.write_bytes(contents[NAME])
+        check_elf(output("readelf", "-WhldV", binary))
+
+
 def main():
     commit = output("git", "rev-parse", "HEAD")
     if commit != os.environ["GITHUB_SHA"]:
@@ -92,4 +142,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if len(sys.argv) == 1:
+        main()
+    else:
+        parser = argparse.ArgumentParser(description="Offline candidate check in a reviewed checkout")
+        parser.add_argument("--verify", type=Path, required=True)
+        parser.add_argument("--sha256", required=True)
+        parser.add_argument("--version", required=True)
+        parser.add_argument("--commit", required=True)
+        args = parser.parse_args()
+        verify(args.verify, args.sha256, args.version, args.commit)
+        print("PASS candidate digest, package contents, build metadata and static x86-64 ELF")

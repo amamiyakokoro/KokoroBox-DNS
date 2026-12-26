@@ -58,10 +58,12 @@ jobs:
       - name: Check the unpacked CLI on Rocky Linux 8.10
         env:
           TAG: ${{ steps.package.outputs.tag }}
+          DIGEST: ${{ steps.package.outputs.sha256 }}
         run: |
           set -euo pipefail
           name="kokorobox-dns-$TAG-linux-x86_64-musl"
           (cd dist && sha256sum --check --strict SHA256SUMS)
+          python3 -B packaging/release.py --verify "dist/$name.tar.gz" --sha256 "$DIGEST" --version "$TAG" --commit "$GITHUB_SHA"
           tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
           (cd "$RUNNER_TEMP/$name" && sha256sum --check --strict SHA256SUMS)
           python3 -B tests/native_console.py --binary "$RUNNER_TEMP/$name/kokorobox-dns"

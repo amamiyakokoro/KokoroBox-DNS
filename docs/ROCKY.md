@@ -4,6 +4,12 @@ Run only after the archive, commit and separate core have been approved. The pac
 
 ## Verify before execution
 
+For a **new candidate** use a reviewed checkout of the exact commit on a machine with Python 3.10+ and GNU readelf. Supply the version and full commit independently of the archive. The offline check reads the package in memory, checks the eight regular files and modes, recomputes both layers of checksums, compares resources and lock hashes with the checkout, and inspects a temporary non-executable copy of the CLI. It cannot authenticate the build or prove which static libc was used. CI also checks the build target and runs the unpacked program. Never use this development checkout to validate resources from an older release.
+
+```sh
+python3 -B packaging/release.py --verify "$ARCHIVE" --sha256 "$EXPECTED_SHA256" --version "$VERSION" --commit "$EXPECTED_COMMIT"
+```
+
 In a fresh private directory containing only the two approved release assets, compare the archive SHA-256 with the digest from the trusted build run for the reviewed commit. A matching checksum alone cannot authenticate the source. Review the archive listing before extracting. Use an unprivileged account.
 
 ```bash
@@ -107,6 +113,8 @@ Use an independent, unprivileged candidate on unused loopback ports, with cache 
 For the Cloudflare route, compare the client IP returned by a CHAOS TXT query for `whoami.cloudflare.` through the candidate with the `ip` field of an HTTPS `/cdn-cgi/trace` response obtained through the same SOCKS5 hop, pinned to the same endpoint and TLS name. Keep addresses in memory only. Record whether both were valid and equal. Treat missing IPs as inconclusive. This does not prove another provider uses the same exit.
 
 For stability, alternate A and AAAA queries for `example.org` and `example.com` over UDP and TCP. Separate first requests from immediate retries and those following idle intervals. Compare results with the same endpoint after idle and inspect the candidate's own established connections. Count SERVFAIL and timeouts even if later rounds succeed. Keep load trials on offline fixtures.
+
+In [the private relay test](../tests/trusted.py), a single SOCKS5 fixture pins two loopback DoH destinations. Match every accepted TLS connection at each destination to the relay's outgoing socket for that specific peer. Check ordered UDP/TCP queries, loss of the first destination, and failure after stopping the relay while the second resolver is still reachable. This establishes the controlled route only. Real endpoint attribution and representative public-policy comparisons remain separate gates.
 
 ## Isolated cache and TTL trials
 

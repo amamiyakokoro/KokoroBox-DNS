@@ -559,6 +559,43 @@ def ordered_pair_check(core, trusted, root, contexts):
     print("PASS parallel DoH, ordered rules, qtype, gray default, one/both down", flush=True)
 
 
+def proxied_pair_check(core, trusted, root, contexts, openssl):
+    """Compare the sockets accepted at *each* remote with the pinned relay."""
+    # Each responder installs its own SNI callback on its TLS context.
+    other, ca = make_identity(root, openssl)
+    bundle = ca.parent / "pair.pem"
+    bundle.write_bytes(trusted.read_bytes() + ca.read_bytes())
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[0], "doh", local.ip) as local2, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as first, \
+            Upstream(other, "doh", "198.51.100.30") as second, \
+            Relay(first.addr, secondary=second.addr) as relay:
+        with start(Path(tmp), core, bundle, local, first, relay, True, "resolver.test",
+                   pair=(local2, second)) as port:
+            # Wait for the losing branch too. An answer alone cannot identify both paths.
+            for tcp in (False, True):
+                name = ("tcp" if tcp else "udp") + ".remote.example"
+                item, = answers(port, tcp, name)
+                assert item[2] in {socket.inet_aton(s.ip) for s in (first, second)}
+                for _ in range(100):
+                    if all((name, 1) in s.questions for s in (first, second)):
+                        break
+                    time.sleep(.01)
+                assert all((name, 1) in s.questions for s in (first, second))
+            first.stop()
+            check_pair(port, "survivor.remote.example", second.ip)
+            relay.stop()
+            before = len(second.questions)
+            check_pair(port, "outage.remote.example")
+            assert len(second.questions) == before and not local.peers and not local2.peers
+            for server in (first, second):
+                assert server.peers and sorted(server.peers) == sorted(relay.by_target[server.addr])
+                assert server.snis and all(name == "resolver.test" for _, name in server.snis)
+            assert set(relay.targets) == {first.addr, second.addr}
+    print("PASS two DoH relay paths, one survivor, then proxy-down SERVFAIL without direct peers", flush=True)
+
+
 def fallback_checks(core, trusted, root, contexts):
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
@@ -786,6 +823,7 @@ def run(core, openssl, root, expiry):
     wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
+    proxied_pair_check(core, trusted, root, (local, remote), openssl)
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))
     group_checks(core, trusted, root, (local, remote))

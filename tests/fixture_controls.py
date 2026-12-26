@@ -142,6 +142,20 @@ class Controls(unittest.TestCase):
     def test_doh_records(self):
         self.check_records("doh")
 
+    def test_relay_tracks_independent_pinned_peers(self):
+        with self.assertRaises(ValueError):
+            Relay((HOST, 853), secondary=("192.0.2.1", 443))
+        with Upstream(self.ctx, "doh", "192.0.2.11") as a, \
+                Upstream(self.ctx, "doh", "192.0.2.12") as b, \
+                Relay(a.addr, secondary=b.addr) as relay:
+            for server in (b, a, b):
+                with connect(relay.addr, server.addr) as s, self.trusted.wrap_socket(
+                        s, server_hostname="resolver.test") as tls:
+                    request = question("control.test")
+                    self.assertEqual(send(tls, "GET", request), reply(request, server.ip))
+            self.assertEqual(relay.by_target, {a.addr: a.peers, b.addr: b.peers})
+            self.assertEqual([len(a.peers), len(b.peers)], [1, 2])
+
     def test_relay_never_dials_a_client_selected_target(self):
         with self.assertRaises(ValueError):
             Relay(("192.0.2.1", 853))

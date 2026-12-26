@@ -88,6 +88,56 @@ class Release(unittest.TestCase):
                 self.assertEqual(read("SHA256SUMS").decode(), "".join(
                     f"{hashlib.sha256(read(k)).hexdigest()}  {k}\n" for k in names))
 
+    def test_verify_reviewed_candidate_before_extraction(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            binary = Path(tmp) / "fixture"
+            binary.write_bytes(b"synthetic test payload")
+            out = Path(tmp) / "out"
+            version, commit = "0.1.1", "a" * 40
+            digest = release.package(binary, out, version, commit, "rustc fixture")
+            archive, = out.glob("*.tar.gz")
+            with patch.object(release, "output", return_value=HEADERS) as elf:
+                release.verify(archive, digest, version, commit)
+                self.assertEqual(elf.call_args.args[:2], ("readelf", "-WhldV"))
+                self.assertFalse(elf.call_args.args[2].exists())
+                for args in [("0"*64, version, commit), (digest, "0.1.2", commit),
+                             (digest, version, "b"*40), ("", version, commit)]:
+                    with self.assertRaises(ValueError):
+                        release.verify(archive, *args)
+                with patch.object(release, "resources", return_value={**release.resources(), "LICENSE":binary}):
+                    with self.assertRaisesRegex(ValueError, "resource"):
+                        release.verify(archive, digest, version, commit)
+                elf.assert_called_once()
+            with patch.object(release, "output", return_value=HEADERS + " (NEEDED) libc.so"):
+                with self.assertRaisesRegex(ValueError, "static"):
+                    release.verify(archive, digest, version, commit)
+
+    def test_reject_repacked_payload_and_links_even_with_new_outer_digest(self):
+        import io
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            binary = Path(tmp) / "fixture"
+            binary.write_bytes(b"test")
+            out = Path(tmp) / "dist"
+            release.package(binary, out, "0.1.1", "a"*40, "rustc fixture")
+            archive, = out.glob("*.tar.gz")
+            altered = Path(tmp) / "altered.tar.gz"
+            for fault in ("hash", "symlink", "extra", "mode"):
+                with tarfile.open(archive) as src, tarfile.open(altered, "w:gz") as dst:
+                    for item in src:
+                        stream = src.extractfile(item)
+                        if item.name.endswith("/kokorobox-dns"):
+                            if fault == "hash":
+                                stream = io.BytesIO(b"edit")
+                            elif fault == "mode":
+                                item.mode = 0o644
+                            elif fault == "symlink":
+                                item.type, item.linkname, item.size = tarfile.SYMTYPE, "other", 0
+                        dst.addfile(item, stream)
+                    if fault == "extra":
+                        dst.addfile(tarfile.TarInfo("extra"))
+                with self.assertRaisesRegex(ValueError, "hash mismatch|archive member"):
+                    release.verify(altered, release.digest(altered), "0.1.1", "a"*40)
+
     def test_workflow_boundaries(self):
         doc = workflow()
         self.assertEqual(set(doc["on"]), {"workflow_dispatch"})
@@ -105,6 +155,8 @@ class Release(unittest.TestCase):
         self.assertIn("inputs.test_upstreams", jobs["draft"]["if"])
         steps = jobs["build"]["steps"]
         probe, = [s for s in steps if "native_console.py --binary" in s.get("run","")]
+        self.assertLess(probe["run"].index("release.py --verify"), probe["run"].index("tar -xzf"))
+        self.assertEqual(probe["env"]["DIGEST"], "${{ steps.package.outputs.sha256 }}")
         self.assertIn("--network none",probe["run"])
         self.assertIn("PATH=/no-tools",probe["run"])
         self.assertIn("session.json",probe["run"])

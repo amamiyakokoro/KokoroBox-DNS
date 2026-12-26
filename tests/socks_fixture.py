@@ -1,4 +1,4 @@
-"""A test-only SOCKS5 relay pinned to one IPv4 loopback TLS fixture."""
+"""A test-only SOCKS5 relay pinned to one or two IPv4 loopback TLS fixtures."""
 import select
 import socket
 import socketserver
@@ -28,11 +28,13 @@ class _Server(socketserver.ThreadingTCPServer):
 
 
 class Relay:
-    def __init__(self, target):
-        host, port = target
-        if host != HOST or type(port) is not int or not 1 <= port <= 65535:
-            raise ValueError("expected an IPv4 loopback fixture and port")
-        self._target = HOST, port
+    def __init__(self, target, *, secondary=None):
+        self.by_target = {}
+        for host, port in ([target] if secondary is None else [target, secondary]):
+            if host != HOST or type(port) is not int or not 1 <= port <= 65535:
+                raise ValueError("expected an IPv4 loopback fixture and port")
+            self.by_target[HOST, port] = []
+        self._pins = {addr: addr for addr in self.by_target}
         self.targets = []
         self.peers = []
         self.errors = []
@@ -108,16 +110,18 @@ class Relay:
             raise ValueError("invalid address type")
         dest = host, int.from_bytes(_read(client, 2), "big")
         self.targets.append(dest)
-        if kind != 1 or dest != self._target:
+        pinned = self._pins.get(dest)
+        if kind != 1 or pinned is None:
             _reply(client, 2)
             raise ValueError("expected only the pinned numeric IPv4 destination")
         try:
-            upstream.connect(self._target)  # never resolve or dial client input
+            upstream.connect(pinned)  # never resolve or dial client input
         except ConnectionRefusedError:
             _reply(client, 5)
             return
         peer = upstream.getsockname()
         self.peers.append(peer)
+        self.by_target[pinned].append(peer)
         _reply(client, 0, peer)
 
         # Reject accidental cleartext. Certificate checks stay with the TLS endpoints.
