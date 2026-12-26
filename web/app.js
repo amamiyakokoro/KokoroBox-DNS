@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-let token = "", data, recent = [];
+let token = "", data, recent = [], generation = 0;
 const note = (text, error = false) => {
   el("comparison").hidden = true;
   el("notice").textContent = text;
@@ -80,19 +80,50 @@ function settings() {
 }
 el("login").onsubmit = async e => {
   e.preventDefault();
+  const session = ++generation;
   token = el("secret").value.trim();
   el("secret").value = "";
   try {
-    data = await api("state");
+    const state = await api("state");
+    if (session !== generation) return;
+    data = state;
+    el("error").textContent = "";
     fill();
     el("login").hidden = true;
     el("workspace").hidden = el("logout").hidden = false;
   } catch {
+    if (session !== generation) return;
     token = "";
     el("error").textContent = "無法開啟，請檢查金鑰和本機連線。";
   }
 };
-el("logout").onclick = () => location.reload();
+// Clear the current document synchronously, including hidden panels. A
+// response from an earlier session must not repopulate this or a later one.
+function lock() {
+  ++generation;
+  token = "";
+  data = undefined;
+  recent = [];
+  el("workspace").hidden = el("logout").hidden = true;
+  el("login").hidden = false;
+  el("workspace").inert = false;
+  el("address").disabled = el("refresh").disabled = true;
+  el("report").hidden = el("comparison").hidden = true;
+  el("rows").replaceChildren();
+  for (const field of document.querySelectorAll("input,textarea")) {
+    if (field.type === "checkbox") field.checked = false;
+    else field.value = "";
+  }
+  for (const field of document.querySelectorAll("select")) field.selectedIndex = 0;
+  for (const panel of document.querySelectorAll("details")) panel.open = false;
+  for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
+                    "top", "notice", "hashes", "before", "after"]) el(id).textContent = "";
+  el("endpoint").textContent = "本機管理";
+  el("version").textContent = "政策草稿";
+  document.querySelectorAll("nav button")[0].onclick();
+}
+el("logout").onclick = lock;
+window.addEventListener("pagehide", lock);
 document.querySelectorAll("nav button").forEach(button => {
   button.onclick = () => {
     document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
@@ -103,6 +134,7 @@ el("proxy").onchange = () => { el("address").disabled = !el("proxy").checked; };
 el("rules").oninput = updateCount;
 el("upload").onclick = () => el("file").click();
 el("file").onchange = async () => {
+  const session = generation;
   const file = el("file").files[0];
   if (!file) return;
   el("file").value = "";
@@ -129,6 +161,7 @@ el("file").onchange = async () => {
     }
     // Check the original bytes before BOM removal and textarea line normalization.
     let text = new TextDecoder("utf-8", {fatal:true}).decode(bytes).replace(/\r\n?/g, "\n");
+    if (session !== generation) return;
     const label = source || "-";
     const check = expected ? "sha256 " + expected : "unverified";
     text = "! source " + label + " " + check + "\n" + text + "\n! end " + label;
@@ -138,10 +171,11 @@ el("file").onchange = async () => {
                                   : "最近匯入的清單未驗證，未提供預期 SHA-256。";
     note("清單已附加至草稿，請檢查差異。");
   } catch (e) {
+    if (session !== generation) return;
     status.textContent = e.name === "Error" ? e.message : "無法讀取或核對 UTF-8 清單，未匯入。";
     status.classList.toggle("bad", true);
     note("匯入失敗，草稿未變更。", true);
-  } finally { el("workspace").inert = false; }
+  } finally { if (session === generation) el("workspace").inert = false; }
 };
 el("reset").onclick = () => { fill(); note("已還原至" + el("version").textContent + "。"); };
 el("workspace").oninput = e => {
@@ -172,20 +206,22 @@ function showDiff(result, base) {
 }
 for (const action of ["preview", "save"]) {
   el(action).onclick = async () => {
+    const session = generation;
     note("正在離線檢查草稿…");
     el("workspace").inert = true;
     const base = el("version").textContent;
     try {
       const next = settings();
       const result = await api(action, {revision:data.revision, settings:next});
+      if (session !== generation) return;
       if (result.folder) {
         data.settings = next;
         data.revision = result.revision;
         el("version").textContent = "草稿 " + data.revision;
       }
       showDiff(result, base);
-    } catch (e) { note(e.message, true); }
-    finally { el("workspace").inert = false; }
+    } catch (e) { if (session === generation) note(e.message, true); }
+    finally { if (session === generation) el("workspace").inert = false; }
   };
 }
 function rows() {
@@ -203,13 +239,15 @@ function rows() {
 }
 el("search").oninput = rows;
 el("refresh").onclick = async () => {
+  const session = generation;
   try {
     const info = await api("logs");
+    if (session !== generation) return;
     recent = info.rows;
     el("stats").textContent = "查詢 " + info.total + "　封鎖 " + info.blocked + "　失敗 " + info.failed;
     el("top").textContent = "常見封鎖　" + (info.top.map(([name,n]) => name + " × " + n).join("　") || "尚無資料");
     rows();
     el("hint").textContent = "";
     el("report").hidden = false;
-  } catch (e) { note(e.message, true); }
+  } catch (e) { if (session === generation) note(e.message, true); }
 };

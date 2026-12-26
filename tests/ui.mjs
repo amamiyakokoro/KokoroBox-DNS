@@ -31,10 +31,22 @@ const current = async () => {
 };
 const document = {
   getElementById:get, createElement:element,
-  querySelectorAll: selector => selector === "nav button" ? tabs : tabs.map(t => get(t.dataset.view))
+  querySelectorAll(selector) {
+    if (selector === "nav button") return tabs;
+    if (selector === "section") return tabs.map(t => get(t.dataset.view));
+    if (selector === "input,textarea") return Array.from(html.matchAll(/<(?:input|textarea) [^>]+>/g), ([tag]) => {
+      const field = get(tag.match(/id="([^"]+)"/)[1]);
+      field.type = tag.includes('type="checkbox"') ? "checkbox" : "text";
+      return field;
+    });
+    if (selector === "select") return [get("response"), get("fallback")];
+    if (selector === "details") return [get("comparison")];
+    assert.fail("Unexpected selector " + selector);
+  }
 };
 const context = {
   document, TextDecoder, crypto:webcrypto,
+  window: {addEventListener(name, handler) { this[name] = handler; }},
   fetch(path, opts) {
     assert.match(path, /^\/api\/[a-z]+$/);
     opts.headers.Origin = origin;
@@ -222,3 +234,27 @@ assert.equal(get("rows").children[0].children[1].textContent, "ads.example");
 get("search").value = "unmatched";
 get("search").oninput();
 assert.equal(get("rows").children.length, 0);
+
+// Finish a simulated slow file read after locking and unlocking. The old
+// import must not append rules or overwrite the new page's status.
+let release;
+const delayed = new Promise(resolve => { release = resolve; });
+get("file").files = [{size: file.size, arrayBuffer: () => delayed}];
+const importing = get("file").onchange();
+assert(get("workspace").inert);
+get("logout").onclick();
+assert(get("workspace").hidden);
+assert.equal(get("search").value, "");
+assert.equal(get("rules").value, "");
+assert.equal(get("enabled").checked, false);
+await login(token);
+const restored = get("rules").value;
+assert(restored);
+release(await file.arrayBuffer());
+await importing;
+assert.equal(get("rules").value, restored);
+assert.equal(get("importStatus").textContent, "");
+assert.equal(get("notice").textContent, "");
+context.window.pagehide();
+assert.equal(get("rules").value, "");
+assert.equal(get("workspace").hidden, true);

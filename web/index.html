@@ -35,7 +35,7 @@
   </nav>
   <section id="filters">
     <div class="row"><h1>廣告過濾</h1>
-      <label class="switch">啟用過濾<input id="enabled" type="checkbox" role="switch"></label>
+      <label class="switch">啟用過濾<input autocomplete="off" id="enabled" type="checkbox" role="switch"></label>
     </div>
     <div class="columns">
       <div>
@@ -43,7 +43,7 @@
           <button id="upload">匯入文字清單</button>
           <input id="file" type="file" accept=".txt,text/plain" hidden>
         </div>
-        <textarea id="rules" rows="13" spellcheck="false" placeholder="||ads.example^"></textarea>
+        <textarea autocomplete="off" id="rules" rows="13" spellcheck="false" placeholder="||ads.example^"></textarea>
         <p id="count"></p>
         <output id="importStatus" aria-live="polite"></output>
         <details>
@@ -58,7 +58,7 @@
       </div>
       <aside>
         <label for="response">封鎖回應</label>
-        <select id="response"><option value="nxdomain">NXDOMAIN · 網域不存在</option><option value="refused">REFUSED · 拒絕查詢</option></select>
+        <select autocomplete="off" id="response"><option value="nxdomain">NXDOMAIN · 網域不存在</option><option value="refused">REFUSED · 拒絕查詢</option></select>
         <h2>規則格式</h2>
         <code>||ads.example^</code><p>封鎖網域和子網域</p>
         <code>@@||ok.ads.example^</code><p>例外優先，仍依原政策分流</p>
@@ -71,16 +71,16 @@
     <div class="columns">
       <div>
         <label for="local">本地網域</label><p id="localName"></p>
-        <textarea rows="5" spellcheck="false" id="local"></textarea>
+        <textarea autocomplete="off" rows="5" spellcheck="false" id="local"></textarea>
         <label for="remote">境外網域</label><p id="remoteName"></p>
-        <textarea rows="5" spellcheck="false" id="remote"></textarea>
+        <textarea autocomplete="off" rows="5" spellcheck="false" id="remote"></textarea>
       </div>
       <aside>
         <label for="fallback">未分類網域</label>
-        <select id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option></select>
-        <label class="switch">境外經 SOCKS5<input id="proxy" type="checkbox" role="switch"></label>
+        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option></select>
+        <label class="switch">境外經 SOCKS5<input autocomplete="off" id="proxy" type="checkbox" role="switch"></label>
         <label for="address">本機代理位址</label>
-        <input id="address" placeholder="127.0.0.1:連接埠" spellcheck="false">
+        <input autocomplete="off" id="address" placeholder="127.0.0.1:連接埠" spellcheck="false">
         <p>依 CLI 實際狀態填寫。關閉代理將明確改用直連加密上游。</p>
         <p>每行一個網域後綴，請勿加入重疊項目。</p>
       </aside>
@@ -92,22 +92,22 @@
       <div>
         <label for="hosts">固定解析 · Hosts</label>
         <p>每行填寫完整主機名，再以空格分隔一個或多個 IP。</p>
-        <textarea id="hosts" rows="5" spellcheck="false" placeholder="nas.home.arpa 192.168.1.10 fd00::10"></textarea>
+        <textarea autocomplete="off" id="hosts" rows="5" spellcheck="false" placeholder="nas.home.arpa 192.168.1.10 fd00::10"></textarea>
       </div>
       <div>
         <label for="ptr">反向解析 · PTR</label>
         <p>每行填寫一個 IP 和主機名。未列出的反查將被拒絕。</p>
-        <textarea id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>
+        <textarea autocomplete="off" id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>
       </div>
       <div>
         <label for="redirects">網域重新導向</label>
         <p>每行填寫來源與目標。涉及私有網域時，目標須有固定解析。</p>
-        <textarea id="redirects" rows="4" spellcheck="false" placeholder="files.home.arpa nas.home.arpa"></textarea>
+        <textarea autocomplete="off" id="redirects" rows="4" spellcheck="false" placeholder="files.home.arpa nas.home.arpa"></textarea>
       </div>
       <div>
         <label for="private_domains">其他私有網域</label>
         <p>每行一個後綴，未定義的名稱不送往上游。已包含 home.arpa 和 local。</p>
-        <textarea id="private_domains" rows="4" spellcheck="false" placeholder="office.internal"></textarea>
+        <textarea autocomplete="off" id="private_domains" rows="4" spellcheck="false" placeholder="office.internal"></textarea>
       </div>
     </div>
   </section>
@@ -117,44 +117,44 @@
       <div>
         <label for="gray_domains">灰名單網域</label>
         <p>每行一個後綴，A／AAAA 先查本地上游。需要隱藏的網域請放在境外分流。</p>
-        <textarea id="gray_domains" rows="3" spellcheck="false" placeholder="cdn.example"></textarea>
+        <textarea autocomplete="off" id="gray_domains" rows="3" spellcheck="false" placeholder="cdn.example"></textarea>
       </div>
       <div>
         <label for="local_ips">灰名單可接受的本地 IP</label>
         <p>使用灰名單時必填。每行填一個 IP 或 CIDR，清單外的回應會向境外重查。</p>
-        <textarea id="local_ips" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
+        <textarea autocomplete="off" id="local_ips" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
       </div>
       <div>
         <label for="remote_ips">灰名單優先境外 IP</label>
         <p>僅用於灰名單。命中任一位址會向境外重查。</p>
-        <textarea id="remote_ips" rows="3" spellcheck="false" placeholder="198.51.100.0/24"></textarea>
+        <textarea autocomplete="off" id="remote_ips" rows="3" spellcheck="false" placeholder="198.51.100.0/24"></textarea>
       </div>
       <div>
         <label for="deny_ips">拒絕的回應 IP</label>
         <p>所有上游適用。每行填一個 IP 或 CIDR。</p>
-        <textarea id="deny_ips" rows="3" spellcheck="false" placeholder="203.0.113.8"></textarea>
+        <textarea autocomplete="off" id="deny_ips" rows="3" spellcheck="false" placeholder="203.0.113.8"></textarea>
       </div>
       <div>
         <label for="ddns_domains">動態 DNS 網域</label>
         <p>每行一個後綴，略過快取。指定網域時須一併設定 TTL 上限。</p>
-        <textarea id="ddns_domains" rows="3" spellcheck="false" placeholder="dynamic.example"></textarea>
+        <textarea autocomplete="off" id="ddns_domains" rows="3" spellcheck="false" placeholder="dynamic.example"></textarea>
       </div>
       <div>
         <label for="ddns_ttl">動態 DNS 的 TTL 上限（秒）</label>
-        <input id="ddns_ttl" inputmode="numeric" placeholder="1–3600">
+        <input autocomplete="off" id="ddns_ttl" inputmode="numeric" placeholder="1–3600">
         <label for="cache_entries">每條路徑的快取筆數</label>
-        <input id="cache_entries" inputmode="numeric" placeholder="上限 1000000，留白或 0 停用">
+        <input autocomplete="off" id="cache_entries" inputmode="numeric" placeholder="上限 1000000，留白或 0 停用">
       </div>
     </div>
   </section>
   <section id="history" hidden>
     <div class="row"><h1>查詢紀錄</h1><button id="refresh">重新整理</button></div>
-    <label class="switch">政策中啟用查詢摘要<input type="checkbox" role="switch" id="querylog"></label>
+    <label class="switch">政策中啟用查詢摘要<input autocomplete="off" type="checkbox" role="switch" id="querylog"></label>
     <p>核心輸出可能含客戶端 IP 與網域。此處只在手動讀取時顯示指定日誌末端最多 500 筆，不顯示 IP。</p>
     <p id="hint"></p>
     <div id="report" hidden>
       <div id="stats"></div><p id="top"></p>
-      <input id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋網域">
+      <input autocomplete="off" id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋網域">
       <div class="table"><table><thead><tr><th>時間</th><th>網域</th><th>類型</th><th>結果</th></tr></thead>
         <tbody id="rows"></tbody></table></div>
     </div>

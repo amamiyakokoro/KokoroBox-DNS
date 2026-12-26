@@ -209,6 +209,14 @@ def check_import(tab, tmp, editor):
 
 class Observed(Handler):
     """Record decisions only. No credentials, query strings or bodies."""
+    def send_bytes(self, status, data, kind="application/json"):
+        hold = getattr(self.server, "hold", None)
+        if hold and self.path == hold[0] and status == 200:
+            hold[1].set()
+            if not hold[2].wait(8):
+                raise TimeoutError("test did not release response")
+        super().send_bytes(status, data, kind)
+
     def send_response(self, code, message=None):
         self.server.events.append((self.command, self.path.partition("?")[0], code,
                                    self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")))
@@ -294,6 +302,73 @@ def check_origins(tab, server, origin, peer_url):
     print("PASS same-site and cross-site POST, preflight, iframe and Host alias rejected")
 
 
+def check_lock(tab, server, origin, peer):
+    editor = server.editor
+    tab.click("[data-view=history]")
+    tab.click("#refresh")
+    tab.wait("document.getElementById('rows').textContent.includes('query.private.example')")
+    tab.fill("search", "query.private.example")
+    tab.fill("hosts", "unsaved.home.arpa 192.0.2.7")
+    tab.fill("response", "refused")
+    assert tab.js("!!token && !!data && recent.length > 0 && !!document.getElementById('after').textContent")
+    fields = """(() => {
+        const get = id => document.getElementById(id);
+        return {
+            locked: get('workspace').hidden && !get('login').hidden && get('logout').hidden,
+            empty: !token && !data && recent.length === 0,
+            forms: [...document.querySelectorAll('input,textarea')].every(e =>
+                e.type === 'checkbox' ? !e.checked : !e.value),
+            choices: [...document.querySelectorAll('select')].every(e => !e.selectedIndex),
+            panels: get('comparison').hidden && !document.querySelector('details[open]'),
+            logs: get('report').hidden && !get('rows').children.length && !get('stats').textContent,
+            info: get('endpoint').textContent === '本機管理' && get('version').textContent === '政策草稿'
+                && ['before','after','hashes','notice','localName','remoteName','importStatus']
+                .every(id => !get(id).textContent),
+            storage: !localStorage.length && !sessionStorage.length && !document.cookie
+        };
+    })()"""
+    immediate = tab.js("(() => {document.getElementById('logout').click();return " + fields + "})()")
+    # Lock synchronously before the next task or a potential reload.
+    assert all(immediate.values()), immediate
+    assert all(tab.js(fields).values())
+    login(tab, editor)
+    assert tab.js("document.getElementById('rules').value.includes('sample-01')")
+    assert not tab.js("document.getElementById('hosts').value")
+
+    # Deliver real, successful HTTP responses after locking, including once
+    # after a new login. A previous callback must not populate either page.
+    for button, path in (("preview", "/api/preview"), ("refresh", "/api/logs")):
+        if button == "refresh":
+            tab.click("[data-view=history]")
+        started, resume = threading.Event(), threading.Event()
+        server.hold = path, started, resume
+        try:
+            tab.js(f"void(window.pending = document.getElementById('{button}').onclick())")
+            assert started.wait(4), path
+            tab.click("#logout")
+            assert all(tab.js(fields).values())
+            if button == "refresh":
+                login(tab, editor)
+        finally:
+            resume.set()
+            server.hold = None
+        tab.js("window.pending")
+        if button == "preview":
+            assert all(tab.js(fields).values())
+            login(tab, editor)
+        else:
+            assert tab.js("recent.length === 0 && !document.getElementById('rows').children.length"
+                          " && document.getElementById('report').hidden && !!token")
+    tab.fill("hosts", "unsaved.home.arpa 192.0.2.7")
+    tab.go(peer + "/")
+    history = tab.call("Page.getNavigationHistory")
+    tab.call("Page.navigateToHistoryEntry", entryId=history["entries"][history["currentIndex"]-1]["id"])
+    tab.wait(f"location.href === '{origin}/' && document.readyState === 'complete'")
+    restored = tab.js(fields)
+    assert all(restored.values()), restored
+    print("PASS immediate lock, delayed preview and logs, re-login, history back, storage checks")
+
+
 def exercise(tab, tmp):
     policy = tmp / "source.json"
     original = (ROOT / "examples/policy.json").read_bytes()
@@ -310,6 +385,7 @@ def exercise(tab, tmp):
         login(tab, editor)
         check_import(tab, tmp, editor)
         check_csp(tab, peer, peer_url)
+        check_lock(tab, server, origin, peer_url)
         check_origins(tab, server, origin, peer_url)
     assert policy.read_bytes() == original
 
