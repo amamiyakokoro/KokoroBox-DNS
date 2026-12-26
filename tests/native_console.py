@@ -142,6 +142,10 @@ class Native(unittest.TestCase):
         f.workspace.chmod(0o755)
         self.assertNotEqual(subprocess.run([f.cli,"sources",f.workspace],capture_output=True).returncode,0)
 
+    def test_source_byte_exact_roundtrip(self):
+        from source_versions import exercise
+        exercise(self.f.root, self.f.cli)
+
     def test_source_location_and_scoped_restore(self):
         from hashlib import sha256
         f=self.f
