@@ -28,6 +28,8 @@ function fill() {
   const v = data.settings, f = v.filter || {};
   el("endpoint").textContent = "127.0.0.1:" + data.port;
   el("enabled").checked = f.enabled === true;
+  el("sourceId").value = el("expectedHash").value = "";
+  el("importStatus").textContent = "";
   el("rules").value = (f.rules || []).join("\n");
   el("response").value = f.response || "nxdomain";
   el("fallback").value = v.default;
@@ -104,13 +106,42 @@ el("file").onchange = async () => {
   const file = el("file").files[0];
   if (!file) return;
   el("file").value = "";
+  const source = el("sourceId").value.trim();
+  const expected = el("expectedHash").value.toLowerCase();
+  const status = el("importStatus");
+  el("workspace").inert = true;
+  status.textContent = "正在讀取本機清單…";
+  status.classList.toggle("bad", false);
   try {
-    if (file.size > 3000000) throw Error("清單超過 3 MB");
-    const text = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+    if (!file.size || file.size > 3_000_000) throw Error("清單需為 1 至 3,000,000 位元組，未匯入。");
+    if (source && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(source)) {
+      throw Error("來源代號須以英數字開頭，限英數字、底線和連字號，未匯入。");
+    }
+    if (expected && !/^[a-f0-9]{64}$/.test(expected)) {
+      throw Error("預期 SHA-256 格式錯誤，請填入 64 位十六進位字元，未匯入。");
+    }
+    const bytes = await file.arrayBuffer();
+    if (expected) {
+      if (!globalThis.crypto?.subtle) throw Error("瀏覽器無法核對 SHA-256，未匯入。");
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      const actual = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+      if (actual !== expected) throw Error("SHA-256 不符，未匯入。請重新確認清單來源。");
+    }
+    // Check the original bytes before BOM removal and textarea line normalization.
+    let text = new TextDecoder("utf-8", {fatal:true}).decode(bytes).replace(/\r\n?/g, "\n");
+    const label = source || "-";
+    const check = expected ? "sha256 " + expected : "unverified";
+    text = "! source " + label + " " + check + "\n" + text + "\n! end " + label;
     el("rules").value += (el("rules").value ? "\n" : "") + text;
     updateCount();
-    note("清單已附加至草稿，請檢查政策。");
-  } catch (e) { note(e.message, true); }
+    status.textContent = expected ? "最近匯入的原始檔 SHA-256 相符，來源真偽未驗證。"
+                                  : "最近匯入的清單未驗證，未提供預期 SHA-256。";
+    note("清單已附加至草稿，請檢查差異。");
+  } catch (e) {
+    status.textContent = e.name === "Error" ? e.message : "無法讀取或核對 UTF-8 清單，未匯入。";
+    status.classList.toggle("bad", true);
+    note("匯入失敗，草稿未變更。", true);
+  } finally { el("workspace").inert = false; }
 };
 el("reset").onclick = () => { fill(); note("已還原至" + el("version").textContent + "。"); };
 el("workspace").oninput = e => {

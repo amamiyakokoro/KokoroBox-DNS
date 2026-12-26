@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {createHash, webcrypto} from "node:crypto";
 
 const {origin, token} = JSON.parse(readFileSync(0, "utf8"));
 assert.match(origin, /^http:\/\/127\.0\.0\.1:[0-9]+$/);
@@ -32,14 +33,15 @@ const document = {
   getElementById:get, createElement:element,
   querySelectorAll: selector => selector === "nav button" ? tabs : tabs.map(t => get(t.dataset.view))
 };
-vm.runInNewContext(script, {
-  document, TextDecoder,
+const context = {
+  document, TextDecoder, crypto:webcrypto,
   fetch(path, opts) {
     assert.match(path, /^\/api\/[a-z]+$/);
     opts.headers.Origin = origin;
     return fetch(origin + path, opts);
   }
-});
+};
+vm.runInNewContext(script, context);
 const login = async value => {
   get("secret").value = value;
   await get("login").onsubmit({preventDefault() {}});
@@ -58,11 +60,81 @@ assert.equal(digest("before"), digest("after"));
 get("enabled").checked = true;
 get("workspace").oninput({target:get("enabled")});
 assert.equal(get("comparison").hidden, true);
+const upload = async file => {
+  get("file").files = [file];
+  await get("file").onchange();
+  assert.equal(get("workspace").inert, false);
+};
+const importStatus = () => get("importStatus").textContent;
 const file = new Blob(["||ads.example^\n@@||ok.ads.example^"]);
-get("file").files = [file];
-await get("file").onchange();
+await upload(file);
+assert.match(importStatus(), /未驗證，未提供預期/);
+const original = get("rules").value;
+assert.equal(original, "! source - unverified\n" + await file.text() + "\n! end -");
 await get("preview").onclick();
-assert.match(get("notice").textContent, /封鎖 1，例外 1.*過濾開關、過濾規則 \+2\/−0/);
+assert.match(importStatus(), /未驗證，未提供預期/);
+assert.match(get("notice").textContent, /封鎖 1，例外 1.*過濾開關、過濾規則 \+4\/−0/);
+
+// Use Node's independent raw byte digest, including the BOM and CRLF.
+const raw = "\uFEFF||ads.example^\r\n@@||ok.ads.example^";
+const sha256 = data => createHash("sha256").update(data).digest("hex");
+const hash = sha256(raw);
+const source = "ads-snapshot_1", verified = new Blob([raw]);
+const rejected = async (blob, pattern) => {
+  await upload(blob);
+  assert.match(importStatus(), pattern);
+  assert.match(get("notice").textContent, /草稿未變更/);
+  assert.equal(get("rules").value, original);
+};
+for (const [id, expected, error] of [
+  ["../private", hash, /來源代號/], ["bad\nname", hash, /來源代號/],
+  [source, hash.slice(1), /格式錯誤/], ["", hash + "a", /格式錯誤/],
+  [source, "z".repeat(64), /格式錯誤/], ["", "  ", /格式錯誤/],
+  [source, "a".repeat(64), /不符/], ["", sha256(await file.text()), /不符/],
+  [source, sha256(raw.slice(1)), /不符/], [source, sha256(raw.replace("\r\n", "\n")), /不符/]
+]) {
+  get("sourceId").value = id;
+  get("expectedHash").value = expected;
+  await rejected(verified, error);
+}
+get("expectedHash").value = hash;
+context.crypto = undefined;
+await rejected(verified, /無法核對/);
+context.crypto = webcrypto;
+const broken = Buffer.from([0xff]);
+get("expectedHash").value = sha256(broken);
+await rejected(new Blob([broken]), /UTF-8/);
+get("expectedHash").value = "";
+await rejected(new Blob([]), /位元組/);
+const tooLarge = new Blob(["!" + "清".repeat(1_000_000)]);
+assert.equal(tooLarge.size, 3_000_001);
+let read = false;
+tooLarge.arrayBuffer = () => { read = true; throw Error("must reject before reading"); };
+await rejected(tooLarge, /位元組/);
+assert.equal(read, false);
+assert(!("filter" in await current()), "import must not write server-side policy");
+get("sourceId").value = "";
+for (const size of [2_999_999, 3_000_000]) {
+  // Includes UTF-8 multibyte text so a character count cannot substitute for bytes.
+  const input = "!" + "清".repeat(999_999) + "x".repeat(size - 2_999_998);
+  const blob = new Blob([input]);
+  assert.equal(blob.size, size);
+  get("rules").value = "";
+  get("expectedHash").value = sha256(input);
+  await upload(blob);
+  assert.match(importStatus(), /SHA-256 相符，來源真偽未驗證/);
+  assert(get("rules").value.includes(input));
+}
+get("rules").value = "";
+get("sourceId").value = source;
+get("expectedHash").value = hash.toUpperCase();
+await upload(verified);
+assert.match(importStatus(), /SHA-256 相符，來源真偽未驗證/);
+const annotated = ["! source " + source + " sha256 " + hash, "||ads.example^", "@@||ok.ads.example^", "! end " + source];
+assert.deepEqual(get("rules").value.split("\n"), annotated);
+await get("preview").onclick();
+assert.match(get("notice").textContent, /封鎖 1，例外 1.*過濾規則 \+4\/−0/);
+assert(!get("notice").textContent.includes(source));
 assert.doesNotMatch(get("notice").textContent, /example/);
 assert.notEqual(digest("before"), digest("after"));
 assert.match(get("after").textContent, /預覽草稿/);
@@ -86,7 +158,11 @@ assert.equal(get("comparison").hidden, true);
 assert.equal(get("workspace").inert, false);
 get("reset").onclick();
 assert.match(get("rules").value, /ok.ads.example/);
+assert.equal(importStatus(), "");
+assert.equal(get("expectedHash").value, "");
+assert.equal(get("sourceId").value, "");
 const legacy = await current();
+assert.deepEqual(legacy.filter.rules, annotated);
 assert(!("records" in legacy) && !("resolution" in legacy));
 show("records");
 get("hosts").value = "nas.home.arpa 192.168.1.10 fd00::10";

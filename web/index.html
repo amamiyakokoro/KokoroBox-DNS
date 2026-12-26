@@ -45,6 +45,16 @@
         </div>
         <textarea id="rules" rows="13" spellcheck="false" placeholder="||ads.example^"></textarea>
         <p id="count"></p>
+        <output id="importStatus" aria-live="polite"></output>
+        <details>
+          <summary>匯入前核對 SHA-256（選填）</summary>
+          <p>從可信管道另行取得原始檔摘要，填入後再匯入。沒有預期摘要時，清單將以未驗證狀態加入。</p>
+          <label for="sourceId">來源代號（選填）</label>
+          <input id="sourceId" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例如 ads-2026-01">
+          <label for="expectedHash">預期 SHA-256</label>
+          <input id="expectedHash" type="text" autocomplete="off" spellcheck="false" placeholder="64 位十六進位字元">
+          <p>上限 3,000,000 位元組。摘要相符只表示原始檔與預期一致，不能證明來源真偽。匯入註解可以編輯。</p>
+        </details>
       </div>
       <aside>
         <label for="response">封鎖回應</label>
