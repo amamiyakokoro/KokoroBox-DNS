@@ -348,6 +348,8 @@ bin=./target/debug/kokorobox-dns
 [explain](../src/explain.rs) 先編譯政策，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用政策的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、HTTPS 或 1–65535 的十進位編號。
 
 - JSON 固定標示 `mode: offline`。`route` 和 `reason` 分別指出處理路徑及原因，另列 `redirected`、`filter_exception` 和明確拒絕時的 `rcode`。靜態路徑不保證該記錄類型有答案。
+- CLI 和 Web 的試算在進入優先規則後才產生 `ordered_trace`。如果有匹配或標記提示，`matches` 依順序列出符合條件的規則編號與類型，只有第一條決定結果。`rule` 是從 1 起算的 `ordered_rules` 項次，包含 `nxdomain qtype:65`。轉址後以目標比對。提早命中過濾或本地答案時不掃描後續優先規則。
+- `tagged` 只指出哪些 `full:` 或 `domain:` 項目在假設移除第一個 `:@` 起的標記後才會符合，方便複核清單意圖。預測與核心仍使用完整規則，絕不改寫正規式。`matches` 和 `tagged` 各列前 8 項，總數見 `match_count` 和 `tagged_count`。這是單筆樣本分析，不代表規則對所有查詢都被遮蔽。
 - 計時回退的 `lookup.fallback` 包含 `threshold_ms`、`always_standby` 和 `primary_match`。境外備援的 `when` 為 `always_standby` 或 `primary_failed_or_threshold`。
 - 需轉送時，`lookup` 列出快取資格、DDNS TTL 上限、拒絕 IP 檢查及可能上游的協定和代理方式。灰名單 A／AAAA 的第二條 `local_answer_rejected` 表示本地回覆未通過接受條件才重查，本地連線失敗仍會失敗。其他灰名單類型直接使用境外路徑。
 - 不查 DNS、不讀取 TLS 檔案、不測試連線或快取，也看不到 AGH 前端。請另以 `check` 檢查政策和設定。預測結果不能當成遷移樣本中的實測 `route`。輸出省略查詢名稱、上游及代理位址，但命令列參數可能出現在 shell 歷史或程序清單。

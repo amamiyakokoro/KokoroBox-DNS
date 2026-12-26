@@ -151,6 +151,8 @@ const messages = new Map([
   ["網域後綴", ["Domain suffix","域名后缀"]],
   ["反查區", ["Reverse zone","反查区"]],
   ["未列出的反查", ["Unlisted PTR","未列出的反查"]],
+  ["依序符合 {0} 條，僅首條生效（最多列 8 條） · {1}", ["{0} ordered matches, first wins (up to 8 shown) · {1}","依序符合 {0} 条，仅首条生效（最多列 8 条） · {1}"]],
+  ["另有 {0} 條僅去掉 :@ 後才符合，未套用（最多列 8 條） · {1}", ["{0} would match without :@, not applied (up to 8 shown) · {1}","另有 {0} 条仅去掉 :@ 后才符合，未应用（最多列 8 条） · {1}"]],
   ["優先規則第 {0} 行", ["Ordered rule #{0}","优先规则第 {0} 行"]],
   ["已套用重新導向", ["Redirect applied","已应用重定向"]],
   ["已套用過濾例外", ["Filter exception applied","已应用过滤例外"]],

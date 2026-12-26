@@ -284,6 +284,65 @@ fn ordered_dispatch_is_first_match_after_privacy_and_filtering() {
 }
 
 #[test]
+fn priority_diagnostics_follow_dispatch_and_bound_output() {
+    let mut p = policy();
+    p["records"] = json!({"redirects":["alias.test cdn7.example"]});
+    p["filter"] = json!({"enabled":true,"rules":["blocked.example"]});
+    p["ordered_rules"] = json!([
+        "remote domain:EXAMPLE:@a:@b",
+        "local full:cdn7.example:@tag",
+        "nxdomain qtype:65",
+        r"local regexp:^cdn\d+\.example$",
+        "local keyword:cdn",
+        "remote domain:example",
+        "remote regexp:^cdn7.example:@tag$"
+    ]);
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let check = |q, t| crate::explain::predict(&model, q, t).unwrap();
+    let result = check("alias.test", "A");
+    assert_eq!(result["rule"], 4);
+    assert_eq!(
+        result["ordered_trace"],
+        json!({"matches":[
+        {"rule":4,"kind":"regexp"},{"rule":5,"kind":"keyword"},{"rule":6,"kind":"domain"}],
+        "match_count":3,"tagged":[1,2],"tagged_count":2})
+    );
+    for text in ["alias", "cdn", "example", "@tag"] {
+        assert!(!result.to_string().contains(text));
+    }
+    let record = check("cdn7.example", "HTTPS");
+    assert_eq!(record["rule"], 3);
+    assert_eq!(record["reason"], "qtype");
+    assert_eq!(record["ordered_trace"]["match_count"], 4);
+    assert_eq!(
+        check("other.example", "A")["ordered_trace"]["tagged"],
+        json!([1])
+    );
+    assert!(check("blocked.example", "A").get("ordered_trace").is_none());
+    p["ordered_rules"] = json!(vec!["remote domain:example:@tag"; 10]);
+    let tagged = crate::explain::predict(
+        &serde_json::from_value(p.clone()).unwrap(),
+        "other.example",
+        "A",
+    )
+    .unwrap();
+    assert!(tagged.get("rule").is_none());
+    assert_eq!(tagged["ordered_trace"]["tagged_count"], 10);
+    assert_eq!(
+        tagged["ordered_trace"]["tagged"].as_array().unwrap().len(),
+        8
+    );
+    p["ordered_rules"] = json!(vec!["remote domain:example"; 11]);
+    let many =
+        crate::explain::predict(&serde_json::from_value(p).unwrap(), "other.example", "A").unwrap();
+    assert_eq!(many["ordered_trace"]["match_count"], 11);
+    assert_eq!(
+        many["ordered_trace"]["matches"].as_array().unwrap().len(),
+        8
+    );
+}
+
+#[test]
 fn regex_and_tagged_rules_do_not_broaden_matches() {
     let mut p = policy();
     let pattern = r"^cdn[0-9]{1,3}\.(foo|bar)\.example$";

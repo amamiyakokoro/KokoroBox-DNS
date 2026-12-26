@@ -174,6 +174,64 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     Some(info)
 }
 
+// Inspect only the compiled priority section. Later matches are counterfactual
+// for this query, not actions that MosDNS will execute.
+fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Option<()> {
+    const LIMIT: usize = 8;
+    let mut matches = Vec::new();
+    let mut tagged = Vec::new();
+    let mut hits = 0;
+    let mut hints = 0;
+    let mut line = 0usize;
+    let mut hit = |number: usize, ty: &str| {
+        hits += 1;
+        if matches.len() < LIMIT {
+            matches.push(json!({"rule":number,"kind":ty}));
+        }
+    };
+    for step in p.get("dispatch")?.as_array()? {
+        let Some(test) = step["matches"][0].as_str() else {
+            continue;
+        };
+        if test == "qtype 65" {
+            line += 1;
+            if kind == 65 {
+                hit(line, "qtype");
+            }
+        } else if let Some(tag) = test.strip_prefix("qname $priority_") {
+            if tag.parse::<usize>().ok()? != line + 1 {
+                return None;
+            }
+            for expr in p.get(format!("priority_{tag}").as_str())?["exps"].as_array()? {
+                line += 1;
+                let pattern = expr.as_str()?;
+                let ty = pattern.split_once(':')?.0;
+                if matcher(name, pattern)? {
+                    hit(line, ty);
+                } else if matches!(ty, "full" | "domain") {
+                    // Never reinterpret a regexp or feed a possible tag into dispatch.
+                    if let Some((bare, _)) = pattern.split_once(":@") {
+                        if matcher(name, &bare.to_ascii_lowercase())? {
+                            hints += 1;
+                            if tagged.len() < LIMIT {
+                                tagged.push(line);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(first) = matches.first() {
+        report["rule"] = first["rule"].clone();
+    }
+    if hits + hints > 0 {
+        report["ordered_trace"] = json!({"matches":matches,"match_count":hits,
+                                         "tagged":tagged,"tagged_count":hints});
+    }
+    Some(())
+}
+
 // Follow dispatch in compiler order, including both passes through the filter.
 // An unknown condition or terminal action invalidates the prediction.
 fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
@@ -252,16 +310,10 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             _ => {
                 let route = action.strip_prefix("goto ")?.strip_suffix("_route")?;
                 report["lookup"] = lookup(p, route, name, kind)?;
-                let reason = if let Some(tag) = step["matches"][0]
+                let reason = if step["matches"][0]
                     .as_str()
-                    .and_then(|s| s.strip_prefix("qname $priority_"))
+                    .is_some_and(|s| s.starts_with("qname $priority_"))
                 {
-                    let first = tag.parse::<usize>().ok()?;
-                    let exps = p.get(format!("priority_{tag}").as_str())?["exps"].as_array()?;
-                    let pos = exps
-                        .iter()
-                        .position(|v| v.as_str().and_then(|s| matcher(name, s)) == Some(true))?;
-                    report["rule"] = json!(first + pos);
                     "ordered"
                 } else if step.get("matches").is_some() {
                     "suffix"
@@ -276,6 +328,9 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
         } else {
             route
         });
+        if matches!(reason, "ordered" | "qtype" | "suffix" | "default") {
+            ordered_trace(p, name, kind, &mut report)?;
+        }
         report["reason"] = json!(reason);
         return Some(report);
     }

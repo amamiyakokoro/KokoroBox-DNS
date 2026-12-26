@@ -802,6 +802,15 @@ function describeRoute(result) {
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
   const title = result.route === "group" ? "group:" + result.lookup.group : t(routes[result.route] || result.route);
   const lines = [title + " · " + why];
+  const trace = result.ordered_trace;
+  if (trace?.match_count) {
+    const rules = trace.matches.map(m => "#" + m.rule + " " + m.kind).join(", ");
+    lines.push(t("依序符合 {0} 條，僅首條生效（最多列 8 條） · {1}", trace.match_count, rules));
+  }
+  if (trace?.tagged_count) {
+    lines.push(t("另有 {0} 條僅去掉 :@ 後才符合，未套用（最多列 8 條） · {1}",
+      trace.tagged_count, trace.tagged.map(n => "#" + n).join(", ")));
+  }
   if (result.redirected) lines.push(t("已套用重新導向"));
   if (result.filter_exception) lines.push(t("已套用過濾例外"));
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);

@@ -379,6 +379,14 @@ def ordered_pair_check(core, trusted, root, contexts):
                                  ("unknown.test", local.ip)]:
                     assert answers(port, tcp, name)[0][2] == socket.inet_aton(ip)
                 assert not answers(port, tcp, "child.remote.example", 65, 3)
+            for name, kind, route, lines in [
+                    ("xtrustme.remote.example", "A", "local", [2,4,5]),
+                    ("child.remote.example", "HTTPS", "nxdomain", [3,4,5])]:
+                result = json.loads(subprocess.check_output(
+                    [CLI, "explain", Path(tmp)/"policy.json", name, kind, "--proxy", "off"]))
+                assert result["route"] == route and result["rule"] == lines[0]
+                assert [m["rule"] for m in result["ordered_trace"]["matches"]] == lines
+            print("PASS ordered keyword and TYPE65 predictions match UDP/TCP outcomes")
             # A single fast response does not establish fan-out. Require each
             # controlled upstream to have seen the matching names only.
             for _ in range(50):
@@ -426,6 +434,11 @@ def fallback_checks(core, trusted, root, contexts):
             for tcp in (False, True):
                 lookup("cdn7.test", tcp, [remote.ip])
                 assert not local.questions
+            predicted = json.loads(subprocess.check_output(
+                [CLI, "explain", Path(tmp)/"policy.json", "cdn7.test", "A", "--proxy", relay.addr[0]+":"+str(relay.addr[1])]))
+            assert predicted["rule"] == 2 and predicted["route"] == "remote"
+            assert predicted["ordered_trace"]["tagged"] == [1]
+            assert predicted["ordered_trace"]["matches"] == [{"kind":"regexp","rule":2}]
             for tcp in (False, True):
                 lookup("fast.test", tcp, [local.ip])
                 for name, ips, expected in [
