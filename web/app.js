@@ -323,6 +323,14 @@ async function loadStatus() {
       el("keep_snapshot").hidden = !cold;
       el("cache_state").textContent = t(active.snapshot_loaded ? "本次已讀取快照" : "本次為冷啟動")
         + " · " + t(cold ? "停止時不儲存快照" : "正常停止時儲存快照");
+      const snap = active.snapshot;
+      if (snap) {
+        const reasons = {missing:"沒有快照", forced:"已指定略過快照", invalid:"快照損毀或不相容", future:"快照時間晚於系統時間"};
+        const detail = reasons[snap.state] ? t(reasons[snap.state]) :
+          t("啟動時可用 {0} 筆，略過 {1} 筆", snap.eligible, snap.skipped);
+        el("cache_state").textContent += "\n" + detail +
+          (snap.eligible ? " · " + t("當時剩餘 {0}–{1} 秒", snap.min_remaining_secs, snap.max_remaining_secs) : "");
+      }
     }
     if (!active) {
       out.textContent = t("獨立編輯器，沒有受管核心。");

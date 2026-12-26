@@ -91,7 +91,18 @@ def exercise(root, core, openssl):
         for name in (warm, short, dynamic, *(n for n, _ in negatives)):
             server.records[name, 1] = (0, 30, [new])
         before = len(server.questions)
-        with session():
+        saved_bytes = snapshot.read_bytes()
+        inspect = [CLI, "cache-check", policy, config, core, state]
+        view = json.loads(subprocess.check_output(inspect))
+        assert view["state"] == "ready" and view["eligible"] == 2 and view["skipped"] == 1, view
+        assert 0 < view["min_remaining_secs"] <= view["max_remaining_secs"] <= 28
+        assert snapshot.read_bytes() == saved_bytes and list(state.iterdir()) == [snapshot]
+        admin = policy.with_suffix(".web") / "session.json"
+        with session(web=True):
+            opened = json.loads(subprocess.check_output([CLI,"status",admin]))["active"]["snapshot"]
+            assert opened["eligible"] == 2 and opened["skipped"] == 1
+            assert 0 < opened["min_remaining_secs"] <= view["min_remaining_secs"]
+            print("PASS read-only snapshot check, two usable entries, one expired, startup summary")
             ttl = check(warm, a, tcp=True)
             assert 0 < ttl <= 28 and 0 < check(warm, aaaa, 28) <= 28
             assert len(server.questions) == before
@@ -107,7 +118,6 @@ def exercise(root, core, openssl):
             aged = check(warm, a)
             assert 0 < aged < ttl
         # Replacing the upstream value alone must not replace a live hit.
-        admin = policy.with_suffix(".web") / "session.json"
         def command(*args):
             return json.loads(subprocess.check_output([CLI, args[0], admin, *args[1:]]))
         with session(web=True,skip=True):

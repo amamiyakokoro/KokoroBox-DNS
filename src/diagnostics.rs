@@ -36,6 +36,7 @@ impl Language {
                 "請指定 en、zh-Hant 或 zh-Hans",
                 "请指定 en、zh-Hant 或 zh-Hans",
             ),
+            "cache snapshot unavailable" => ("快照無法使用","快照不可用"),
             "cache" => ("快取持久化失敗", "缓存持久化失败"),
             "incompatible source versions"=>("來源或目標不符，或缺少預期摘要核對","来源或目标不符，或缺少预期摘要核对"),
             "source block absent or ambiguous"=>("清單區段不存在或有多處符合","列表区段不存在或有多处匹配"),

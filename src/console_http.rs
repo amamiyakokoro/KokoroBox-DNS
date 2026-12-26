@@ -35,7 +35,10 @@ impl Site {
     pub fn started(
         &mut self,
         pid: u32,
-        persistence: Option<(bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+        persistence: Option<(
+            &crate::persistence::Report,
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+        )>,
     ) {
         self.editor
             .get_mut()

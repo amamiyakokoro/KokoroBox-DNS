@@ -33,6 +33,7 @@ kokorobox-dns --help [en|zh-Hant|zh-Hans]
 kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
+kokorobox-dns cache-check POLICY.json CONFIG.json /absolute/path/to/mosdns DIR
 kokorobox-dns cache-next SESSION.json cold|save
 kokorobox-dns check-change DIR [NAME QTYPE]
 kokorobox-dns check-change DIR --routes < CASES.txt
@@ -64,6 +65,7 @@ fn help(lang: Language) -> String {
     let text = match lang {
         Language::En => {
             "check validates a policy offline and optionally compares a generated configuration.
+cache-check inspects a stopped instance's snapshot offline without consuming it. Use the same --proxy override as run.
 cache-next controls the next snapshot on shutdown. --cold-start skips restore on this run.
 draft-plan reviews a saved pair. draft-restore creates a new draft without applying it.
 check-change verifies both pairs offline. --routes checks rollback and candidate expectations (OLD [RULE] => NEW [RULE]).
@@ -83,12 +85,13 @@ render creates a new file. run starts MosDNS and the embedded console on 127.0.0
 web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web disables the console.
 run --cache-dir DIR opts into positive cache snapshots in a private absolute directory (0700).
 
-For check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
+For check, cache-check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
 on reads kokorobox status --json from stdin. off selects direct TLS.
 Use the same override when rendering, checking and running."
         }
         Language::Hant => {
             "check 離線檢查政策，可同時比對已產生的設定。
+cache-check 離線檢查已停止實例的快照，不消耗檔案。代理覆寫請與 run 一致。
 cache-next 指定停止時是否保留快照。--cold-start 讓本次啟動略過舊快照。
 draft-plan 比較已儲存的設定配對。draft-restore 另存新草稿，不套用。
 check-change 離線核對兩組檔案。--routes 批次驗收回退與候選路徑（舊路徑 [項次] => 新路徑 [項次]）。
@@ -107,12 +110,13 @@ explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口�
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
 run 可用 --cache-dir DIR 將正向快取儲存到私人目錄（絕對路徑，0700）。
 
-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，只覆寫境外路徑。
+check、cache-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，只覆寫境外路徑。
 on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
 產生、檢查和執行時請使用相同的代理選項。"
         }
         Language::Hans => {
             "check 离线检查策略，可同时比对已生成的配置。
+cache-check 离线检查已停止实例的快照，不消耗文件。代理覆盖请与 run 一致。
 cache-next 指定停止时是否保留快照。--cold-start 让本次启动跳过旧快照。
 draft-plan 比较已保存的配置配对。draft-restore 另存新草稿，不应用。
 check-change 离线核对两组文件。--routes 批量验收回退与候选路径（旧路径 [序号] => 新路径 [序号]）。
@@ -131,7 +135,7 @@ explain 离线预测单条 IN 查询的处理方式，无法确认实际出口�
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
 run 可用 --cache-dir DIR 将正向缓存保存到私有目录（绝对路径，0700）。
 
-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，仅覆盖境外路径。
+check、cache-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，仅覆盖境外路径。
 on 从标准输入读取 kokorobox status --json。off 使用 TLS 直连。
 生成、检查和运行时请使用相同的代理选项。"
         }
@@ -228,7 +232,7 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             if flag == "--proxy"
                 && matches!(
                     rest.first().map(String::as_str),
-                    Some("check" | "explain" | "render" | "run")
+                    Some("check" | "cache-check" | "explain" | "render" | "run")
                 ) =>
         {
             (rest, Some(proxy::parse(value)?))
@@ -255,6 +259,20 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             "query",
             serde_json::json!({"name":name,"qtype":kind,"transport":transport}),
         )?,
+        [cmd, policy, config, core, dir] if cmd == "cache-check" => {
+            let core = Path::new(core);
+            if !core.is_absolute() || !core.is_file() {
+                return Err("supply an absolute path to a trusted MosDNS v5 executable".into());
+            }
+            let verified = compile(policy, via).map_err(|_| "cannot load policy, run check")?;
+            verify_output(config, &verified)?;
+            let report = persistence::inspect(Path::new(dir), core, &verified)
+                .map_err(|e| format!("cache: {e}"))?;
+            println!("{}", serde_json::json!(report));
+            if !report.valid() {
+                return Err("cache snapshot unavailable".into());
+            }
+        }
         [cmd, file, mode] if cmd == "cache-next" && matches!(mode.as_str(), "cold" | "save") => {
             management::print(file, "cache-next", serde_json::json!({"mode":mode}))?
         }

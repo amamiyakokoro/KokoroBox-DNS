@@ -391,14 +391,18 @@ impl Editor {
     pub fn started(
         &mut self,
         pid: u32,
-        persistence: Option<(bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+        persistence: Option<(
+            &crate::persistence::Report,
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+        )>,
     ) {
         if let Some(r) = &mut self.runtime {
             r.started = std::time::Instant::now();
             r.summary["pid"] = json!(pid);
             r.summary["cache_persistence"] = json!(persistence.is_some());
-            if let Some((restored, skip)) = persistence {
-                r.summary["snapshot_loaded"] = json!(restored);
+            if let Some((report, skip)) = persistence {
+                r.summary["snapshot_loaded"] = json!(report.valid());
+                r.summary["snapshot"] = json!(report);
                 r.skip_save = Some(skip);
             }
         }

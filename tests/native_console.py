@@ -571,6 +571,42 @@ class Native(unittest.TestCase):
         self.assertFalse(f.session.exists())
         self.assertEqual(subprocess.run([*f.cmd, "--no-web"], cwd=f.root, env=f.env, timeout=4).returncode,9)
 
+    def test_cache_check_never_consumes_or_launches(self):
+        f=self.f
+        state=f.persistent_core()
+        snap=state/"kokorobox-cache-v1"
+        cmd=[f.cli,"cache-check",f.source,f.config,f.core,state]
+        def inspect(expected):
+            before = {p.name:p.read_bytes() for p in state.iterdir()}
+            result=subprocess.run(cmd,capture_output=True,env=f.env,cwd=f.root,timeout=4)
+            self.assertEqual(result.returncode,0 if expected=="empty" else 1)
+            self.assertEqual(json.loads(result.stdout)["state"],expected)
+            self.assertEqual(before,{p.name:p.read_bytes() for p in state.iterdir()})
+            self.assertFalse((f.root/"child.pid").exists() or f.session.exists())
+            return json.loads(result.stdout)
+        inspect("missing")
+        with f.running("--cache-dir",state):
+            self.assertEqual(f.api("status")["active"]["snapshot"],{"state":"missing"})
+            locked=subprocess.run(cmd,capture_output=True,timeout=4)
+            self.assertNotEqual(locked.returncode,0)
+            self.assertFalse(locked.stdout)
+        (f.root/"child.pid").unlink()
+        self.assertEqual(inspect("empty"),dict(state="empty",eligible=0,skipped=0,
+                        min_remaining_secs=None,max_remaining_secs=None))
+        core=f.core.read_bytes()
+        f.core.write_bytes(core+b"\n")
+        inspect("invalid")
+        f.core.write_bytes(core)
+        self.assertFalse(subprocess.run([*cmd,"--proxy","off"],capture_output=True).stdout)
+        inspect("empty")
+        with f.running("--cache-dir",state,"--cold-start"):
+            self.assertEqual(f.api("status")["active"]["snapshot"]["state"],"forced")
+        (f.root/"child.pid").unlink()
+        snap.write_bytes(snap.read_bytes()[:-1])
+        inspect("invalid")
+        snap.chmod(0o644)
+        self.assertFalse(subprocess.run(cmd,capture_output=True).stdout)
+
     def test_next_snapshot_selection(self):
         f=self.f
         with f.running():
@@ -580,6 +616,7 @@ class Native(unittest.TestCase):
         for cold in (False,True):
             with f.running("--cache-dir",state):
                 self.assertEqual(f.api("status")["active"]["snapshot_loaded"],cold)
+                self.assertEqual(f.api("status")["active"]["snapshot"]["state"],"empty" if cold else "missing")
                 for req in ({"mode":"clear"},{"mode":"cold","dir":"/"}):
                     self.assertEqual(f.request("/api/cache-next",req)[0],400)
                 self.assertEqual(f.request("/api/cache-next",{"mode":"cold"},Origin=None)[0],403)

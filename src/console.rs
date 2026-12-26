@@ -230,7 +230,7 @@ fn supervise(
             child.id(),
             cache
                 .as_ref()
-                .map(|state| (state.restored, skip_save.clone())),
+                .map(|state| (&state.report, skip_save.clone())),
         );
     }
     let result = serve(web, Some(&mut child));

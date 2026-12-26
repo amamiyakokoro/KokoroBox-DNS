@@ -479,6 +479,18 @@ mkdir -m 700 runtime/cache
 
 可在只有回環網卡的 Linux 測試環境執行 `python3 -B tests/persistence.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl`。測試使用已建置的 `target/debug/kokorobox-dns`、臨時 CA 和本地 DoH，不需要正式政策或 AGH。
 
+### 離線檢查快照
+
+停止的實例可用下列命令檢查下次重啟可用的記錄。使用與 `run` 相同的政策、產生設定、受信任核心、快取目錄及末尾的 `--proxy` 覆寫。檢查會短暫獨占同一把鎖，不啟動核心、不查詢 DNS，也不消耗快照。請避免與啟動同時操作。
+
+```sh
+"$bin" cache-check runtime/policy.json runtime/mosdns.json /absolute/path/to/mosdns "$(pwd -P)/runtime/cache"
+```
+
+- JSON 的 `state` 為 `ready`（有可用記錄）或 `empty`（格式相容但沒有可用記錄）時退出碼為 0。`eligible` 和 `skipped` 分別統計各路由快照中通過和略過的快取項目，單筆含多個 IP 仍算一筆。儲存時已排除的記錄不再計數。`min_remaining_secs`、`max_remaining_secs` 是當時剩餘有效秒數的範圍，無可用記錄時為 null。
+- `missing`、`invalid`（損毀或核心、設定不匹配）、`future`（快照時間較晚）會輸出狀態並以 1 結束。設定核對、權限或鎖定失敗會報錯且不輸出報告。檢查不能證明檔案來源可信。
+- 開啟持久化的受管實例可在 Web 運行狀態或 `status` 的 `active.snapshot` 查看啟動時的同類統計。若有快照但指定略過則顯示 `forced`。數字不隨時間更新，檢查與啟動之間仍會過期，實際命中請另以查詢及分支統計核對。
+
 ### 本地客戶端的加密入口
 
 在政策最外層加入下列 `client_tls` 欄位即可個別開啟需要的協定。省略整個欄位時只監聽原有 UDP／TCP，啟用後原有回環埠仍保留。名稱及埠僅供示例。

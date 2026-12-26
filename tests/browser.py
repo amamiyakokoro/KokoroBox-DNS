@@ -729,6 +729,7 @@ def live_lookup(tab, root):
             tab.wait("document.getElementById('change_result').textContent.includes('change-')")
             assert "已重讀核對" in tab.text("change_result")
             assert len(list(fixture.workspace.glob("change-*/manifest.json")))==1
+            tab.wait("document.getElementById('cache_state').textContent.includes('沒有快照')")
             tab.click("#skip_snapshot")
             tab.wait("document.getElementById('cache_state').textContent.includes('不儲存快照')")
             assert fixture.api("status")["active"]["cache_next"]=="cold"

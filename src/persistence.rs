@@ -48,22 +48,38 @@ fn read_private(path: &Path) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
-pub struct Cache {
-    pub restored: bool,
+#[derive(serde::Serialize)]
+pub struct Report {
+    state: &'static str,
+    #[serde(flatten)]
+    stats: Option<dump::Stats>,
+}
+
+impl Report {
+    fn cold(state: &'static str) -> Self {
+        Self { state, stats: None }
+    }
+
+    pub fn valid(&self) -> bool {
+        self.stats.is_some()
+    }
+}
+
+type Decoded = (Report, Vec<Vec<u8>>);
+
+// Opening the store takes the same nonblocking lock for inspection and startup.
+// Only Cache creates a runtime directory or consumes the previous snapshot.
+struct Store {
     lock: File,
     snapshot: PathBuf,
     binding: Sha256,
-    work: PathBuf,
-    pub config: PathBuf,
-    routes: Vec<PathBuf>,
+    routes: usize,
 }
 
-impl Cache {
-    pub fn open(dir: &Path, core: &Path, verified: &[u8], cold_start: bool) -> io::Result<Self> {
-        let invalid = io::ErrorKind::InvalidData;
-        let mut config: Value = serde_json::from_slice(verified)?;
-        let plugins = config["plugins"].as_array_mut().ok_or(invalid)?;
-        if !plugins.iter().any(|p| p["type"] == "cache") {
+impl Store {
+    fn open(dir: &Path, core: &Path, verified: &[u8], plugins: &[Value]) -> io::Result<Self> {
+        let routes = plugins.iter().filter(|p| p["type"] == "cache").count();
+        if routes == 0 {
             return Err(io::Error::other(
                 "--cache-dir requires resolution.cache_entries > 0",
             ));
@@ -112,13 +128,97 @@ impl Cache {
             .chain_update(b"kokorobox-v1")
             .chain_update(core_hash.finalize())
             .chain_update(Sha256::digest(verified));
+        Ok(Self {
+            lock,
+            snapshot: dir.join("kokorobox-cache-v1"),
+            binding,
+            routes,
+        })
+    }
+
+    fn checksum(&self, data: &[u8]) -> [u8; 32] {
+        self.binding.clone().chain_update(data).finalize().into()
+    }
+
+    fn decode(&self, bytes: &[u8], clock: i64) -> Option<Decoded> {
+        let (digest, data) = bytes.split_at_checked(32)?;
+        if self.checksum(data) != digest {
+            return None;
+        }
+        let snap = Snapshot::decode(data).ok()?;
+        if snap.saved <= 0 || snap.routes.len() != self.routes {
+            return None;
+        }
+        if snap.saved > clock {
+            return Some((Report::cold("future"), Vec::new()));
+        }
+        let mut stats = dump::Stats::default();
+        let routes = snap
+            .routes
+            .iter()
+            .map(|v| dump::filter(v, clock, &mut stats).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let state = if stats.eligible == 0 {
+            "empty"
+        } else {
+            "ready"
+        };
+        Some((
+            Report {
+                state,
+                stats: Some(stats),
+            },
+            routes,
+        ))
+    }
+
+    fn read(&self, force: bool) -> io::Result<Option<Decoded>> {
+        let data = match read_private(&self.snapshot) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        if force {
+            return Ok(Some((Report::cold("forced"), Vec::new())));
+        }
+        Ok(Some(
+            self.decode(&data, now()?)
+                .unwrap_or_else(|| (Report::cold("invalid"), Vec::new())),
+        ))
+    }
+}
+
+pub fn inspect(dir: &Path, core: &Path, verified: &[u8]) -> io::Result<Report> {
+    let config: Value = serde_json::from_slice(verified)?;
+    let plugins = config["plugins"]
+        .as_array()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let store = Store::open(dir, core, verified, plugins)?;
+    Ok(store
+        .read(false)?
+        .map_or_else(|| Report::cold("missing"), |(report, _)| report))
+}
+
+pub struct Cache {
+    pub report: Report,
+    store: Store,
+    work: PathBuf,
+    pub config: PathBuf,
+    routes: Vec<PathBuf>,
+}
+
+impl Cache {
+    pub fn open(dir: &Path, core: &Path, verified: &[u8], cold_start: bool) -> io::Result<Self> {
+        let invalid = io::ErrorKind::InvalidData;
+        let mut config: Value = serde_json::from_slice(verified)?;
+        let plugins = config["plugins"].as_array_mut().ok_or(invalid)?;
+        let store = Store::open(dir, core, verified, plugins)?;
         let work = dir.join(format!("runtime-{}", random()?));
         fs::DirBuilder::new().mode(0o700).create(&work)?;
         let mut cache = Self {
-            lock,
-            restored: false,
-            snapshot: dir.join("kokorobox-cache-v1"),
-            binding,
+            store,
+            report: Report::cold("missing"),
             config: work.join("runtime.json"),
             work,
             routes: Vec::new(),
@@ -133,25 +233,6 @@ impl Cache {
         Ok(cache)
     }
 
-    fn checksum(&self, data: &[u8]) -> [u8; 32] {
-        self.binding.clone().chain_update(data).finalize().into()
-    }
-
-    fn decode(&self, bytes: &[u8], clock: i64) -> Option<Vec<Vec<u8>>> {
-        let (digest, data) = bytes.split_at_checked(32)?;
-        if self.checksum(data) != digest {
-            return None;
-        }
-        let snap = Snapshot::decode(data).ok()?;
-        if snap.saved <= 0 || snap.saved > clock || snap.routes.len() != self.routes.len() {
-            return None;
-        }
-        snap.routes
-            .iter()
-            .map(|v| dump::fresh(v, clock).ok())
-            .collect()
-    }
-
     // MosDNS logs a missing dump as an error even on first launch.
     fn cold(&self) -> io::Result<()> {
         let empty = dump::empty()?;
@@ -162,30 +243,20 @@ impl Cache {
     }
 
     fn restore(&mut self, cold_start: bool) -> io::Result<()> {
-        let data = match read_private(&self.snapshot) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return self.cold(),
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => Vec::new(),
-            Err(e) => return Err(e),
+        let Some((report, routes)) = self.store.read(cold_start)? else {
+            return self.cold();
         };
-        // Still validate and consume the old snapshot on a forced cold start.
-        let decoded = if cold_start {
-            None
-        } else {
-            self.decode(&data, now()?)
-        };
-        fs::remove_file(&self.snapshot)?;
-        self.lock.sync_all()?;
-        if let Some(routes) = decoded {
-            self.restored = true;
-            for (path, bytes) in self.routes.iter().zip(routes) {
-                private_file(path, &bytes)?;
-            }
-        } else {
+        fs::remove_file(&self.store.snapshot)?;
+        self.store.lock.sync_all()?;
+        self.report = report;
+        if !self.report.valid() {
             if !cold_start {
                 eprintln!("cache snapshot unusable or incompatible, starting cold");
             }
             return self.cold();
+        }
+        for (path, bytes) in self.routes.iter().zip(routes) {
+            private_file(path, &bytes)?;
         }
         Ok(())
     }
@@ -205,9 +276,12 @@ impl Cache {
         }
         let bytes = snapshot.encode_to_vec();
         let tmp = self.work.join("next");
-        private_file(&tmp, &[self.checksum(&bytes).as_slice(), &bytes].concat())?;
-        fs::rename(tmp, &self.snapshot)?;
-        self.lock.sync_all()
+        private_file(
+            &tmp,
+            &[self.store.checksum(&bytes).as_slice(), &bytes].concat(),
+        )?;
+        fs::rename(tmp, &self.store.snapshot)?;
+        self.store.lock.sync_all()
     }
 }
 
@@ -257,15 +331,15 @@ mod tests {
         let cache = Cache::open(&dir, &core, CONFIG, false).unwrap();
         assert_ne!(cache.routes[0], cache.routes[1]);
         assert!(Cache::open(&dir, &core, CONFIG, false).is_err());
-        let path = cache.snapshot.clone();
+        let path = cache.store.snapshot.clone();
         cache.save().unwrap();
         let bytes = fs::read(&path).unwrap();
-        assert!(cache.decode(&bytes, now().unwrap()).is_some());
-        assert!(cache.decode(&bytes, 1).is_none());
+        assert!(cache.store.decode(&bytes, now().unwrap()).is_some());
+        assert_eq!(cache.store.decode(&bytes, 1).unwrap().0.state, "future");
         drop(cache);
         fs::write(&core, b"other core").unwrap();
         let cache = Cache::open(&dir, &core, CONFIG, false).unwrap();
-        assert!(cache.decode(&bytes, now().unwrap()).is_none());
+        assert!(cache.store.decode(&bytes, now().unwrap()).is_none());
         assert!(!path.exists());
         drop(cache); // abnormal shutdown, no save
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
@@ -287,8 +361,8 @@ mod tests {
         let (_root, core, dir) = setup();
         for (forced, expected) in [(false, false), (false, true), (true, false), (false, true)] {
             let cache = Cache::open(&dir, &core, CONFIG, forced).unwrap();
-            assert_eq!(cache.restored, expected);
-            assert!(!cache.snapshot.exists());
+            assert_eq!(cache.report.valid(), expected);
+            assert!(!cache.store.snapshot.exists());
             cache.save().unwrap();
         }
     }
@@ -299,6 +373,6 @@ mod tests {
         let cache = Cache::open(&dir, &core, CONFIG, false).unwrap();
         fs::write(&cache.routes[1], b"partial").unwrap();
         assert!(cache.save().is_err());
-        assert!(!cache.snapshot.exists());
+        assert!(!cache.store.snapshot.exists());
     }
 }

@@ -107,7 +107,19 @@ pub fn empty() -> io::Result<Vec<u8>> {
         .finish()
 }
 
+#[derive(Default, serde::Serialize)]
+pub(super) struct Stats {
+    pub eligible: usize,
+    skipped: usize,
+    min_remaining_secs: Option<i64>,
+    max_remaining_secs: Option<i64>,
+}
+
 pub fn fresh(data: &[u8], now: i64) -> io::Result<Vec<u8>> {
+    filter(data, now, &mut Stats::default())
+}
+
+pub(super) fn filter(data: &[u8], now: i64, stats: &mut Stats) -> io::Result<Vec<u8>> {
     let invalid = io::ErrorKind::InvalidData;
     let mut input = GzDecoder::new(data);
     if input.header().and_then(|h| h.filename()) != Some(FORMAT) {
@@ -128,7 +140,17 @@ pub fn fresh(data: &[u8], now: i64) -> io::Result<Vec<u8>> {
         let mut buf = vec![0; n];
         input.read_exact(&mut buf)?;
         let mut block = Block::decode(&buf[..]).map_err(|_| invalid)?;
-        block.entries.retain_mut(|e| e.prepare(now));
+        block.entries.retain_mut(|e| {
+            if !e.prepare(now) {
+                stats.skipped += 1;
+                return false;
+            }
+            let left = e.expires - now;
+            stats.eligible += 1;
+            stats.min_remaining_secs = Some(left.min(stats.min_remaining_secs.unwrap_or(left)));
+            stats.max_remaining_secs = Some(left.max(stats.max_remaining_secs.unwrap_or(left)));
+            true
+        });
         if !block.entries.is_empty() {
             let encoded = block.encode_to_vec();
             if encoded.len() > BLOCK_LIMIT {
@@ -225,6 +247,39 @@ mod tests {
         v6.msg[30] = 16;
         v6.msg.extend([0; 12]);
         assert!(v6.prepare(110));
+    }
+
+    #[test]
+    fn report_excludes_expired_and_ineligible_entries_across_routes() {
+        let mut stats = Stats::default();
+        let mut later = entry();
+        later.expires = 140;
+        later.answer_expires = 140;
+        let mut bad = entry();
+        bad.msg[3] = 0x83;
+        let body = Block {
+            entries: vec![entry(), later, bad],
+        }
+        .encode_to_vec();
+        let data = pack(&[&(body.len() as u64).to_be_bytes()[..], &body].concat());
+        filter(&data, 120, &mut stats).unwrap();
+        assert_eq!((stats.eligible, stats.skipped), (2, 1));
+        assert_eq!(
+            (stats.min_remaining_secs, stats.max_remaining_secs),
+            (Some(10), Some(20))
+        );
+        filter(&data, 130, &mut stats).unwrap();
+        assert_eq!((stats.eligible, stats.skipped), (3, 3));
+        let mut expired = Stats::default();
+        filter(&data, 140, &mut expired).unwrap();
+        assert_eq!(
+            (
+                expired.eligible,
+                expired.skipped,
+                expired.min_remaining_secs
+            ),
+            (0, 3, None)
+        );
     }
 
     #[test]
