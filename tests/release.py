@@ -45,20 +45,30 @@ class Release(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.package(binary, out, tag, commit, "fixture")
             digest = release.package(binary, out, "0.1.0", "a"*40, "fixture")
+            copy = base / "other-name"
+            copy.write_bytes(binary.read_bytes())
+            self.assertEqual(release.package(copy, base/"repeat", "0.1.0", "a"*40, "fixture"),digest)
             name = "kokorobox-dns-v0.1.0-linux-x86_64-musl"
             archive = out / (name + ".tar.gz")
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
             self.assertEqual((out / "SHA256SUMS").read_text(), f"{digest}  {archive.name}\n")
             with tarfile.open(archive) as tar:
-                names = ["kokorobox-dns", "BUILDINFO", "LICENSE", "rocky-smoke.json", "ROCKY.md"]
+                names = ["kokorobox-dns", "BUILDINFO", "LICENSE", "cores.lock.json", "verify_cores.py",
+                         "rocky-smoke.json", "ROCKY.md"]
                 self.assertEqual(tar.getnames(), [name + "/" + k for k in [*names, "SHA256SUMS"]])
-                self.assertTrue(all(m.isfile() and m.uid == m.gid == 0 for m in tar))
+                self.assertTrue(all(m.isfile() and m.uid == m.gid == m.mtime == 0 for m in tar))
                 self.assertEqual(tar.getmember(name + "/kokorobox-dns").mode, 0o755)
                 def read(key):
                     return tar.extractfile(name + "/" + key).read()
                 self.assertEqual(read("kokorobox-dns"), binary.read_bytes())
                 self.assertIn(b"commit=" + b"a"*40, read("BUILDINFO"))
                 self.assertIn(b"mosdns=external-v5.3.4", read("BUILDINFO"))
+                self.assertIn(b"adguardhome=optional-external-v1.0.3", read("BUILDINFO"))
+                self.assertIn(b"console=embedded", read("BUILDINFO"))
+                for item in ("cores.lock.json","verify_cores.py"):
+                    self.assertEqual(read(item), (ROOT/"packaging"/item).read_bytes())
+                lock_hash = hashlib.sha256(read("cores.lock.json")).hexdigest().encode()
+                self.assertIn(b"cores_lock_sha256=" + lock_hash, read("BUILDINFO"))
                 self.assertEqual(read("SHA256SUMS").decode(), "".join(
                     f"{hashlib.sha256(read(k)).hexdigest()}  {k}\n" for k in names))
 
@@ -67,6 +77,7 @@ class Release(unittest.TestCase):
         self.assertEqual(set(doc["on"]), {"workflow_dispatch"})
         inputs = doc["on"]["workflow_dispatch"]["inputs"]
         self.assertIs(inputs["create_draft"]["default"], False)
+        self.assertIs(inputs["test_upstreams"]["default"], False)
         self.assertIs(inputs["expected_commit"]["required"], True)
         self.assertEqual(doc["permissions"], {"contents":"read"})
         jobs = doc["jobs"]
@@ -75,6 +86,15 @@ class Release(unittest.TestCase):
         self.assertEqual(jobs["build"]["env"]["TARGET"], release.TARGET)
         self.assertEqual(jobs["draft"]["needs"], "build")
         self.assertIn("inputs.create_draft", jobs["draft"]["if"])
+        self.assertIn("inputs.test_upstreams", jobs["draft"]["if"])
+        steps = jobs["build"]["steps"]
+        probe, = [s for s in steps if "native_console.py --binary" in s.get("run","")]
+        self.assertIn("--network none",probe["run"])
+        self.assertIn("PATH=/no-tools",probe["run"])
+        self.assertIn("session.json",probe["run"])
+        integration, = [s for s in steps if "test_upstreams.sh" in s.get("run","")]
+        self.assertIn("inputs.test_upstreams",integration["if"])
+        subprocess.run(["bash","-n",ROOT/"packaging/test_upstreams.sh"],check=True)
         for job in jobs.values():
             for step in job["steps"]:
                 if "uses" in step:
@@ -85,6 +105,20 @@ class Release(unittest.TestCase):
         self.assertIn("--draft --prerelease --verify-tag", draft)
         self.assertIn('[[ "$ref" == "$GITHUB_SHA" ]]', draft)
         self.assertNotIn("git push", draft)
+
+    def test_upstream_test_is_opt_in_and_isolated(self):
+        script = ROOT/"packaging/test_upstreams.sh"
+        for env in ({},{"GITHUB_ACTIONS":"true","TEST_UPSTREAMS":"false"},{"TEST_UPSTREAMS":"true"}):
+            result = subprocess.run(["/bin/bash",script,"invalid"], env={**env,"PATH":"/no-tools"})
+            self.assertEqual(result.returncode,2)
+        body = script.read_text()
+        self.assertIn("--network none --read-only",body)
+        self.assertIn("--cap-drop ALL",body)
+        self.assertIn("--user 65534:65534",body)
+        self.assertIn("for project in mosdns adguardhome",body)
+        self.assertLess(body.index("verify_cores.py"),body.index("docker run"))
+        self.assertNotIn("latest",body)
+        self.assertNotIn("-v /",body)
 
     def test_dispatch_and_draft_guards_without_github(self):
         # The mock function handles every gh invocation. No CLI, token or remote.
@@ -110,7 +144,7 @@ gh() {
             (directory / "SHA256SUMS").write_text(f"{checksum}  {archive.name}\n")
             sha = "a" * 40
             env = dict(PATH="/usr/bin:/bin:/sbin", GITHUB_REF="refs/heads/main", GITHUB_SHA=sha,
-                       EXPECTED=sha, TAG="v0.1.0", DIGEST=checksum, GITHUB_REPOSITORY="test/repo",
+                       DRAFT="false", UPSTREAMS="false", EXPECTED=sha, TAG="v0.1.0", DIGEST=checksum, GITHUB_REPOSITORY="test/repo",
                        REF=sha, PEELED="b"*40)
             def run(script, ok, **overrides):
                 result = subprocess.run(["/bin/bash", "--noprofile", "--norc"], input=mock + script,
@@ -118,6 +152,8 @@ gh() {
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
                 self.assertEqual("DRAFT" in result.stdout, script == draft and ok)
             run(guard, True)
+            run(guard, False, DRAFT="true")
+            run(guard, True, DRAFT="true", UPSTREAMS="true")
             run(guard, False, EXPECTED="b"*40)
             run(guard, False, GITHUB_REF="refs/heads/other")
             run(draft, True)

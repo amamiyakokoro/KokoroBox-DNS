@@ -1,4 +1,5 @@
 """Build the release archive from the already compiled musl executable (CI only)."""
+import gzip
 import hashlib
 import json
 import os
@@ -7,6 +8,8 @@ import re
 import subprocess
 import tarfile
 import tempfile
+
+import verify_cores
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-musl"
@@ -35,24 +38,34 @@ def package(binary, directory, version, commit, compiler):
     tag = "v" + version
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("invalid version or commit")
+    pins = verify_cores.load()
     name = ASSET.format(tag=tag)
     directory.mkdir()
     archive = directory / (name + ".tar.gz")
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         info = Path(tmp) / "BUILDINFO"
         info.write_text(f"tag={tag}\ncommit={commit}\ntarget={TARGET}\ncompiler={compiler}\n"
-                        f"cargo_lock_sha256={digest(ROOT / 'Cargo.lock')}\nmosdns=external-v5.3.4\n")
+                        f"cargo_lock_sha256={digest(ROOT / 'Cargo.lock')}\n"
+                        f"cores_lock_sha256={digest(verify_cores.LOCK)}\n"
+                        f"mosdns=external-{pins['mosdns']['version']}\n"
+                        f"adguardhome=optional-external-{pins['adguardhome']['version']}\n"
+                        "console=embedded\n")
         files = {NAME: binary, "BUILDINFO": info, "LICENSE": ROOT / "LICENSE",
+                 "cores.lock.json": verify_cores.LOCK,
+                 "verify_cores.py": ROOT / "packaging/verify_cores.py",
                  "rocky-smoke.json": ROOT / "packaging/rocky-smoke.json",
                  "ROCKY.md": ROOT / "docs/ROCKY.md"}
         checks = Path(tmp) / "SHA256SUMS"
         checks.write_text("".join(f"{digest(path)}  {key}\n" for key, path in files.items()))
-        with tarfile.open(archive, "x:gz") as tar:
+        # Do not include the wall clock, original ownership or runner paths.
+        with (archive.open("xb") as raw,
+              gzip.GzipFile(filename="", mode="wb", mtime=0, fileobj=raw) as compressed,
+              tarfile.open(mode="w", fileobj=compressed) as tar):
             for key, path in {**files, "SHA256SUMS": checks}.items():
                 meta = tar.gettarinfo(str(path), f"{name}/{key}")
                 if not meta.isfile():
                     raise ValueError("package members must be regular files")
-                meta.uid = meta.gid = 0
+                meta.uid = meta.gid = meta.mtime = 0
                 meta.uname = meta.gname = ""
                 meta.mode = 0o755 if key == NAME else 0o644
                 with path.open("rb") as stream:

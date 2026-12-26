@@ -1,6 +1,6 @@
 # Rocky Linux 8.10 x86_64 preflight
 
-Run only after the archive, commit and separate core have been approved. The package contains the static musl CLI, build metadata, a synthetic policy, license and checksums. It excludes MosDNS, AdGuard Home, proxy software and the Python Web console. The CLI needs no Cargo or Rust toolchain. DNS queries require a trusted MosDNS v5.3.4 executable. The test uses Bash, tar/gzip, coreutils, ss, dig and a private executable directory. Stop if a prerequisite is missing. Do not change SELinux, mounts, firewall or system settings to make this work.
+Run only after the archive, commit and separate core have been approved. The package contains the static musl CLI, build metadata, a synthetic policy, license and checksums. It excludes MosDNS, AdGuard Home, proxy software and the Python Web console. The original console is embedded in the CLI. No separate web files, Python, Cargo or Rust toolchain are required at runtime. DNS queries require a trusted MosDNS v5.3.4 executable. The test uses Bash, tar/gzip, coreutils, ss, dig and a private executable directory. Stop if a prerequisite is missing. Do not change SELinux, mounts, firewall or system settings to make this work.
 
 ## Verify before execution
 
@@ -20,7 +20,7 @@ printf '%s  %s\n' "$EXPECTED_SHA256" "$name.tar.gz" | sha256sum --check --strict
 tar -tzf "$name.tar.gz"
 ```
 
-Expect only the six files below under the versioned directory. Do not proceed on errors, unexpected files or links.
+Expect only the eight files below under the versioned directory. Do not proceed on errors, unexpected files or links.
 
 ```bash
 test ! -e "$name"
@@ -34,7 +34,9 @@ grep -Fx "target=x86_64-unknown-linux-musl" BUILDINFO
 test "$(./kokorobox-dns --version)" = "kokorobox-dns 0.1.0"
 ```
 
-Files are `kokorobox-dns`, `BUILDINFO`, `LICENSE`, `rocky-smoke.json`, `ROCKY.md` and `SHA256SUMS`. The matching source is the reviewed commit of [KokoroBox-DNS](https://github.com/amamiyakokoro/KokoroBox-DNS).
+Files are `kokorobox-dns`, `BUILDINFO`, `LICENSE`, `cores.lock.json`, `verify_cores.py`, `rocky-smoke.json`, `ROCKY.md` and `SHA256SUMS`. The matching source is the reviewed commit of [KokoroBox-DNS](https://github.com/amamiyakokoro/KokoroBox-DNS).
+
+The lock records the separately supplied MosDNS and optional AdGuard Home versions, sources and archive hashes. On a trusted verification machine with Python 3.10+, use `python3 -B verify_cores.py mosdns linux-amd64 ARCHIVE --compare EXECUTABLE` with approved local files. The verifier does not fetch or run either file. Version output alone cannot establish provenance.
 
 ## Isolated test after separate host approval
 
@@ -53,7 +55,7 @@ cd probe
 ../kokorobox-dns run policy.json mosdns.json "$CORE"
 ```
 
-Keep this process in the foreground. The CLI replaces itself with a separate MosDNS process. If it exits, do not send queries. From a second terminal in that same `probe` directory, verify the new process owns both loopback listeners at 127.0.0.1:31553 using `ss -lnutp`. The unused DoH and DoT endpoints point at loopback ports 31554 and 31555. No real upstream or proxy should be running there. Query only the cases below.
+Keep this process in the foreground. The CLI supervises the separate MosDNS process and serves its own console on a random 127.0.0.1 TCP port. Read `policy.web/session.json` privately for the URL and token. Never copy the token into logs or URLs. Verify the console opens, then lock it. Avoid saving changes during this probe. If it exits, do not send queries. From a second terminal in that same `probe` directory, verify the new process owns both loopback listeners at 127.0.0.1:31553 using `ss -lnutp`. The unused DoH and DoT endpoints point at loopback ports 31554 and 31555. No real upstream or proxy should be running there. Query only the cases below.
 
 ```bash
 ../kokorobox-dns doctor policy.json --wait 8
@@ -70,4 +72,4 @@ done
 
 Compare the offline prediction with **both** replies. Expect A `192.0.2.17`, AAAA `2001:db8::17`, PTR `probe.home.arpa.`, then NXDOMAIN and REFUSED respectively. Check for truncation, errors or timeouts. This tests local policy only. It does not test the existing services, production routing, upstream TLS, proxy behavior or cache lifetime.
 
-Stop only the test foreground process with Ctrl-C. Confirm both test listeners are gone with `ss -lnutp`. Inspect the private directory, remove only the two generated files `probe/policy.json` and `probe/mosdns.json` and remove the empty `probe` directory. Keep the core, original policies and existing services untouched.
+Stop only the test foreground process with Ctrl-C. Confirm the two DNS listeners and the management listener are gone with `ss -lnutp`. Confirm `policy.web/session.json` disappeared. Inspect the private directory, remove only the two generated files `probe/policy.json` and `probe/mosdns.json` and remove `probe/policy.web` and `probe` only when empty. Keep the core, original policies and existing services untouched.

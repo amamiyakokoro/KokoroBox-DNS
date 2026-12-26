@@ -44,12 +44,14 @@ python3 -B packaging/verify_cores.py adguardhome linux-amd64 "$AGH_TGZ" --compar
 
 [Actions 工作流程](../.github/workflows/release.yml) 只接受手動觸發。版本來自 Cargo，初次候選為 `0.1.0`，標籤 `v0.1.0`。不會因推送分支或標籤發行。以下為待批准流程，尚未實跑。
 
-1. 審查並核准將完整候選提交推到預設分支 `main` 後，在該分支手動執行工作流程。`expected_commit` 必須是該次 main 的完整 40 位 SHA。預設 `create_draft=false`，僅建立保留 14 天的 Actions artifact，不建立標籤或 Release。
+1. 審查並核准將完整候選提交推到預設分支 `main` 後，在該分支手動執行工作流程。`expected_commit` 必須是該次 main 的完整 40 位 SHA。預設 `test_upstreams=false`、`create_draft=false`，僅建立保留 14 天的 Actions artifact，不建立標籤或 Release。
 2. 僅在授權執行時，GitHub 的 Ubuntu 24.04 runner 需取得固定版本的 Actions、Rust 1.98.1 與 musl target、Cargo.lock 指定的 crates 及固定摘要的 [Rocky 8 amd64 映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/rockylinux/remote/8.md)。使用 runner 的 gcc、binutils、Python 3、Ruby、Bash、Docker 等工具，無需在部署主機安裝 Rust。未驗證遠端依賴可用性及儲存庫 Actions 權限。
-3. 測試並編譯 `x86_64-unknown-linux-musl` 基線 CPU，避免依賴建置機的動態 glibc。[封裝程式](../packaging/release.py) 以 readelf 檢查 64 位元 x86 ELF，拒絕 INTERP、NEEDED 或 GLIBC 版本依賴。封裝後在無外網、非 root、唯讀 Rocky 容器核對 OS 版本、CLI 版本及 render、check、explain。容器共用 runner 核心，無法代替現場驗收。
-4. 預期檔案為 `kokorobox-dns-v0.1.0-linux-x86_64-musl.tar.gz` 及 `SHA256SUMS`。從該次可信執行摘要獨立取得壓縮檔 SHA-256。包內另有執行檔等各檔摘要、BUILDINFO、授權、合成政策和說明。不含外部核心、Web 或主機資料。摘要比對無法認證發布者。不同執行的壓縮檔摘要可能不同，須核對最終那一次。
-5. 如另獲建立標籤及 Release 草稿的授權，先核對既有標籤或由維護者另建標籤指向同一提交，再於 main 以同一 SHA 及 `create_draft=true` 執行。獨立的寫入工作只驗證重建包和遠端標籤，執行 [gh release create](https://cli.github.com/manual/gh_release_create) 的 `--verify-tag --draft --prerelease`。不修改標籤或覆寫舊資產。公開前另行確認最終 SHA、校驗值、標籤及對應完整原始碼並人工審核。未公開草稿的存取受限。
+3. 測試並編譯 `x86_64-unknown-linux-musl` 基線 CPU，避免依賴建置機的動態 glibc。[封裝程式](../packaging/release.py) 以 readelf 檢查 64 位元 x86 ELF，拒絕 INTERP、NEEDED 或 GLIBC 版本依賴。封裝後在無外網、非 root、唯讀 Rocky 容器核對 OS 版本、CLI 版本及 render、check、explain，並以空工具搜尋路徑測試 `web` 的頁面及正常結束。另在 runner 用解包的單一執行檔跑 `tests/native_console.py`。容器共用 runner 核心，無法代替現場驗收。
+4. 預期檔案為 `kokorobox-dns-v0.1.0-linux-x86_64-musl.tar.gz` 及 `SHA256SUMS`。從該次可信執行摘要獨立取得壓縮檔 SHA-256。包內另有執行檔等各檔摘要、BUILDINFO、授權、合成政策和說明。管理頁隨執行檔提供，附上 `cores.lock.json` 和選用的離線 `verify_cores.py`，不含獨立 Python 編輯器、外部核心或主機資料。摘要比對無法認證發布者。封裝固定檔案順序、時間戳、權限及擁有者。相同輸入在本機重封裝已核對一致，尚未證實不同環境的工具鏈、二進位或壓縮結果相同。
+5. 如另獲建立標籤及 Release 草稿的授權，先核對既有標籤或由維護者另建標籤指向同一提交，再於 main 以同一 SHA、`test_upstreams=true` 及 `create_draft=true` 執行。缺少核心測試授權時拒絕建立草稿。獨立的寫入工作只驗證重建包和遠端標籤，執行 [gh release create](https://cli.github.com/manual/gh_release_create) 的 `--verify-tag --draft --prerelease`。不修改標籤或覆寫舊資產。公開前另行確認最終 SHA、校驗值、標籤及對應完整原始碼並人工審核。未公開草稿的存取受限。
 6. 按 [Rocky 核驗手冊](ROCKY.md) 使用獨立目錄與已核驗的現有 MosDNS v5.3.4。先核實空閒回環埠，只查詢新程序。保留原 AGH 53 和 MosDNS 2053。這輪不切換服務、不接入線上流量。真實上游、代理與正式政策需另行驗收。
+
+只有另行授權勾選 `test_upstreams` 才會在 Actions 使用[整合測試腳本](../packaging/test_upstreams.sh)，取得鎖定的 Linux amd64 官方壓縮檔及固定摘要的 [Python 測試映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/python/remote/3.12-bookworm.md)。先核對大小、SHA-256 與架構，再將測試副本和解包的 CLI 送入非 root、無外網容器，執行進階政策、受信任上游與 AGH 合成案例。任何失敗會阻止後續草稿。更新版本時先以候選鎖檔跑此關卡，另重驗 ARM64，再審核升版。未在本機或 Actions 實跑此 amd64 流程。
 
 本機離線測試 `python3 -B tests/release.py -v` 使用 Python、Ruby YAML、Bash 和 sha256sum，需先有 `target/` 工作目錄。只使用合成資料，不會執行 GitHub CLI、拉取映像或啟動服務。
 
@@ -542,4 +544,4 @@ bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-boo
 
 網站標誌與分頁圖示沿用 KokoroBox Desktop 的 `resources/icon.png`（來源版本 `3af0a71e7c0b78ff08061579d3cdb8a5fb111e4d`，與其 `build/icon.png` 相同），以 [web/icon.png](../web/icon.png) 提供本機副本。
 
-本倉庫採用 [GPL-3.0-only](../LICENSE)。MosDNS 為使用者另行提供的 [GPLv3 外部核心](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/LICENSE)，本倉庫未綁定其二進位或複製其原始碼。
+本倉庫採用 [GPL-3.0-only](../LICENSE)。MosDNS 為使用者另行提供的 [GPLv3 外部核心](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/LICENSE)，本倉庫未綁定其二進位或複製其原始碼。可選的 AdGuard Home 同樣獨立提供。公開候選前需核對對應提交的完整原始碼、內嵌資源、建置腳本、依賴與授權聲明能隨二進位取得。鎖檔與摘要只供核對。若日後另行分發上游二進位，需另行準備其授權及對應原始碼。

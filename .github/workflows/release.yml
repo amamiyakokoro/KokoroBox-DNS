@@ -7,6 +7,10 @@ name: Linux x86_64 release candidate
         description: Reviewed 40-character main commit SHA
         required: true
         type: string
+      test_upstreams:
+        description: Allow verified pinned Linux amd64 core downloads and isolated tests (required for draft)
+        type: boolean
+        default: false
       create_draft:
         description: Also create an unpublished prerelease draft for an existing matching tag
         type: boolean
@@ -31,8 +35,11 @@ jobs:
       - name: Require the reviewed revision on main
         env:
           EXPECTED: ${{ inputs.expected_commit }}
+          DRAFT: ${{ inputs.create_draft }}
+          UPSTREAMS: ${{ inputs.test_upstreams }}
         run: |
           set -euo pipefail
+          [[ "$DRAFT" == false || "$UPSTREAMS" == true ]] || exit 1
           [[ "$GITHUB_REF" == refs/heads/main && "$EXPECTED" == "$GITHUB_SHA" ]] || exit 1
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -43,6 +50,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
           cargo test --locked --target "$TARGET"
           cargo build --release --locked --offline --target "$TARGET"
+          python3 -B tests/cores.py
           python3 -B tests/release.py
       - name: Check ELF and create checksummed package
         id: package
@@ -56,6 +64,7 @@ jobs:
           (cd dist && sha256sum --check --strict SHA256SUMS)
           tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
           (cd "$RUNNER_TEMP/$name" && sha256sum --check --strict SHA256SUMS)
+          python3 -B tests/native_console.py --binary "$RUNNER_TEMP/$name/kokorobox-dns"
           docker run --rm --platform linux/amd64 --network none --read-only \
             --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 \
@@ -68,8 +77,27 @@ jobs:
               ./kokorobox-dns check rocky-smoke.json /tmp/mosdns.json
               ./kokorobox-dns explain rocky-smoke.json probe.home.arpa A
               ./kokorobox-dns explain rocky-smoke.json ads.example A
+              PATH=/no-tools ./kokorobox-dns web rocky-smoke.json --web-dir /tmp/admin --web-port 18443 &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              for i in {1..60}; do test -s /tmp/admin/session.json && break; sleep .1; done
+              test -s /tmp/admin/session.json
+              exec 3<>/dev/tcp/127.0.0.1/18443
+              printf "GET / HTTP/1.1\r\nHost: 127.0.0.1:18443\r\nConnection: close\r\n\r\n" >&3
+              grep -q "KokoroBox DNS" <&3
+              exec 3>&-
+              kill -TERM "$pid"
+              wait "$pid"
+              trap - EXIT
+              test ! -e /tmp/admin/session.json
             ' probe "$TAG"
           cat dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise the candidate with both approved upstream archives
+        if: ${{ inputs.test_upstreams }}
+        env:
+          TAG: ${{ steps.package.outputs.tag }}
+          TEST_UPSTREAMS: ${{ inputs.test_upstreams }}
+        run: bash packaging/test_upstreams.sh "$RUNNER_TEMP/kokorobox-dns-$TAG-linux-x86_64-musl"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x86_64-musl
@@ -78,7 +106,7 @@ jobs:
           retention-days: 14
 
   draft:
-    if: ${{ inputs.create_draft && github.ref == 'refs/heads/main' }}
+    if: ${{ inputs.create_draft && inputs.test_upstreams && github.ref == 'refs/heads/main' }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -108,4 +136,4 @@ jobs:
           [[ "$ref" == "$GITHUB_SHA" ]] || exit 1
           gh release create "$TAG" "$archive" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --draft --prerelease --verify-tag --title "KokoroBox DNS $TAG (Linux x86_64)" \
-            --notes "Commit $GITHUB_SHA. SHA-256 $DIGEST. Static musl CLI. Requires a separate trusted MosDNS v5.3.4 for DNS queries. See ROCKY.md in the archive."
+            --notes "Commit $GITHUB_SHA. SHA-256 $DIGEST. Static musl CLI with embedded web console. DNS requires separate MosDNS. See cores.lock.json and ROCKY.md for exact versions and verification."
