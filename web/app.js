@@ -72,6 +72,7 @@ function refreshGroups(selected = el("fallback").value) {
   const choice = el("fallback");
   // Keep missing references visible until explicitly changed.
   discardSet();
+  clearArchive();
   const importChoice = el("set_target").value;
   el("default_groups").replaceChildren();
   el("set_groups").replaceChildren();
@@ -586,14 +587,16 @@ async function importList(input, update) {
 let pendingSet, lastSet;
 function clearPrevious() {
   el("set_previous_file").value = el("set_previous_hash").value = "";
-  el("set_previous").hidden = el("set_mode").value !== "update";
+  el("archive_from").disabled = el("set_previous").hidden = el("set_mode").value !== "update";
+  if (el("archive_from").disabled) el("archive_from").value = "";
 }
 function forgetSet() {
   lastSet = undefined;
   el("set_undo").hidden = true;
   clearPrevious();
 }
-el("set_mode").onchange = el("set_target").onchange = () => {
+el("set_mode").onchange = el("set_target").onchange = e => {
+  if (e.target.id === "set_target") clearArchive();
   discardSet();
   clearPrevious();
 };
@@ -623,10 +626,73 @@ function replaceBlock(current, prior, incoming) {
   const index = all.slice(0, at).split("\n").length - 1;
   return {index, lines:current.slice(0,index).concat(incoming, current.slice(index + prior.length))};
 }
-el("set_file").onchange = async () => {
-  const file = el("set_file").files[0];
+function clearArchive() {
+  for (const key of ["archive_from", "archive_to"]) {
+    el(key).replaceChildren(document.createElement("option"));
+  }
+  for (const key of ["archive_id", "archive_hash", "archive_file"]) el(key).value = "";
+  el("archive_status").textContent = "";
+}
+async function readText(file) {
+  if (!file.size || file.size > 3_000_000) throw Error(t("清單需為 1 至 3,000,000 位元組，未匯入。"));
+  return new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
+}
+async function loadArchive(file) {
+  if (!data || el("workspace").inert) return;
   discardSet();
-  if (!file || !data || el("workspace").inert) return;
+  const session = generation, target = el("set_target").value;
+  const output = el("archive_status");
+  el("workspace").inert = true;
+  output.textContent = t("正在讀取本機清單…");
+  try {
+    let saved;
+    if (file) {
+      const source = el("archive_id").value.trim(), sha256 = el("archive_hash").value.trim();
+      const text = await readText(file);
+      if (session !== generation) return;
+      saved = await api("source-add",{source,target,sha256,text});
+      if (session !== generation) return;
+      el("archive_hash").value = "";
+    }
+    const info = await api("sources");
+    if (session !== generation) return;
+    const versions = info.versions.filter(v => v.target === target);
+    for (const field of ["archive_from","archive_to"]) {
+      const menu = el(field);
+      const selected = field === "archive_to" && saved ? saved.version : menu.value;
+      menu.replaceChildren(new Option(t("請選擇版本"), ""));
+      for (const v of versions) {
+        const label = [v.source, new Date(v.saved_at * 1000).toISOString().slice(0,19)+"Z",
+          t(v.matched ? "預期摘要相符" : "未驗證"), v.sha256.slice(0,16)].join(" · ");
+        menu.append(new Option(label,v.version));
+      }
+      if (versions.some(v => v.version === selected)) menu.value = selected;
+    }
+    output.textContent = (saved ? t("已保存 {0} · {1}", saved.source, saved.sha256) + " " +
+      t(saved.matched ? "原始檔 SHA-256 相符，來源真偽未驗證。" : "未提供預期 SHA-256，清單未驗證。") + " " : "")
+      + t("目標有 {0} 個版本，工作目錄中有 {1} 個無效標頭。",versions.length,info.invalid);
+  } catch (e) {
+    if (session === generation) output.textContent = e.message;
+  } finally {
+    if (session === generation) el("workspace").inert = false;
+  }
+}
+el("archive_file").onchange = () => {
+  const file = el("archive_file").files[0];
+  el("archive_file").value = "";
+  if (file) loadArchive(file);
+};
+el("archive_list").onclick = () => loadArchive();
+el("archive_preview").onclick = () => previewSet(true);
+el("set_file").onchange = () => previewSet(false);
+async function previewSet(archived) {
+  const file = archived ? el("archive_to").value : el("set_file").files[0];
+  discardSet();
+  if (!data || el("workspace").inert) return;
+  if (!file) {
+    if (archived) el("set_status").textContent = t("請選擇版本");
+    return;
+  }
   const session = generation;
   const status = el("set_status"), target = el("set_target").value;
   const mode = el("set_mode").value, sha256 = el("set_hash").value.trim();
@@ -637,21 +703,21 @@ el("set_file").onchange = async () => {
   status.textContent = t("正在讀取本機清單…");
   el("workspace").inert = true;
   const read = async (file, sha256) => {
-    if (!file.size || file.size > 3_000_000) throw Error(t("清單需為 1 至 3,000,000 位元組，未匯入。"));
-    // Keep the BOM and CRLF in the UTF-8 round trip to the shared Rust parser.
-    const bytes = await file.arrayBuffer();
+    const text = archived ? null : await readText(file);
     if (session !== generation) return;
-    const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
-    const result = await api("import-set", {kind:ip ? "ip_set" : "domain_set", text, sha256});
+    const result = archived ? await api("source-show",{version:file})
+      : await api("import-set", {kind:ip ? "ip_set" : "domain_set", text, sha256});
+    if (archived && result.target !== target) throw Error(t("請選擇同一來源及目標的版本。"));
     if (session !== generation) return;
     const entries = ip ? result.entries : result.entries.map(expr => target + " " + expr);
     const digest = result.matched ? t("原始檔 SHA-256 相符，來源真偽未驗證。") : t("未提供預期 SHA-256，清單未驗證。");
-    return {entries, digest};
+    return {entries, digest, source:result.source, matched:result.matched};
   };
   try {
     let prior;
     if (mode === "update") {
-      const previous = el("set_previous_file").files[0];
+      const previous = archived ? el("archive_from").value : el("set_previous_file").files[0];
+      if (archived && !previous) throw Error(t("請選擇版本"));
       if (!previous) throw Error(t("請先選取舊檔。"));
       try {
         prior = await read(previous, el("set_previous_hash").value.trim());
@@ -660,6 +726,8 @@ el("set_file").onchange = async () => {
     }
     const result = await read(file, sha256);
     if (session !== generation) return;
+    if (archived && prior && prior.source !== result.source) throw Error(t("請選擇同一來源及目標的版本。"));
+    if (archived && prior?.matched && !result.matched) throw Error(t("有預期摘要的版本僅可換成核對相符的版本。"));
     const incoming = result.entries;
     const old = before.split("\n").map(s => s.trim()).filter(Boolean);
     const match = prior && replaceBlock(old, prior.entries, incoming);
@@ -686,7 +754,7 @@ el("set_file").onchange = async () => {
   } finally {
     if (session === generation) el("workspace").inert = false;
   }
-};
+}
 el("set_apply").onclick = () => {
   const change = pendingSet;
   discardSet();

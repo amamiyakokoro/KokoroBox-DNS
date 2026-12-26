@@ -59,6 +59,48 @@ class WebTest(unittest.TestCase):
         finally:
             client.close()
 
+    def test_source_versions_match_cli_and_refuse_damaged_files(self):
+        raw = b"\xef\xbb\xbf# test\r\nfull:private.test:@cn\r\nregexp:^cdn\\d+\\.test$\r\n"
+        data = dict(source="media-1",target="group:media",text=raw.decode(),
+                    sha256=hashlib.sha256(raw).hexdigest())
+        for patch in [dict(source="../x"),dict(target="group:../a"),dict(source=""),
+                      dict(sha256="a"*63),dict(sha256="f"*64),dict(file="private.test")]:
+            self.assertEqual(self.request("/api/source-add",dict(data,**patch))[0],400)
+        self.assertEqual(self.request("/api/source-add",data,Origin="https://example.org")[0],403)
+        self.assertEqual(self.workspace_entries(),[])
+        code, _, response = self.request("/api/source-add",data)
+        self.assertEqual(code,200)
+        self.assertNotIn(b"private.test",response)
+        saved = json.loads(response)
+        self.assertTrue(saved["matched"])
+        self.assertEqual(saved["sha256"],data["sha256"])
+        version = saved["version"]
+        repeat = subprocess.check_output([BIN,"source-add",self.drafts,"media-1","group:media",data["sha256"]],input=raw)
+        self.assertEqual(saved,json.loads(repeat))
+        file, = self.workspace_entries()
+        self.assertEqual(file.stat().st_mode & 0o777,0o600)
+        self.assertEqual(file.read_bytes().split(b"\n",1)[1],raw)
+        self.assertEqual(json.loads(self.request("/api/sources")[2]),dict(versions=[saved],invalid=0))
+        show = dict(version=version)
+        checked = json.loads(subprocess.check_output([BIN,"source-show",self.drafts,version]))
+        self.assertEqual(json.loads(self.request("/api/source-show",show)[2]),checked)
+        self.assertEqual(checked["entries"],["full:private.test:@cn",r"regexp:^cdn\d+\.test$"])
+        for value in ["../policy.json", version.upper(), version[:-1], "0"*64]:
+            self.assertEqual(self.request("/api/source-show",dict(version=value))[0],400)
+        original = file.read_bytes()
+        for damaged in [original.replace(b"media-1",b"media-2"),original[:-1],
+                        original.replace(b"private.test",b"changed.test")]:
+            file.write_bytes(damaged)
+            self.assertEqual(self.request("/api/source-show",show)[0],400)
+            self.assertEqual(self.request("/api/source-add",data)[0],400)
+            self.assertEqual(file.read_bytes(),damaged)
+        file.unlink()
+        file.symlink_to(self.source)
+        self.assertEqual(self.request("/api/source-show",show)[0],400)
+        self.assertEqual(json.loads(self.request("/api/sources")[2]),dict(versions=[],invalid=1))
+        self.assertEqual(self.source.read_bytes(),self.original)
+        self.assertEqual(self.editor.revision,0)
+
     def test_ptr_zone_draft(self):
         def save(rev, entries):
             return self.request("/api/save", {"revision":rev,"settings":{"records":{"ptr_nxdomain":entries}}})

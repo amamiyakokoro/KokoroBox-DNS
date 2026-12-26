@@ -182,6 +182,29 @@
           <input id="set_file" type="file" autocomplete="off">
         </div>
       </div>
+      <details id="archive">
+        <summary>本機清單版本</summary>
+        <p>保存會將原檔寫入私有工作目錄，不變更政策。請先選擇上方匯入目標。</p>
+        <div class="fields">
+          <div>
+            <label for="archive_id">版本來源代號</label>
+            <input id="archive_id" autocomplete="off" maxlength="64" placeholder="media-01">
+            <label for="archive_hash">保存版本的預期 SHA-256（選填）</label>
+            <input id="archive_hash" autocomplete="off" spellcheck="false">
+            <label for="archive_file">選檔並保存版本</label>
+            <input id="archive_file" type="file" autocomplete="off">
+          </div>
+          <div>
+            <button id="archive_list" type="button">重新讀取此目標的版本</button>
+            <label for="archive_from">原有版本（只更新區段時必選）</label>
+            <select id="archive_from" autocomplete="off"><option value=""></option></select>
+            <label for="archive_to">要使用的版本</label>
+            <select id="archive_to" autocomplete="off"><option value=""></option></select>
+            <button id="archive_preview" type="button">預覽所選版本</button>
+          </div>
+        </div>
+        <output id="archive_status" aria-live="polite"></output>
+      </details>
       <output id="set_status" aria-live="polite"></output>
       <button id="set_apply" type="button" disabled>加入表單</button>
       <button id="set_undo" type="button" hidden>復原上次清單變更</button>

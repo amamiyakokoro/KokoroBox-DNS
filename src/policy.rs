@@ -333,6 +333,14 @@ fn ordered(
     Ok(())
 }
 
+pub(crate) fn group_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 impl Policy {
     pub fn compile(&self) -> Result<Value, String> {
         if self.listen_port < 1024 {

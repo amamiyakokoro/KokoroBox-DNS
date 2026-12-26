@@ -16,6 +16,7 @@ mod query;
 mod records;
 mod resolution;
 mod sets;
+mod sources;
 mod upstream_stats;
 
 use diagnostics::Language;
@@ -42,6 +43,9 @@ kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns import-set domain_set|ip_set [SHA256] < FILE
+kokorobox-dns source-add DIR ID TARGET [SHA256] < FILE
+kokorobox-dns sources DIR
+kokorobox-dns source-show DIR VERSION
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns web POLICY.json [--web-port PORT] [--web-dir DIR] [--web-log FILE]
 kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS] [--cache-dir DIR [--cold-start]]";
@@ -58,6 +62,7 @@ query sends one real lookup to the managed DNS listener. It may contact upstream
 status shows the managed child and saved draft, or predicts a route using the startup policy.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
 --wait retries startup connection refusals and timeouts for 1 to 60 seconds.
+source-add archives a local list in a private workspace. sources lists versions. source-show verifies and prints the entries.
 import-set checks a local text list from stdin and prints JSON. No policy is changed.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
@@ -78,6 +83,7 @@ query 對受管 DNS 執行一次實際查詢，可能連到上游。
 status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
+source-add 保存清單到私有工作目錄。sources 列出版本。source-show 核對並輸出內容。
 import-set 從標準輸入核對本機清單，輸出 JSON，不變更政策。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
@@ -97,6 +103,7 @@ query 对受管 DNS 执行一次实际查询，可能连接上游。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
 --wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。
+source-add 保存列表到私有工作目录。sources 列出版本。source-show 核对并输出内容。
 import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
@@ -267,6 +274,28 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             let policy = load_policy(policy, None)?;
             policy.compile()?;
             println!("{}", doctor::probe(policy.listen_port, wait)?);
+        }
+        [cmd, dir] if cmd == "sources" => println!("{}", sources::list(Path::new(dir))?),
+        [cmd, dir, version] if cmd == "source-show" => {
+            println!("{}", sources::show(Path::new(dir), version)?)
+        }
+        [cmd, dir, id, target, rest @ ..] if cmd == "source-add" && rest.len() <= 1 => {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take((sets::MAX + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                sources::add(
+                    Path::new(dir),
+                    id,
+                    target,
+                    &bytes,
+                    rest.first().map_or("", String::as_str)
+                )?
+            );
         }
         [cmd, kind, rest @ ..] if cmd == "import-set" && rest.len() <= 1 => {
             use std::io::Read;

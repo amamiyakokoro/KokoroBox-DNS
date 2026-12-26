@@ -56,6 +56,9 @@ fn workspace(dir: &Path) -> Result<(), String> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
         Err(e) => return Err(format!("create web directory: {e}")),
     }
+    check_workspace(dir)
+}
+pub fn check_workspace(dir: &Path) -> Result<(), String> {
     let meta = dir.symlink_metadata().map_err(|e| e.to_string())?;
     // SAFETY: geteuid takes no arguments and never fails.
     if !meta.is_dir() || meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {

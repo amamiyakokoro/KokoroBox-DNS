@@ -43,7 +43,7 @@ Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](pack
 - P0 [計時回退](docs/guide.zh-Hant.md#計時回退) 已支援逐條指定 gray／fallback、調整門檻、按需啟動備援及全部 IP 比對。每個 DoH 端點可指定路徑。Web 與離線解釋已同步。[隔離測試](tests/trusted.py) 在 Rocky x86_64 GNU 開發版和 MosDNS v5.3.4 觀察兩組 DoH 與 SOCKS5，驗證 250 ms 按需回退、快速命中不查境外、混合 A／AAAA 及中斷。正式政策仍須確認雙路查詢的隱私與混合 IP 接受條件。補驗另一個端點的最終出口、長時穩定性、尖峰延遲及恢復，核對非回環客戶端與正式 AGH 快取、前端封鎖和反查。
 - P0 重驗新版 musl 成品及對應的 AGH 版本，使用代表性政策、快取和權限測試切換及回退。保留兩個現有服務，直到另行授權。
 - P1 已完成開發版[選用快取持久化](docs/guide.zh-Hant.md#開發版的快取持久化)。[隔離驗證](tests/persistence.py) 使用 Rocky Linux x86_64 GNU 開發版、獨立 MosDNS v5.3.4 與合成 DoH。UDP／TCP 及 A／AAAA 跨重啟命中，30 秒 A 記錄兩次重啟實測剩 27、25 秒。過期、DDNS、負面回覆、損毀及拒絕 IP 政策變更均重新處理。上游停止時有效項仍命中，過期和未命中皆回 SERVFAIL。已測目錄鎖、管理頁生命週期及設定不變。待驗大型快照的關機耗時、磁碟耗盡、斷電、musl 和 AGH 雙層跨重啟行為。
-- P1 已提供手動清單更新與復原。尚未保存跨工作階段的來源對應或安排自動更新。若要淘汰 AGH，再單獨驗收過濾相容性、歷史日誌、統計和客戶端服務。
+- P1 已提供手動清單更新與復原。[清單來源版本](docs/guide.zh-Hant.md#保存本機清單版本) 支援 CLI 與兩套 Web 編輯器共用私有目錄、跨工作階段取回原檔、重驗、預覽及反向更新。尚未自動追蹤哪個版本正被使用或安排自動更新。若要淘汰 AGH，再單獨驗收過濾相容性、歷史日誌、統計和客戶端服務。
 
 1. [回環測試](tests/loopback.py) 和 [代理測試](tests/proxy.py) 分別檢查本地加密入口、不可接受的上游憑證、代理斷線與錯誤路徑。macOS 的系統信任未接受測試 CA。[隔離腳本](tests/linux_arm64.sh) 在 Linux arm64 使用短效 CA 完成受信任 DoT／DoH、未知 CA、錯誤主機名、上游與代理中斷驗證，保持 TLS 驗證開啟。腳本可用 `--cached` 重用兩個指定版本的官方壓縮檔，每次核驗檔案大小及 SHA-256，測後只清理臨時副本。[離線快取測試](tests/release_cache.py) 以隔離資料驗證缺檔、符號連結、長度差一位元組及等長錯檔均遭拒絕。
 2. [進階測試](tests/advanced.py) 以真實核心的本地答案驗證客戶端，另以固定回覆檢查政策。已於隔離 Linux arm64 實測 UDP／TCP 的 Hosts 衍生 IPv4／IPv6 PTR、共用位址明列優先及未知 PTR 拒絕。[真實加密上游測試](tests/trusted.py) 另核對 A 查詢、灰名單重查、拒絕 IP、快取和 DDNS，觀察兩條路徑的名稱、TLS SNI、SOCKS5 連線與 UDP 數量。隔離 Linux 的 DoT 和 DoH 已通過直連／SOCKS5 的 AAAA、同一回覆混合位址、NXDOMAIN 與 NODATA 命中測試。透過 SOCKS5 另驗證負快取到期，需注意 [NXDOMAIN 固定 30 秒](docs/guide.zh-Hant.md#隔離-linux-上游驗證)。未驗證正式網路的快取行為。IP 所屬區域或上游速度都不能證實答案真偽。

@@ -122,6 +122,26 @@ class Native(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.f = Fixture(Path(tmp.name))
 
+    def test_source_versions_survive_sessions_without_saving_a_draft(self):
+        from hashlib import sha256
+        f=self.f
+        with f.running(standalone=True):
+            saved=f.api("source-add",dict(source="net",target="deny_ips",text="192.0.2.0/24\n",sha256=""))
+            self.assertFalse(saved["matched"])
+        data=b"198.51.100.0/24\r\n"
+        other=json.loads(subprocess.check_output([f.cli,"source-add",f.workspace,"net","deny_ips",
+                                                 sha256(data).hexdigest()],input=data))
+        with f.running():
+            self.assertCountEqual(f.api("sources")["versions"],[saved,other])
+            for row in (saved,other):
+                result=f.api("source-show",dict(version=row["version"]))
+                self.assertEqual(result["matched"],row["matched"])
+            self.assertFalse(f.api("status")["pending"])
+            self.assertEqual(f.revision,0)
+        self.assertFalse(list(f.workspace.glob("draft-*")))
+        f.workspace.chmod(0o755)
+        self.assertNotEqual(subprocess.run([f.cli,"sources",f.workspace],capture_output=True).returncode,0)
+
     def test_managed_status_and_active_prediction(self):
         from hashlib import sha256
         f = self.f

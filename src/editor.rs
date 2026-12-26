@@ -484,6 +484,26 @@ impl Editor {
                     .map_err(|_| LOG_UNAVAILABLE.to_string());
             }
         }
+        match action {
+            "/api/sources" if req == json!({}) => {
+                return crate::sources::list(&self.dir).map_err(|e| lang.message(&e))
+            }
+            "/api/source-show" if req.as_object().map(|o| o.len()) == Some(1) => {
+                return crate::sources::show(&self.dir, req["version"].as_str().ok_or(INVALID)?)
+                    .map_err(|e| lang.message(&e))
+            }
+            "/api/source-add" if req.as_object().map(|o| o.len()) == Some(4) => {
+                return crate::sources::add(
+                    &self.dir,
+                    req["source"].as_str().ok_or(INVALID)?,
+                    req["target"].as_str().ok_or(INVALID)?,
+                    req["text"].as_str().ok_or(INVALID)?.as_bytes(),
+                    req["sha256"].as_str().ok_or(INVALID)?,
+                )
+                .map_err(|e| lang.message(&e))
+            }
+            _ => (),
+        }
         if action == "/api/import-set" && req.as_object().is_some_and(|m| m.len() == 3) {
             return crate::sets::parse(
                 req["kind"].as_str().ok_or(INVALID)?,

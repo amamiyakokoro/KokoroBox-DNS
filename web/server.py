@@ -234,6 +234,16 @@ class Editor:
         return r.stdout
 
     def request(self, action, body, language="en"):
+        if action in ("/api/sources", "/api/source-add", "/api/source-show"):
+            keys = {"/api/sources": (), "/api/source-add": ("source","target","sha256"),
+                    "/api/source-show": ("version",)}[action]
+            write = action == "/api/source-add"
+            if (set(body) != set(keys).union({"text"} if write else set())
+                    or not all(isinstance(v,str) for v in body.values())
+                    or any(len(body[k]) > 64 or "\x00" in body[k] for k in keys)):
+                raise ValueError("invalid source request")
+            return json.loads(self.render(action[5:], self.workspace.absolute(), *(body[k] for k in keys),
+                              language=language, content=body["text"].encode() if write else None))
         if action == "/api/import-set":
             if (set(body) != {"kind", "text", "sha256"} or not all(isinstance(v, str) for v in body.values())
                     or body["kind"] not in ("domain_set", "ip_set") or len(body["sha256"]) > 64):

@@ -6,3 +6,5 @@ __pycache__/
 *.web/
 **/session.json
 **/draft-*/
+source-*.kbox
+.source-*.tmp

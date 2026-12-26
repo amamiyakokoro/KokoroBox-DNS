@@ -271,6 +271,44 @@ def check_sets(tab, tmp, editor):
         tab.fill("set_previous_hash",expected)
         tab.call("DOM.setFileInputFiles", nodeId=previous_field, files=[str(previous)])
 
+    # Keep independent versions outside drafts. A refresh must not pick a
+    # version implicitly, even when several versions have the same timestamp.
+    tab.click("#archive summary")
+    archive = tab.call("DOM.querySelector", nodeId=root, selector="#archive_file")["nodeId"]
+    def store_version(content, source="example-1", matched=True):
+        path.write_bytes(content)
+        tab.fill("archive_id",source)
+        tab.fill("archive_hash",hashlib.sha256(content).hexdigest() if matched else "")
+        tab.call("DOM.setFileInputFiles",nodeId=archive,files=[str(path)])
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "已保存" in tab.text("archive_status"),tab.text("archive_status")
+        return tab.js("document.getElementById('archive_to').value")
+
+    prior_id = store_version(raw)
+    incoming_id = store_version(b"archive.test\n")
+    unverified = store_version(b"archive.test\n",matched=False)
+    unrelated = store_version(b"archive.test\n","other")
+    tab.click("#archive_list")
+    tab.wait("!document.getElementById('workspace').inert")
+    tab.fill("set_mode","update")
+    tab.js("document.getElementById('set_mode').dispatchEvent(new Event('change'))")
+    tab.fill("archive_from",prior_id)
+    for value, marker in [(unrelated,"同一來源"),(unverified,"核對相符"),(incoming_id,"第 1 筆起取代 3 筆")]:
+        tab.fill("archive_to",value)
+        tab.click("#archive_preview")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert marker in tab.text("set_status"),tab.text("set_status")
+        assert tab.js("!!pendingSet") == (value==incoming_id)
+    tab.click("#set_apply")
+    assert tab.js("document.getElementById('ordered_rules').value")=="remote domain:archive.test\nlocal domain:test"
+    tab.fill("archive_from",incoming_id)
+    tab.fill("archive_to",prior_id)
+    tab.click("#archive_preview")
+    tab.wait("!document.getElementById('workspace').inert")
+    tab.click("#set_apply")
+    assert tab.js("document.getElementById('ordered_rules').value").splitlines() == entries
+    assert editor.revision==0
+    check_layout(tab)
     prefix = ["local full:keep.test"]
     baseline = "\n".join(prefix + entries)
     tab.fill("ordered_rules",baseline)
@@ -325,6 +363,7 @@ def check_sets(tab, tmp, editor):
     assert not tab.js("document.getElementById('ordered_rules').value")
     tab.click("[data-view=filters]")
     assert tab.js("!pendingSet && !lastSet && !document.getElementById('set_previous_file').value")
+    assert not tab.text("archive_status") and not tab.text("archive_to")
     print("PASS local MosDNS list update, old/new digests, ambiguous overlap, targeted undo, order and explain")
 
 
@@ -473,6 +512,14 @@ def check_csp(tab, peer, url):
 def check_origins(tab, server, origin, peer_url):
     # localhost and 127.0.0.1 are distinct sites. Two ports alone are not.
     native = not hasattr(server, "events")
+    workspace = (server if native else server.editor).workspace
+
+    def snapshot():
+        return {p.relative_to(workspace):hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None
+                for p in workspace.rglob("*")}
+    assert len(list(workspace.glob("source-*.kbox"))) == 4
+    assert len(list(workspace.glob("draft-*"))) == 1
+    before = snapshot()
     if native:
         tab.call("Network.enable")
     alias = peer_url.replace(HOST, "localhost")
@@ -516,13 +563,13 @@ def check_origins(tab, server, origin, peer_url):
         tab.go(origin.replace(HOST, "localhost") + "/")
         assert 403 in tab.statuses and not tab.js("!!document.getElementById('login')")
         tab.call("Network.disable")
-        assert server.revision == 1 and len(list(server.workspace.glob("draft-*"))) == 1
+        assert server.revision == 1 and snapshot() == before
         print("PASS native cross-origin denials, preflight, iframe, alias and unchanged draft")
         return
     start = len(server.events)
     tab.go(origin.replace(HOST, "localhost") + "/")
     assert server.events[start][:3] == ("GET", "/", 403), server.events[start:]
-    assert server.editor.revision == 1 and len(list(server.editor.workspace.iterdir())) == 1
+    assert server.editor.revision == 1 and snapshot() == before
     print("PASS same-site and cross-site POST, preflight, iframe and Host alias rejected")
 
 

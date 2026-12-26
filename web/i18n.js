@@ -2,6 +2,22 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["本機清單版本",["Local list versions","本地列表版本"]],
+  ["保存會將原檔寫入私有工作目錄，不變更政策。請先選擇上方匯入目標。",["Saving keeps the original file in the private workspace without changing policy. Select the target above first.","保存会将原文件写入私有工作目录，不更改策略。请先选择上方导入目标。"]],
+  ["版本來源代號",["List source ID","版本来源代号"]],
+  ["選檔並保存版本",["Select and archive file","选择文件并保存版本"]],
+  ["重新讀取此目標的版本",["Refresh versions for this target","重新读取此目标的版本"]],
+  ["原有版本（只更新區段時必選）",["Current version (required for in-place updates)","原有版本（仅更新区段时必选）"]],
+  ["要使用的版本",["Version to use","要使用的版本"]],
+  ["預覽所選版本",["Preview selected version","预览所选版本"]],
+  ["請選擇版本",["Select a version","请选择版本"]],
+  ["已保存 {0} · {1}",["Archived {0} · {1}","已保存 {0} · {1}"]],
+  ["目標有 {0} 個版本，工作目錄中有 {1} 個無效標頭。",["{0} versions for this target. {1} invalid headers in the workspace.","目标有 {0} 个版本，工作目录中有 {1} 个无效标头。"]],
+  ["預期摘要相符",["Expected digest matched","预期摘要相符"]],
+  ["未驗證",["Unverified","未验证"]],
+  ["請選擇同一來源及目標的版本。",["Choose versions from the same source and target.","请选择相同来源和目标的版本。"]],
+  ["有預期摘要的版本僅可換成核對相符的版本。",["A digest-checked version requires a digest-checked replacement.","有预期摘要的版本仅可换成核对相符的版本。"]],
+  ["保存版本的預期 SHA-256（選填）",["Expected SHA-256 for archive (optional)","保存版本的预期 SHA-256（选填）"]],
   ["只更新舊清單區段",["Update one list in place","只更新旧列表区段"]],
   ["先選舊檔，再選新檔。只有舊清單完整且唯一地出現在目標欄位時才會取代。",["Choose the previous file first, then the new one. The old list must occur exactly once as a contiguous block in the selected field.","先选旧文件，再选新文件。仅当旧列表完整且唯一地出现在目标字段中时才会替换。"]],
   ["舊檔預期 SHA-256（選填）",["Previous SHA-256 (optional)","旧文件预期 SHA-256（可选）"]],
