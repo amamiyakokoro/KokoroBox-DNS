@@ -2,6 +2,18 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["只更新舊清單區段",["Update one list in place","只更新旧列表区段"]],
+  ["先選舊檔，再選新檔。只有舊清單完整且唯一地出現在目標欄位時才會取代。",["Choose the previous file first, then the new one. The old list must occur exactly once as a contiguous block in the selected field.","先选旧文件，再选新文件。仅当旧列表完整且唯一地出现在目标字段中时才会替换。"]],
+  ["舊檔預期 SHA-256（選填）",["Previous SHA-256 (optional)","旧文件预期 SHA-256（可选）"]],
+  ["選取舊檔",["Previous file","选择旧文件"]],
+  ["復原上次清單變更",["Undo last list change","撤销上次列表更改"]],
+  ["請先選取舊檔。",["Select the previous file first.","请先选择旧文件。"]],
+  ["找不到完整舊清單，未取代。",["Previous list not found as one block. No changes made.","找不到完整旧列表，未替换。"]],
+  ["舊清單有多處符合，未取代。",["Multiple matches for the previous list. No changes made.","旧列表有多处匹配，未替换。"]],
+  ["舊檔 · {0}",["Previous file · {0}","旧文件 · {0}"]],
+  ["新檔 · {0}",["New file · {0}","新文件 · {0}"]],
+  ["從第 {0} 筆起取代 {1} 筆。",["Replace {1} entries starting at position {0}.","从第 {0} 条起替换 {1} 条。"]],
+  ["已復原上次清單變更，請重新檢查差異。",["List change undone. Review the changes again.","已撤销上次列表更改，请重新检查差异。"]],
   ["並行成員的轉送警告另計，最多 500 筆。批次可能成功，未見警告不能證明成功。",["Up to 500 parallel member warnings are counted separately. A batch can succeed despite errors. Silence does not prove success.","并行成员的转发警告另计，最多 500 条。批次可能成功，未见警告不能证明成功。"]],
   ["第 {0} 個成員收到 {1} 次轉送警告",["Member {0} · {1} forward warnings","第 {0} 个成员收到 {1} 次转发警告"]],
   ["記錄上游轉送",["Log upstream attempts","记录上游转发"]],

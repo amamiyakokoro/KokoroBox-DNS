@@ -261,12 +261,60 @@ def check_sets(tab, tmp, editor):
     entries = tab.js("document.getElementById('ordered_rules').value").splitlines()
     assert entries == ["remote domain:Example.test","remote full:x.test:@cn",
                        r"remote regexp:^cdn\d+\.test$","local domain:test"]
+    previous = tmp / "previous.txt"
+    previous_field = tab.call("DOM.querySelector", nodeId=root, selector="#set_previous_file")["nodeId"]
+
+    def select_previous(content, expected=""):
+        tab.fill("set_mode","update")
+        tab.js("document.getElementById('set_mode').dispatchEvent(new Event('change'))")
+        previous.write_bytes(content)
+        tab.fill("set_previous_hash",expected)
+        tab.call("DOM.setFileInputFiles", nodeId=previous_field, files=[str(previous)])
+
+    prefix = ["local full:keep.test"]
+    baseline = "\n".join(prefix + entries)
+    tab.fill("ordered_rules",baseline)
+    replacement = b"new.example\nfull:z.test:@cn"
+    digest = hashlib.sha256(replacement).hexdigest()
+    tab.fill("set_mode","update")
+    choose(replacement,digest,"先選取舊檔",False)
+    select_previous(raw,"0"*64)
+    choose(replacement,digest,"舊檔 · ",False)
+    assert "不符" in tab.text("set_status")
+    select_previous(raw.replace(b":@cn",b""))
+    choose(replacement,digest,"找不到完整",False)
+    select_previous(raw,hashlib.sha256(raw).hexdigest())
+    choose(replacement,"f"*64,"不符",False)
+    assert tab.js("document.getElementById('ordered_rules').value") == baseline
+    choose(replacement,digest,"第 2 筆起取代 3 筆",True)
+    assert tab.text("set_status").count("相符，來源真偽未驗證")==2
+    tab.click("#set_apply")
+    assert tab.js("document.getElementById('ordered_rules').value").splitlines() == prefix + [
+        "remote domain:new.example","remote full:z.test:@cn","local domain:test"]
+    assert tab.js("!document.getElementById('set_previous_file').value")
+    tab.fill("ddns_ttl","5")
+    tab.click("#set_undo")
+    assert tab.js("document.getElementById('ordered_rules').value")==baseline
+    assert tab.js("document.getElementById('ddns_ttl').value")=="5"
+    tab.fill("ddns_ttl","")
+    tab.fill("ordered_rules","remote domain:dup.test\n"*3)
+    select_previous(b"dup.test\ndup.test")
+    choose(replacement,digest,"多處符合",False)
+    tab.fill("ordered_rules","\n".join(entries))
     tab.fill("set_target", "deny_ips")
     tab.fill("set_mode", "replace")
     choose(b"192.0.2.1/24", "", "1", False)
     choose(b"192.0.2.0/24\n2001:db8::/32", "", "未驗證", True)
     tab.click("#set_apply")
     assert tab.js("document.getElementById('deny_ips').value") == "192.0.2.0/24\n2001:db8::/32"
+    select_previous(b"192.0.2.0/24")
+    choose(b"192.0.2.1", "", "第 1 筆起取代 1 筆", True)
+    assert tab.text("set_status").count("清單未驗證")==2
+    tab.click("#set_apply")
+    assert tab.js("document.getElementById('deny_ips').value")=="192.0.2.1\n2001:db8::/32"
+    tab.fill("deny_ips","192.0.2.2")
+    tab.js("document.getElementById('deny_ips').dispatchEvent(new Event('input',{bubbles:true}))")
+    assert tab.js("!lastSet && document.getElementById('set_undo').hidden")
     tab.click("#route_test summary")
     tab.fill("test_name", "cdn7.test")
     tab.click("#explain")
@@ -276,7 +324,8 @@ def check_sets(tab, tmp, editor):
     tab.click("#reset")
     assert not tab.js("document.getElementById('ordered_rules').value")
     tab.click("[data-view=filters]")
-    print("PASS local MosDNS domain/IP set preview, raw digest, order, rollback and explain")
+    assert tab.js("!pendingSet && !lastSet && !document.getElementById('set_previous_file').value")
+    print("PASS local MosDNS list update, old/new digests, ambiguous overlap, targeted undo, order and explain")
 
 
 def check_import(tab, tmp, editor):
@@ -491,7 +540,7 @@ def check_lock(tab, server, origin, peer):
         const get = id => document.getElementById(id);
         return {
             locked: get('workspace').hidden && !get('login').hidden && get('logout').hidden,
-            empty: !token && !data && recent.length === 0 && !lastImport && get('undoImport').hidden,
+            empty: !token && !data && recent.length === 0 && !lastImport && !pendingSet && !lastSet && get('set_undo').hidden && get('undoImport').hidden,
             forms: [...document.querySelectorAll('input,textarea')].every(e =>
                 e.type === 'checkbox' ? !e.checked : !e.value),
             choices: [...document.querySelectorAll('select')].every(e => !e.selectedIndex),
@@ -803,6 +852,35 @@ def exercise(tab, tmp):
         assert native.revision == 3 and native.source.read_bytes() == original
         tab.click("#logout")
         print("PASS embedded console matches Python fingerprints, isolated settings save and unlock")
+        # Reverse a previously saved update using only the two retained files.
+        login(tab, native)
+        tab.click("[data-view=routing]")
+        tab.click("#set_import summary")
+        tab.fill("set_target","group:media")
+        saved = native.policy["ordered_rules"]
+        old, new = b"group.test\r\n", b"changed.test\nfull:play.test:@cn"
+        for revision, previous, incoming in [(4,old,new),(5,new,old)]:
+            tab.fill("set_mode","update")
+            tab.js("document.getElementById('set_mode').dispatchEvent(new Event('change'))")
+            doc = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
+            for key, content in [("set_previous",previous),("set",incoming)]:
+                path = root / (key+".txt")
+                path.write_bytes(content)
+                tab.fill(key+"_hash",hashlib.sha256(content).hexdigest())
+                elem = tab.call("DOM.querySelector",nodeId=doc,selector="#"+key+"_file")["nodeId"]
+                tab.call("DOM.setFileInputFiles",nodeId=elem,files=[str(path)])
+            tab.wait("!document.getElementById('workspace').inert")
+            assert tab.js("!!pendingSet"), tab.text("set_status")
+            tab.click("#set_apply")
+            assert tab.js("!!lastSet")
+            tab.click("#save")
+            tab.wait("!document.getElementById('workspace').inert")
+            assert native.revision == revision and tab.js("!lastSet && !pendingSet")
+            expected = ["group:media domain:changed.test","group:media full:play.test:@cn"] + saved[1:]
+            assert native.policy["ordered_rules"] == (saved if revision==5 else expected)
+            assert native.source.read_bytes()==original
+        tab.click("#logout")
+        print("PASS saved group list update and reverse update preserve surrounding rules")
 
 
 if __name__ == "__main__":

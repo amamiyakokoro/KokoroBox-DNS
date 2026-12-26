@@ -177,6 +177,7 @@ function port(id) {
   return Number(raw);
 }
 function fill() {
+  forgetSet();
   el("set_hash").value = "";
   el("test_result").textContent = "";
   forgetImport();
@@ -433,6 +434,7 @@ function lock() {
   for (const field of document.querySelectorAll("select")) {
     if (field !== language) field.selectedIndex = 0;
   }
+  forgetSet();
   for (const panel of document.querySelectorAll("details")) panel.open = false;
   for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
                     "top", "test_result", "active_result", "process_status", "cache_state", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
@@ -581,12 +583,45 @@ async function importList(input, update) {
     note(t("匯入失敗，草稿未變更。"), true);
   } finally { if (session === generation) el("workspace").inert = false; }
 }
-let pendingSet;
+let pendingSet, lastSet;
+function clearPrevious() {
+  el("set_previous_file").value = el("set_previous_hash").value = "";
+  el("set_previous").hidden = el("set_mode").value !== "update";
+}
+function forgetSet() {
+  lastSet = undefined;
+  el("set_undo").hidden = true;
+  clearPrevious();
+}
+el("set_mode").onchange = el("set_target").onchange = () => {
+  discardSet();
+  clearPrevious();
+};
+el("set_undo").onclick = () => {
+  if (!lastSet || el("workspace").inert) return;
+  const {field, before, after} = lastSet;
+  discardSet();
+  forgetSet();
+  if (el(field).value !== after) return;
+  el(field).value = before;
+  note(t("已復原上次清單變更，請重新檢查差異。"));
+};
 function discardSet() {
   pendingSet = undefined;
   el("set_apply").disabled = true;
   el("set_status").textContent = "";
   el("set_file").value = "";
+}
+// Match complete lines, including the route and any literal :@ suffix.
+// Searching from both ends also detects overlapping duplicates.
+function replaceBlock(current, prior, incoming) {
+  const all = "\n" + current.join("\n") + "\n";
+  const block = "\n" + prior.join("\n") + "\n";
+  const at = all.indexOf(block);
+  if (at < 0) throw Error(t("找不到完整舊清單，未取代。"));
+  if (at !== all.lastIndexOf(block)) throw Error(t("舊清單有多處符合，未取代。"));
+  const index = all.slice(0, at).split("\n").length - 1;
+  return {index, lines:current.slice(0,index).concat(incoming, current.slice(index + prior.length))};
 }
 el("set_file").onchange = async () => {
   const file = el("set_file").files[0];
@@ -601,7 +636,7 @@ el("set_file").onchange = async () => {
   status.classList.toggle("bad", false);
   status.textContent = t("正在讀取本機清單…");
   el("workspace").inert = true;
-  try {
+  const read = async (file, sha256) => {
     if (!file.size || file.size > 3_000_000) throw Error(t("清單需為 1 至 3,000,000 位元組，未匯入。"));
     // Keep the BOM and CRLF in the UTF-8 round trip to the shared Rust parser.
     const bytes = await file.arrayBuffer();
@@ -609,16 +644,34 @@ el("set_file").onchange = async () => {
     const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
     const result = await api("import-set", {kind:ip ? "ip_set" : "domain_set", text, sha256});
     if (session !== generation) return;
-    const incoming = ip ? result.entries : result.entries.map(expr => target + " " + expr);
+    const entries = ip ? result.entries : result.entries.map(expr => target + " " + expr);
+    const digest = result.matched ? t("原始檔 SHA-256 相符，來源真偽未驗證。") : t("未提供預期 SHA-256，清單未驗證。");
+    return {entries, digest};
+  };
+  try {
+    let prior;
+    if (mode === "update") {
+      const previous = el("set_previous_file").files[0];
+      if (!previous) throw Error(t("請先選取舊檔。"));
+      try {
+        prior = await read(previous, el("set_previous_hash").value.trim());
+      } catch (e) { throw Error(t("舊檔 · {0}", e.message)); }
+      if (session !== generation) return;
+    }
+    const result = await read(file, sha256);
+    if (session !== generation) return;
+    const incoming = result.entries;
     const old = before.split("\n").map(s => s.trim()).filter(Boolean);
-    const lines = mode === "replace" ? incoming : mode === "prepend" ? incoming.concat(old) : old.concat(incoming);
+    const match = prior && replaceBlock(old, prior.entries, incoming);
+    const lines = match ? match.lines : mode === "replace" ? incoming : mode === "prepend" ? incoming.concat(old) : old.concat(incoming);
     const next = settings();
     if (ip) next.resolution = {...next.resolution, [field]:lines};
     else next.ordered_rules = lines;
     // Validate the complete result, including group references and combined limits.
     const preview = await api("preview", {revision:data.revision, settings:next});
     if (session !== generation) return;
-    const digest = result.matched ? t("原始檔 SHA-256 相符，來源真偽未驗證。") : t("未提供預期 SHA-256，清單未驗證。");
+    const digest = prior ? [t("舊檔 · {0}", prior.digest), t("新檔 · {0}", result.digest),
+      t("從第 {0} 筆起取代 {1} 筆。", match.index + 1, prior.entries.length)].join("\n") : result.digest;
     const change = preview.diff.changes.find(c => c.field === (ip ? "resolution." + field : field));
     const delta = change ? t("與已載入政策相比新增 {0}，移除 {1}。", change.added, change.removed) : t("沒有差異");
     status.textContent = [digest, t("讀取 {0} 筆，欄位原有 {1} 筆，套入後 {2} 筆。", incoming.length, old.length, lines.length),
@@ -638,6 +691,11 @@ el("set_apply").onclick = () => {
   const change = pendingSet;
   discardSet();
   if (!change || change.before !== el(change.field).value) return;
+  if (change.before !== change.after) {
+    lastSet = change;
+    el("set_undo").hidden = false;
+  }
+  clearPrevious();
   el(change.field).value = change.after;
   el("set_hash").value = "";
   note(t("已更新草稿中的來源，請檢查差異。"));
@@ -706,6 +764,7 @@ el("workspace").oninput = e => {
     return;
   }
   if (e.target.id !== "set_file" && pendingSet) discardSet();
+  if (lastSet && e.target.id === lastSet.field) forgetSet();
   el("test_result").textContent = "";
   if (["test_name", "test_qtype"].includes(e.target.id)) {
     el("active_result").textContent = "";
@@ -787,6 +846,7 @@ for (const action of ["preview", "save"]) {
       if (result.folder) {
         forgetImport();
         discardSet();
+        forgetSet();
         data.settings = next;
         for (const k of ["local","remote"]) el(k + "Name").textContent = next[k].server_name;
         clearPlan();

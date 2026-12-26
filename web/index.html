@@ -166,7 +166,14 @@
             </optgroup>
           </select>
           <label for="set_mode">加入位置</label>
-          <select id="set_mode" autocomplete="off"><option value="append">附加至末尾</option><option value="prepend">插入最前方</option><option value="replace">取代整個目標欄位</option></select>
+          <select id="set_mode" autocomplete="off"><option value="append">附加至末尾</option><option value="prepend">插入最前方</option><option value="update">只更新舊清單區段</option><option value="replace">取代整個目標欄位</option></select>
+          <div id="set_previous" hidden>
+            <p>先選舊檔，再選新檔。只有舊清單完整且唯一地出現在目標欄位時才會取代。</p>
+            <label for="set_previous_hash">舊檔預期 SHA-256（選填）</label>
+            <input id="set_previous_hash" autocomplete="off" spellcheck="false">
+            <label for="set_previous_file">選取舊檔</label>
+            <input id="set_previous_file" type="file" autocomplete="off">
+          </div>
         </div>
         <div>
           <label for="set_hash">預期 SHA-256（選填）</label>
@@ -177,6 +184,7 @@
       </div>
       <output id="set_status" aria-live="polite"></output>
       <button id="set_apply" type="button" disabled>加入表單</button>
+      <button id="set_undo" type="button" hidden>復原上次清單變更</button>
     </details>
     <label for="ordered_rules">優先規則</label>
     <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
