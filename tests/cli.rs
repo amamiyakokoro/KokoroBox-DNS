@@ -91,3 +91,59 @@ fn explanation_is_offline_and_never_echoes_status_or_query() {
         .unwrap();
     assert!(!out.status.success() && out.stdout.is_empty());
 }
+
+#[test]
+fn language_changes_messages_only() {
+    let policy = "examples/policy.json";
+    let path = std::env::temp_dir().join(format!("kokorobox-lang-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let file = path.join("policy.json");
+    let mut reference = None;
+    for (locale, ok, invalid, proxy) in [
+        ("en", "offline", "invalid query name", "loopback"),
+        ("zh-Hant", "離線", "查詢名稱無效", "回環"),
+        ("zh-Hans", "离线", "查询名称无效", "回环"),
+    ] {
+        let run = |args: &[&str]| cli().args(["--lang", locale]).args(args).output().unwrap();
+        let config = path.join(format!("{locale}.json"));
+        let dest = config.to_str().unwrap();
+        let out = run(&["render", policy, dest, "--proxy", "off"]);
+        assert!(out.status.success() && out.stdout.is_empty());
+        let out = run(&["check", policy, dest, "--proxy", "off"]);
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(ok));
+        let out = run(&["explain", policy, "example.org", "AAAA", "--proxy", "off"]);
+        assert!(out.status.success() && out.stderr.is_empty());
+        let bytes = (std::fs::read(config).unwrap(), out.stdout);
+        assert_eq!(&bytes, reference.get_or_insert_with(|| bytes.clone()));
+        for (args, expected) in [
+            (vec!["explain", policy, "private..invalid", "A"], invalid),
+            (vec!["check", policy, "--proxy", "invalid"], proxy),
+        ] {
+            let out = run(&args);
+            assert!(!out.status.success() && out.stdout.is_empty());
+            let msg = String::from_utf8(out.stderr).unwrap();
+            assert!(msg.contains(expected) && !msg.contains("private"));
+        }
+        let mut value: Value = serde_json::from_slice(&std::fs::read(policy).unwrap()).unwrap();
+        value["filter"] = serde_json::json!({"enabled":true,"rules":["! note","||private.test"],"response":"refused"});
+        std::fs::write(&file, value.to_string()).unwrap();
+        let out = run(&["check", file.to_str().unwrap()]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            !out.status.success() && err.contains('2') && !err.contains("private"),
+            "{err}"
+        );
+    }
+    let bad = cli()
+        .args([
+            "--lang",
+            "untrusted",
+            "render",
+            policy,
+            path.join("bad.json").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success() && !path.join("bad.json").exists());
+    std::fs::remove_dir_all(path).unwrap();
+}

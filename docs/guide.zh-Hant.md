@@ -36,7 +36,7 @@ mkdir -m 700 runtime
 "$bin" check examples/policy.json runtime/example.json
 ```
 
-`--help` 和 `-h` 可指定英文 `en`（預設）、繁體中文 `zh-Hant`、簡體中文 `zh-Hans`，例如 `kokorobox-dns -h zh-Hant`。只切換當次命令說明，不讀寫系統語言偏好。參數、JSON 欄位與錯誤訊息不隨語言改變。Web 介面仍為繁體中文。
+`--help` 和 `-h` 可指定英文 `en`（預設）、繁體中文 `zh-Hant`、簡體中文 `zh-Hans`，例如 `kokorobox-dns -h zh-Hant`。在命令前加上 `--lang zh-Hant` 或 `--lang zh-Hans` 可切換當次的說明、check 結果及應用程式診斷，例如 `kokorobox-dns --lang zh-Hant check examples/policy.json`。預設英文，保留 `--help 語言` 語法。系統與外部核心的原始錯誤可能仍為英文。語言不改變設定內容、JSON 輸出、代理選擇或系統偏好。Web 介面仍為繁體中文。
 
 [政策範例](../examples/policy.json) 使用保留的示例網域和文件用 IP，僅供產生及檢查設定。沒有指定真實解析供應商。不要直接拿範例連線。先在私有目錄準備自己的 `runtime/policy.json`。
 

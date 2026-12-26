@@ -1,0 +1,249 @@
+//! Keep machine output and the default English diagnostics stable. Localize
+//! only application messages, never substitute text inside user input.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Language {
+    En,
+    Hant,
+    Hans,
+}
+
+impl Language {
+    pub fn parse(tag: &str) -> Result<Self, &'static str> {
+        match tag.to_ascii_lowercase().as_str() {
+            "en" => Ok(Self::En),
+            "zh-hant" => Ok(Self::Hant),
+            "zh-hans" => Ok(Self::Hans),
+            _ => Err("expected help language en, zh-Hant or zh-Hans"),
+        }
+    }
+
+    fn pick(self, hant: &'static str, hans: &'static str) -> &'static str {
+        if self == Self::Hans {
+            hans
+        } else {
+            hant
+        }
+    }
+
+    fn phrase(self, key: &str) -> Option<&'static str> {
+        let (hant, hans) = match key {
+            "OK: policy (offline)" => ("政策檢查通過（離線）", "策略检查通过（离线）"),
+            "OK: policy and generated config match (offline)" => (
+                "政策與產生的設定相符（離線）",
+                "策略与生成的配置一致（离线）",
+            ),
+            "expected help language en, zh-Hant or zh-Hans" => (
+                "請指定 en、zh-Hant 或 zh-Hans",
+                "请指定 en、zh-Hant 或 zh-Hans",
+            ),
+            "read policy" => ("無法讀取政策", "无法读取策略"),
+            "inspect config" => ("無法檢查設定檔", "无法检查配置文件"),
+            "read config" => ("無法讀取設定檔", "无法读取配置文件"),
+            "create config" => ("無法建立設定檔", "无法创建配置文件"),
+            "write config" => ("無法寫入設定檔", "无法写入配置文件"),
+            "exec MosDNS" => ("無法啟動 MosDNS", "无法启动 MosDNS"),
+            "MosDNS configuration filename must end in .json" => (
+                "MosDNS 設定檔名須以 .json 結尾",
+                "MosDNS 配置文件名须以 .json 结尾",
+            ),
+            "expected an existing regular config file (no symlinks)" => (
+                "設定檔須為現有的一般檔案，不可使用符號連結",
+                "配置文件须为现有的普通文件，不可使用符号链接",
+            ),
+            "config must not be writable by group or others" => (
+                "群組和其他人不可有設定檔寫入權限",
+                "用户组和其他人不可有配置文件写入权限",
+            ),
+            "config differs from policy output; render a fresh file" => (
+                "設定與政策不符，請用 render 建立新檔",
+                "配置与策略不符，请用 render 创建新文件",
+            ),
+            "supply an absolute path to a trusted MosDNS v5 executable" => (
+                "請提供受信任 MosDNS v5 執行檔的絕對路徑",
+                "请提供受信任 MosDNS v5 可执行文件的绝对路径",
+            ),
+            "cannot load policy, run check" => {
+                ("無法載入政策，請執行 check", "无法加载策略，请执行 check")
+            }
+            "invalid policy, run check" => ("政策無效，請執行 check", "策略无效，请执行 check"),
+            "invalid query name" => ("查詢名稱無效", "查询名称无效"),
+            "expected A, AAAA, CNAME, PTR, MX, TXT, HTTPS or 1..65535" => (
+                "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、HTTPS 或 1..65535",
+                "查询类型须为 A、AAAA、CNAME、PTR、MX、TXT、HTTPS 或 1..65535",
+            ),
+            "missing plugins" => ("缺少外掛清單", "缺少插件清单"),
+            "missing tag" => ("缺少外掛標籤", "缺少插件标签"),
+            "unsupported compiled policy" => ("不支援此政策的編譯結果", "不支持此策略的编译结果"),
+            "expected an unprivileged DNS port" => {
+                ("DNS 連接埠須為 1024..65535", "DNS 端口须为 1024..65535")
+            }
+            "invalid reply" => ("回覆無效", "响应无效"),
+            "CLI status too large" => ("CLI 狀態資料過大", "CLI 状态数据过大"),
+            "expected ordinary-user kokorobox status --json on stdin" => (
+                "請從標準輸入提供一般使用者的 kokorobox status --json",
+                "请从标准输入提供普通用户的 kokorobox status --json",
+            ),
+            "no verified running CLI listener" => {
+                ("無法確認 CLI 代理正在監聽", "无法确认 CLI 代理正在监听")
+            }
+            "MosDNS v5.3.4 does not support SOCKS5 authentication" => (
+                "MosDNS v5.3.4 不支援 SOCKS5 認證",
+                "MosDNS v5.3.4 不支持 SOCKS5 认证",
+            ),
+            "invalid mixed port" => ("混合代理連接埠無效", "混合代理端口无效"),
+            "pipe kokorobox status --json into --proxy on" => (
+                "請將 kokorobox status --json 的輸出傳給 --proxy on",
+                "请将 kokorobox status --json 的输出传给 --proxy on",
+            ),
+            "expected --proxy on, off or loopback IP:port" => (
+                "--proxy 須為 on、off 或回環 IP:連接埠",
+                "--proxy 须为 on、off 或回环 IP:端口",
+            ),
+            "listen_port must be 1024..65535" => (
+                "listen_port 須為 1024..65535",
+                "listen_port 须为 1024..65535",
+            ),
+            "socks5 must use a distinct loopback port >= 1024" => (
+                "socks5 須使用不衝突的回環連接埠，最小為 1024",
+                "socks5 须使用不冲突的回环端口，最小为 1024",
+            ),
+            "invalid, reserved or duplicate suffix" => {
+                ("網域後綴無效、保留或重複", "域名后缀无效、保留或重复")
+            }
+            "expected a DNS hostname for TLS verification" => (
+                "請指定用於 TLS 驗證的 DNS 主機名稱",
+                "请指定用于 TLS 验证的 DNS 主机名",
+            ),
+            "invalid or conflicting dial address" => ("連線位址無效或衝突", "连接地址无效或冲突"),
+            "expected a nonempty regular file with safe permissions" => (
+                "請提供權限安全且非空的一般檔案",
+                "请提供权限安全且非空的普通文件",
+            ),
+            "client_tls requires distinct absolute cert and key paths" => (
+                "client_tls 的 cert 與 key 須為不同的絕對路徑",
+                "client_tls 的 cert 与 key 须为不同的绝对路径",
+            ),
+            "client_tls requires at least one listener" => (
+                "client_tls 至少須啟用一個監聽埠",
+                "client_tls 至少须启用一个监听端口",
+            ),
+            "DoH and DoT cannot share a TCP port" => (
+                "DoH 與 DoT 不可共用 TCP 連接埠",
+                "DoH 和 DoT 不可共用 TCP 端口",
+            ),
+            "invalid or conflicting port" => ("連接埠無效或衝突", "端口无效或冲突"),
+            "cache_entries exceeds 1000000 per route" => (
+                "每條路徑的 cache_entries 不得超過 1000000",
+                "每条路径的 cache_entries 不得超过 1000000",
+            ),
+            "DDNS requires valid domain suffixes and ddns_ttl in 1..3600" => (
+                "DDNS 須指定有效網域後綴和 1..3600 的 ddns_ttl",
+                "DDNS 须指定有效域名后缀和 1..3600 的 ddns_ttl",
+            ),
+            "local_ips and remote_ips require explicit gray_domains" => (
+                "使用 local_ips 或 remote_ips 須指定 gray_domains",
+                "使用 local_ips 或 remote_ips 须指定 gray_domains",
+            ),
+            "gray_domains requires local_ips" => (
+                "使用 gray_domains 須指定 local_ips",
+                "使用 gray_domains 须指定 local_ips",
+            ),
+            "gray local_ips cannot cover all addresses" => (
+                "灰名單 local_ips 不可涵蓋所有位址",
+                "灰名单 local_ips 不可覆盖所有地址",
+            ),
+            "invalid IP address" => ("IP 位址無效", "IP 地址无效"),
+            "use IPv4 notation for mapped addresses" => {
+                ("映射位址請使用 IPv4 格式", "映射地址请使用 IPv4 格式")
+            }
+            "invalid prefix length" => ("前綴長度無效", "前缀长度无效"),
+            "CIDR has host bits set" => ("CIDR 的主機位元須為零", "CIDR 的主机位须为零"),
+            "missing ^" => ("缺少結尾的 ^", "缺少结尾的 ^"),
+            "missing hostname" => ("缺少主機名稱", "缺少主机名"),
+            "expected one hostname" => ("請填寫單一主機名稱", "请填写单个主机名"),
+            "unsupported DNS filter syntax or invalid domain" => (
+                "不支援的 DNS 過濾語法或無效網域",
+                "不支持的 DNS 过滤语法或无效域名",
+            ),
+            "unexpected newline" => ("不可包含換行字元", "不可包含换行符"),
+            "invalid or reserved host name" => ("主機名稱無效或已保留", "主机名无效或已保留"),
+            "expected a unicast address" => ("請提供單播位址", "请提供单播地址"),
+            "expected one record" => ("每行須填寫一筆記錄", "每行须填写一条记录"),
+            "expected IP and hostname" => ("請填寫 IP 和主機名稱", "请填写 IP 和主机名"),
+            "duplicate reverse address" => ("反查位址重複", "反查地址重复"),
+            "duplicate host" => ("主機名稱重複", "主机名重复"),
+            "expected source and destination" => ("請填寫來源與目標", "请填写来源和目标"),
+            "private alias requires a static destination" => {
+                ("私有別名的目標須有固定解析", "私有别名的目标须有固定解析")
+            }
+            "duplicate source" => ("來源重複", "来源重复"),
+            "redirect chains and cycles are not supported" => {
+                ("不支援連續或循環重新導向", "不支持连续或循环重定向")
+            }
+            _ => return None,
+        };
+        Some(self.pick(hant, hans))
+    }
+
+    pub fn message(self, message: &str) -> String {
+        if self == Self::En || message.starts_with("kokorobox-dns ") {
+            return message.into();
+        }
+        if let Some(text) = self.phrase(message) {
+            return text.into();
+        }
+        // These two diagnostics can contain private field values or domains.
+        if message.starts_with("policy: ") {
+            return self
+                .pick("政策欄位或 JSON 格式不正確", "策略字段或 JSON 格式不正确")
+                .into();
+        }
+        if message.starts_with("overlapping suffixes: ") {
+            return self
+                .pick(
+                    "網域後綴重疊，請檢查分流與私有網域",
+                    "域名后缀重叠，请检查分流与私有域名",
+                )
+                .into();
+        }
+        // Retain indices in nested validations and system details on I/O errors.
+        if let Some((key, detail)) = message.split_once(": ") {
+            if let Some(label) = self.phrase(key) {
+                return format!("{label}（{detail}）");
+            }
+            if let Some((location, reason)) = message.rsplit_once(": ") {
+                if let Some(text) = self.phrase(reason) {
+                    if let Some(line) = location.strip_prefix("filter line ") {
+                        let label = self.pick("過濾規則", "过滤规则");
+                        return format!("{label} #{line}  {text}");
+                    }
+                    return format!("{location}  {text}");
+                }
+            }
+        }
+        let label = self.pick("操作失敗", "操作失败");
+        format!("{label}（{message}）")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Language::*;
+    #[test]
+    fn nested_context_and_private_values() {
+        let error = "deny_ips: IP list[2]: invalid prefix length";
+        assert_eq!(En.message(error), error);
+        assert_eq!(Hant.message(error), "deny_ips: IP list[2]  前綴長度無效");
+        assert!(Hans
+            .message("client_tls.key: expected a nonempty regular file with safe permissions")
+            .contains("权限"));
+        for lang in [Hant, Hans] {
+            for e in [
+                "policy: unknown field private",
+                "overlapping suffixes: private.test and test",
+            ] {
+                assert!(!lang.message(e).contains("private"));
+            }
+        }
+    }
+}
