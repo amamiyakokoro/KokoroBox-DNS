@@ -17,6 +17,7 @@ textarea+label,h2{margin-top:24px}label,h2{font-size:15px;font-weight:640}
 :focus-visible{outline:3px solid #a5baff;outline-offset:2px}
 section{padding:26px 0}h1{font-size:29px;letter-spacing:-.035em;margin-bottom:24px}
 .row{justify-content:space-between}.row h1{margin:0}section>.row{margin-bottom:24px}
+#route_test button{margin:12px 0}#test_result{white-space:pre-line;line-height:1.65}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 34px}.fields textarea,.fields input{min-width:0}
 .columns{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(230px,1fr);gap:46px}
 aside{padding-left:30px;border-left:1px solid var(--line)}aside .switch{margin:25px 0}

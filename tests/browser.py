@@ -198,6 +198,15 @@ def check_languages(tab, editor, tmp):
         assert label[lang] in tab.text("notice") and "nas.home.arpa" not in tab.text("notice")
         tab.click("[data-view=routing]")
         tab.fill("listen_port", "21553")
+        tab.click("#route_test summary")
+        tab.fill("test_name", "nas.home.arpa")
+        tab.fill("test_qtype", "AAAA")
+        tab.click("#explain")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert {"en":"Static hosts","zh-Hans":"固定解析","zh-Hant":"固定解析"}[lang] in tab.text("test_result")
+        assert "nas.home.arpa" not in tab.text("test_result")
+        tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
+        assert not tab.text("test_result")
         tab.fill("local_transport", "dot")
         tab.fill("remote_dial_ip", "192.0.2.123")
         tab.fill("local_port", "8853")
@@ -440,7 +449,7 @@ def check_lock(tab, server, origin, peer):
             panels: get('comparison').hidden && !document.querySelector('details[open]'),
             logs: get('report').hidden && !get('rows').children.length && !get('stats').textContent,
             info: get('endpoint').textContent === '本機管理' && get('version').textContent === '政策草稿'
-                && ['before','after','hashes','notice','localName','remoteName','importStatus']
+                && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result']
                 .every(id => !get(id).textContent),
             storage: !localStorage.length && !sessionStorage.length && !document.cookie
         };
@@ -570,6 +579,15 @@ def exercise(tab, tmp):
         tab.fill("remote_secondary_dial_ip", "198.51.100.21")
         tab.fill("remote_secondary_port", "443")
         tab.fill("remote_secondary_doh_path", "/group/two")
+        tab.click("#route_test summary")
+        tab.fill("test_name", "stream.example")
+        tab.click("#explain")
+        tab.wait("!document.getElementById('workspace').inert")
+        route = tab.text("test_result")
+        for value in ("計時回退", "第 6 行", "250 ms", "本地失敗或超過門檻", "SOCKS5", "DoH", "DoT"):
+            assert value in route, route
+        assert "stream.example" not in route and "group/two" not in route
+        assert native.revision == 1
         tab.click("#preview")
         tab.wait("document.getElementById('notice').textContent.includes('優先規則')")
         assert "境外第二上游" in tab.text("notice")

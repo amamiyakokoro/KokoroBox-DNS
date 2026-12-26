@@ -292,6 +292,37 @@ class Native(unittest.TestCase):
             self.assertEqual(f.policy["remote_path"],"direct")
             self.assertNotEqual(json.loads(f.source.read_bytes())["remote_path"],"direct")
 
+    def test_unsaved_route_preview_matches_python_without_writes(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        settings = {"ordered_rules":["gray keyword:cdn","fallback domain:example"],
+                    "resolution":{"local_ips":["192.0.2.0/24"],"fallback_always_standby":False,
+                                  "fallback_require_all":True,"fallback_threshold_ms":220},
+                    "filter":{"enabled":True,"rules":["ads.example"]}}
+        with f.running():
+            for name, kind, expected in [("ads.example","A","blocked"),
+                                         ("cdn.example","AAAA","gray"),
+                                         ("api.example","HTTPS","fallback"),
+                                         ("unknown.home.arpa","A","refused")]:
+                body = dict(revision=0, settings=settings, name=name, qtype=kind)
+                result = f.api("explain",body)
+                self.assertEqual(result, reference.request("/api/explain", body))
+                self.assertEqual(result["route"], expected)
+                self.assertNotIn(name, json.dumps(result))
+                if expected == "fallback":
+                    self.assertEqual(result["lookup"]["fallback"]["threshold_ms"],220)
+            for change in ({"name":"bad name"},{"qtype":"bogus"},{"revision":1},
+                           {"qtype":28},{"extra":True},{"settings":{"resolution":{"fallback_threshold_ms":0}}}):
+                with self.assertRaises(ValueError):
+                    reference.request("/api/explain", {**body, **change})
+                self.assertEqual(f.request("/api/explain", {**body, **change})[0],400)
+            self.assertEqual(f.revision,0)
+            self.assertEqual(reference.revision,0)
+            self.assertFalse(list(reference.workspace.iterdir()))
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+            self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_python_and_rust_policy_round_trip(self):
         f = self.f
         original = f.source.read_bytes(),f.config.read_bytes()

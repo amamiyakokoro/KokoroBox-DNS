@@ -3,6 +3,7 @@ const el = id => document.getElementById(id);
 let token = "", data, recent = [], generation = 0;
 const note = (text, error = false) => {
   el("comparison").hidden = true;
+  el("test_result").textContent = "";
   el("notice").textContent = text;
   el("notice").classList.toggle("bad", error);
 };
@@ -46,6 +47,7 @@ function port(id) {
   return Number(raw);
 }
 function fill() {
+  el("test_result").textContent = "";
   forgetImport();
   const v = data.settings, f = v.filter || {};
   el("endpoint").textContent = "127.0.0.1:" + data.port;
@@ -184,7 +186,7 @@ function lock() {
   }
   for (const panel of document.querySelectorAll("details")) panel.open = false;
   for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
-                    "top", "notice", "hashes", "before", "after"]) el(id).textContent = "";
+                    "top", "test_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
   el("endpoint").textContent = t("本機管理");
   el("version").textContent = t("政策草稿");
   document.querySelectorAll("nav button")[0].onclick();
@@ -329,7 +331,58 @@ async function importList(input, update) {
   } finally { if (session === generation) el("workspace").inert = false; }
 }
 el("reset").onclick = () => { fill(); note(t("已還原至{0}。", el("version").textContent)); };
+function describeRoute(result) {
+  const routes = {gray:"灰名單", local:"本地上游", remote:"境外上游", fallback:"計時回退",
+    blocked:"已封鎖", loopback:"本機回環", static:"固定解析", static_ptr:"反向解析",
+    refused:"REFUSED", nxdomain:"NXDOMAIN"};
+  const reasons = {suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
+    qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
+    hosts:"Hosts", localhost:"localhost"};
+  const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
+  const lines = [t(routes[result.route] || result.route) + " · " + why];
+  if (result.redirected) lines.push(t("已套用重新導向"));
+  if (result.filter_exception) lines.push(t("已套用過濾例外"));
+  if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
+  const lookup = result.lookup;
+  if (lookup) {
+    const endpoint = s => ({doh:"DoH", dot:"DoT"}[s.transport] + " / " + (s.path === "socks5" ? "SOCKS5" : t("直連")));
+    const when = {cache_miss:"快取未命中", always_standby:"同步查詢境外備援",
+      primary_failed_or_threshold:"本地失敗或超過門檻", local_answer_rejected:"本地答案未通過"};
+    for (const step of lookup.upstreams) {
+      const trigger = when[step.when];
+      const paths = (step.parallel || [step]).map(endpoint).join(" + ");
+      lines.push(t(routes[step.route]) + " · " + paths + (trigger ? " · " + t(trigger) : ""));
+    }
+    if (lookup.fallback) {
+      const fb = lookup.fallback;
+      lines.push(fb.threshold_ms + " ms · " + t(fb.primary_match === "all_local_ips" ? "要求全部 IP 符合本地清單" : "任一 IP 命中即可"));
+    }
+    if (lookup.ddns_ttl) lines.push(t("動態 DNS TTL") + " ≤ " + lookup.ddns_ttl + " s");
+    if (lookup.deny_ip_check) lines.push(t("檢查拒絕 IP"));
+  }
+  return lines.join("\n");
+}
+el("explain").onclick = async () => {
+  const session = generation, output = el("test_result");
+  el("workspace").inert = true;
+  output.classList.toggle("bad", false);
+  output.textContent = t("正在離線檢查草稿…");
+  try {
+    const result = await api("explain", {revision:data.revision, settings:settings(),
+      name:el("test_name").value.trim(), qtype:el("test_qtype").value});
+    if (session === generation) output.textContent = describeRoute(result);
+  } catch (e) {
+    if (session === generation) {
+      output.classList.toggle("bad", true);
+      output.textContent = e.message;
+    }
+  } finally {
+    if (session === generation) el("workspace").inert = false;
+  }
+};
 el("workspace").oninput = e => {
+  el("test_result").textContent = "";
+  if (["test_name", "test_qtype"].includes(e.target.id)) return;
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));
 };
 const labels = {

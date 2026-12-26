@@ -200,6 +200,7 @@ class Editor:
             if message.startswith("overlapping suffixes:"):
                 raise ValueError("網域後綴重疊，請檢查分流與私有網域")
             raise ValueError(message)
+        return r.stdout
 
     def request(self, action, body, language="en"):
         if action in ("/api/logs", "/api/state") and body:
@@ -215,7 +216,12 @@ class Editor:
                 return dict(settings=view, revision=self.revision, logs=bool(self.log),
                             port=self.initial_port,
                             servers=[self.policy[k]["server_name"] for k in ("local", "remote")])
-            if action not in ("/api/save", "/api/preview") or set(body) != {"revision", "settings"}:
+            fields = {"revision", "settings"}
+            if action == "/api/explain":
+                fields.update(("name", "qtype"))
+                if not all(isinstance(body.get(k), str) and len(body[k]) <= 254 for k in ("name", "qtype")):
+                    raise ValueError("invalid query")
+            if action not in ("/api/save", "/api/preview", "/api/explain") or set(body) != fields:
                 raise ValueError("invalid request")
             if type(body["revision"]) is not int or body["revision"] != self.revision:
                 raise ValueError("版本已變更，請重新載入")
@@ -255,6 +261,9 @@ class Editor:
                 with policy.open("xb") as f:
                     f.write(payload)
                 policy.chmod(0o600)
+                if action == "/api/explain":
+                    return json.loads(self.render("explain", policy.absolute(), body["name"],
+                                                  body["qtype"], language=language))
                 self.render("render", policy.absolute(), config.absolute(), language=language)
                 self.render("check", policy.absolute(), config.absolute(), language=language)
                 plugins = json.loads(config.read_bytes())["plugins"]

@@ -156,6 +156,14 @@ mkdir -m 700 runtime
 
 原有簡單欄位中的本地、境外、灰名單、私有區及保留後綴之間不允許重複或父子重疊。例如已有 `cn` 時，不能再加入 `example.cn`。未指定進階欄位的政策沿用原行為。
 
+### 試算草稿分流
+
+在 Web「分流與代理」展開「試算草稿分流」，填入名稱、選擇記錄類型後按「試算」。使用目前整份表單，包含尚未儲存的優先規則、Hosts、過濾、上游和代理變更。試算不增加草稿版本，也不送出 DNS 查詢。修改表單後請重新試算。
+
+以上方範例測試 `private.example`、`cdn.example`、`video.example` 的 A 記錄，依序預期命中第 1、2、3 條規則。若同時出現靜態或過濾規則，請先確認這些較早命中的條件。計時回退會顯示門檻及混合答案條件。上游列出可能使用的傳輸和觸發條件，無法據此判定實際出口、延遲或快取命中。
+
+內建管理頁在記憶體執行。舊 Python 編輯器需要搭配支援該政策的 CLI，會暫存候選政策，透過命令列呼叫 `explain` 後清理。查詢名稱可能短暫出現在本機程序參數中。
+
 ### 離線解釋查詢政策
 
 ```sh
@@ -169,6 +177,7 @@ bin=./target/debug/kokorobox-dns
 [explain](../src/explain.rs) 先編譯政策，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用政策的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、HTTPS 或 1–65535 的十進位編號。
 
 - JSON 固定標示 `mode: offline`。`route` 和 `reason` 分別指出處理路徑及原因，另列 `redirected`、`filter_exception` 和明確拒絕時的 `rcode`。靜態路徑不保證該記錄類型有答案。
+- 計時回退的 `lookup.fallback` 包含 `threshold_ms`、`always_standby` 和 `primary_match`。境外備援的 `when` 為 `always_standby` 或 `primary_failed_or_threshold`。
 - 需轉送時，`lookup` 列出快取資格、DDNS TTL 上限、拒絕 IP 檢查及可能上游的協定和代理方式。灰名單 A／AAAA 的第二條 `local_answer_rejected` 表示本地回覆未通過接受條件才重查，本地連線失敗仍會失敗。其他灰名單類型直接使用境外路徑。
 - 不查 DNS、不讀取 TLS 檔案、不測試連線或快取，也看不到 AGH 前端。請另以 `check` 檢查政策和設定。預測結果不能當成遷移樣本中的實測 `route`。輸出省略查詢名稱、上游及代理位址，但命令列參數可能出現在 shell 歷史或程序清單。
 

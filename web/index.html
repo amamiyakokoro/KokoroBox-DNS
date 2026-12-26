@@ -82,6 +82,25 @@
   </section>
   <section id="routing" hidden>
     <h1>分流與代理</h1>
+    <details id="route_test">
+      <summary>試算草稿分流</summary>
+      <p>使用目前表單，包含未儲存的變更。只預測規則與可能路徑，不會送出 DNS 查詢。</p>
+      <div class="fields">
+        <div>
+          <label for="test_name">查詢名稱</label>
+          <input id="test_name" autocomplete="off" spellcheck="false" placeholder="www.example.org">
+        </div>
+        <div>
+          <label for="test_qtype">記錄類型</label>
+          <select id="test_qtype" autocomplete="off">
+            <option>A</option><option>AAAA</option><option>HTTPS</option><option>PTR</option>
+            <option>CNAME</option><option>MX</option><option>TXT</option>
+          </select>
+        </div>
+      </div>
+      <button type="button" id="explain">試算</button>
+      <output id="test_result" aria-live="polite"></output>
+    </details>
     <label for="ordered_rules">優先規則</label>
     <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
     <p>支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。</p>

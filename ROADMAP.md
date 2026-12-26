@@ -10,6 +10,17 @@
 | 4 · AGH 並存與遷移 | [Web 介面](web/index.html) 編輯過濾、分流、紀錄和解析政策，提供選用的短期查詢統計。[隔離 AGH 串接驗證](docs/guide.zh-Hant.md#隔離-agh-串接驗證) 已通過。 | P0 隔離前端快取、DDNS 及中斷測試已通過。雙層快取已用合成資料驗證。仍需另驗兩台 Linux 的實際政策及代理出口。保留 AGH 的每客戶端規則、動態反查、完整過濾語法與長期統計。 |
 | 5 · 後續管理 | [命令入口](src/main.rs) 提供 check、render、run、doctor 與 [explain 離線政策解釋](docs/guide.zh-Hant.md#離線解釋查詢政策)。提供[離線查詢指標](docs/guide.zh-Hant.md#離線查詢指標)，只輸出固定分類的計數及讀取狀態。 [CLI 測試](tests/cli.rs) 涵蓋英文、繁中和簡中說明與離線代理覆寫。 | P2 [CLI 診斷](src/diagnostics.rs) 和 [Web 管理](web/i18n.js) 已支援英文、繁中和簡中。系統和外部核心的原始錯誤可能仍為英文。已提供 [systemd 範本](packaging/systemd/kokorobox-dns@.service) 及[版本切換說明](docs/guide.zh-Hant.md#linux-服務託管範本)。仍需驗證實際託管和規劃高可用性。 |
 
+## MosDNS 管理範圍
+
+目前由 KokoroBox 編譯政策、監督自己的核心程序，並在 Web 編輯和[試算未儲存的分流](docs/guide.zh-Hant.md#試算草稿分流)。試算共用 CLI 的離線規則判斷，涵蓋轉址、例外、命中順序和可能的上游。管理頁可預覽和儲存草稿，未提供自動套用。既有 MosDNS YAML、任意外掛和外部核心程序尚無法直接接管。
+
+| 優先順序 | 主要缺口 | 驗收方向 |
+|---|---|---|
+| P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | 上游群組仍限本地與境外各兩個端點 | 可命名群組、依規則選擇群組、設定並行數和備援次序。保留現有雙組政策相容性。 |
+| P1 | 既有 MosDNS 清單與規則遷移 | 匯入本機 domain_set／ip_set，預覽差異和未支援項目，保留標記及原始規則順序。 |
+| P1 | 服務運行狀態與調整 | 區分運行中政策及草稿，查詢命中統計、快取清除、明確套用與回退。現有 Web 尚不能管理 TLS 憑證或快取持久化目錄。 |
+
 ## 驗證及遷移關卡
 
 開發版已加入 [DoH IP 身分與明確選用的區網 SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理)，未包含在 0.1.1 發行檔。[政策測試](src/policy_tests.rs) 覆蓋位址範圍、埠衝突與 TLS 設定。[測試上游](tests/trusted.py) 已在只啟用回環的 Linux x86_64 網路命名空間核對 IP SAN 正反例。區網代理無路由時，UDP／TCP 均回 SERVFAIL，受控上游未觀察到直連或轉送至本地，UDP 計數符合預期。同組雙上游、單端和雙端故障、[有序分流](docs/guide.zh-Hant.md#開發版的優先規則)、HTTPS 記錄阻擋與選用的 gray 預設路徑已通過受控測試。保留現有簡單後綴的重疊檢查。

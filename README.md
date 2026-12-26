@@ -15,7 +15,7 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 - Loopback UDP and TCP with optional DNS over TLS, HTTPS and QUIC
 - Domain and IP rules, static hosts with optional reverse records, ad blocking and per-route caching with optional [restart snapshots](docs/guide.zh-Hant.md#開發版的快取持久化)
 - Encrypted DoT and DoH upstreams with optional SOCKS5 through [KokoroBox CLI](https://github.com/amamiyakokoro/KokoroBox-CLI)
-- Local web console to update filter lists, preview changes and save drafts without reloading DNS
+- Local web console to test draft routing offline, update filter lists and save changes without reloading DNS
 
 ## Get started
 
@@ -30,7 +30,7 @@ bin=./target/debug/kokorobox-dns
 "$bin" explain examples/policy.json www.example.org A
 ```
 
-The examples use reserved addresses. Before starting DNS, create a private `runtime/policy.json` with trusted upstream IPs, matching TLS identities and your chosen proxy settings. The development build supports [IP-based DoH and opt-in LAN SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理), two parallel TLS endpoints per route and [first-match rules](docs/guide.zh-Hant.md#開發版的優先規則). Supply a verified [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) executable separately.
+The examples use reserved addresses. Before starting DNS, create a private `runtime/policy.json` with trusted upstream IPs, matching TLS identities and your chosen proxy settings. The development build supports [IP-based DoH and opt-in LAN SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理), two parallel TLS endpoints per route and [first-match rules](docs/guide.zh-Hant.md#開發版的優先規則) with [timed fallback](docs/guide.zh-Hant.md#計時回退). Supply a verified [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) executable separately.
 
 ```sh
 "$bin" render runtime/policy.json runtime/mosdns.json

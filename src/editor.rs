@@ -321,8 +321,9 @@ impl Editor {
                     .map_err(|_| LOG_UNAVAILABLE.to_string());
             }
         }
-        if !matches!(action, "/api/preview" | "/api/save")
-            || req.as_object().map(|m| m.len()) != Some(2)
+        let explain = action == "/api/explain";
+        if !matches!(action, "/api/preview" | "/api/save" | "/api/explain")
+            || req.as_object().map(|m| m.len()) != Some(if explain { 4 } else { 2 })
         {
             return Err(INVALID.into());
         }
@@ -368,6 +369,14 @@ impl Editor {
             return Err("policy too large".into());
         }
         let model: Policy = serde_json::from_str(&bytes).map_err(|_| INVALID)?;
+        if explain {
+            return crate::explain::predict(
+                &model,
+                req["name"].as_str().ok_or(INVALID)?,
+                req["qtype"].as_str().ok_or(INVALID)?,
+            )
+            .map_err(|e| lang.message(e));
+        }
         let config = model.compile().map_err(|e| {
             if e.starts_with("overlapping suffixes:") {
                 "網域後綴重疊，請檢查分流與私有網域".to_string()
