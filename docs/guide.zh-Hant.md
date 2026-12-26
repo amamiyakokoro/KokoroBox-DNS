@@ -184,12 +184,31 @@ bin=./target/debug/kokorobox-dns
 | `deny_ips` | 任一上游最終 Answer 區的 A／AAAA 命中時，捨棄整包並回 SERVFAIL，不把該答案存入快取。 |
 | `gray_domains` | 明確同意先向本地查詢 A／AAAA 的後綴。其他類型走境外路徑，前置保護仍適用。 |
 | `local_ips`、`remote_ips` | 適用於灰名單、gray 及 fallback 預設路徑。前者必填，後者可選，重疊時優先向境外重查。接受單一 IP 或網路位址對齊的 IPv4／IPv6 CIDR。IPv4 請直接用點分十進位。 |
-| `cache_entries` | 每個啟用的分支各自的記憶體快取上限，0 或省略為停用，最多 1,000,000 筆／分支。無持久化、無過期答覆。核心也可能快取負面結果。 |
+| `cache_entries` | 每個啟用的分支各自的記憶體快取上限，0 或省略為停用，最多 1,000,000 筆／分支。預設不寫入磁碟，不使用過期答覆。核心也可能快取負面結果。 |
 | `ddns_domains`、`ddns_ttl` | 動態網域後綴與 1–3600 秒上限需一起提供。跳過本服務的路由快取，只縮短較長的上游 TTL。客戶端或前端仍可另行快取。 |
 
 **灰名單會向本地上游透露查詢名稱。** 需保密的名稱請在優先規則最前方指定 remote，或確認 `remote_domains` 未被更早的規則覆蓋。灰名單僅在本地回覆 NOERROR、有要求的記錄類型，且 Answer 內全部 A／AAAA 都屬於 `local_ips`、都未命中 `remote_ips` 或 `deny_ips` 時採用。其餘回覆（含混合 IP、空答案和 NXDOMAIN）丟棄後由境外重新查詢，境外結果仍套用 `deny_ips`。本地 TLS 失敗時停止，不以境外重查掩蓋連線錯誤。境外失敗也不回用已丟棄的答案。
 
 核心的 [resp_ip](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/matcher/resp_ip/resp_ip.go) 是任一位址命中，因此編譯器計算本地清單的補集，依 [netlist 的映射方式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/matcher/netlist/list.go) 排除 IPv6 範圍中的 IPv4 映射區。IPv4 映射位址按 IPv4 政策判斷。大量零散位址會增加產生檔大小，請先檢查實際資源用量。
+
+### 開發版的快取持久化
+
+預設只用記憶體。需要跨重啟保留快取時，先在政策設定 `"resolution": {"cache_entries": 4096}`（如已有其他欄位請合併），按一般流程產生並核對設定。再為每個實例準備專用空目錄，由執行帳號擁有，權限 0700，使用無符號連結的絕對路徑。範例假設已完成 render 且目前目錄可信。
+
+```sh
+mkdir -m 700 runtime/cache
+"$bin" run runtime/policy.json runtime/mosdns.json /absolute/path/to/mosdns \
+  --cache-dir "$(pwd -P)/runtime/cache"
+```
+
+- `--cache-dir` 只供 `run`，可搭配管理頁或 `--no-web`。代理覆寫仍須放最後。Web 草稿不能指定寫入路徑。停用時省略此選項，磁碟上的舊快照會保留。要確保冷啟動，可改用新的空目錄。
+- 每條路由各有獨立快取。只保留未過期、沒有截斷且僅含同類 IN A 或 AAAA 答案的回覆。跳過 CNAME、額外區段、零 TTL、NXDOMAIN、NODATA、SERVFAIL 和其他類型。DDNS 繼續繞過快取並受 TTL 上限約束。運行中的負面快取仍由核心控制，v5.3.4 的 NXDOMAIN 可保留 30 秒，SERVFAIL 可保留 5 秒。AGH 與客戶端有各自的快取。
+- [MosDNS v5.3.4 的寫檔程式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/cache.go#L348-L364) 保留絕對期限，省略了 [格式](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/dump.proto) 中的原始存入秒數。[命中處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/utils.go) 需要這個值。程式以到期秒數減去最短 TTL 還原，存取快照時均檢查期限，停機也扣時，秒級取整可能提早失效。保持 `lazy_cache_ttl: 0`。上游中斷時僅在有效期內命中，失效後走原分流和錯誤政策。
+- 目錄使用互斥鎖。啟動時消耗 `kokorobox-cache-v1`，在私人 `runtime-*` 目錄中產生核心設定副本及分路檔案。監督程序收到停止信號且核心正常結束後才以原子改名發布下一份快照。強制終止、寫檔失敗或遺失快照時須能冷啟動。每份快照最多 16 MiB，每條路由的壓縮檔與解壓資料各限 16 MiB，單一區塊上限 1 MiB。這些檢查不限制核心運行中暫存檔的成長。
+- SHA-256 涵蓋核心檔案、已核對的產生設定及快照內容。摘要不符、資料損毀或系統時間早於存檔秒數會放棄快照。目錄不安全、檔案為連結、權限異常或鎖定失敗時拒絕啟動。仍需正確系統時間、可信本機帳號與檔案系統。無法識別所有時鐘偏移、同帳號竄改或外部代理設定變更。更換信任環境請使用新空目錄。
+- 快照和執行中核心的原始檔案未加密，可包含查詢名稱、地址和設定，原始檔案也可能含負面答案。請勿上傳、納入備份或放進 Web 目錄。異常終止後只在確認實例及子程序都已退出時，檢查並移除該實例遺留的 `runtime-*` 私人子目錄。程序不會載入這些殘留檔。
+
+可在只有回環網卡的 Linux 測試環境執行 `python3 -B tests/persistence.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl`。測試使用已建置的 `target/debug/kokorobox-dns`、臨時 CA 和本地 DoH，不需要正式政策或 AGH。
 
 ### 本地客戶端的加密入口
 
@@ -336,7 +355,7 @@ bin=./target/debug/kokorobox-dns
 
 - `render` 僅建立新檔案，權限上限為 0600。輸出使用 Viper 可辨識的 `.json` 副檔名。若政策改變，使用新檔名重新產生。輸出不引用外部規則檔。
 - `check` 單參數時只檢查政策，雙參數時重新編譯並逐位元組比對設定，手動改動空白也會失敗。拒絕符號連結、非常規設定檔與群組或其他人可寫的設定檔。未檢查埠占用、連線、憑證、核心相容性或上游可信度。
-- `run` 先執行相同比對，再啟動並監督子程序 [mosdns start -c CONFIG.json](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/run.go#L110-L158)。核心結束時管理頁隨之關閉。收到 INT、TERM 或 HUP 時要求子程序停止，等候約兩秒後仍未退出則強制終止。只有 `--no-web` 會以 Unix exec 直接替換原程序。用 Ctrl+C 結束前景測試。核心會再次開啟該路徑，檢查與開檔間不能允許其他程序置換檔案。
+- `run` 先執行相同比對，再啟動並監督子程序 [mosdns start -c CONFIG.json](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/run.go#L110-L158)。核心結束時管理頁隨之關閉。收到 INT、TERM 或 HUP 時要求子程序停止，預設等候約兩秒，啟用 `--cache-dir` 時等候約八秒，之後仍未退出則強制終止。只有未啟用持久化的 `--no-web` 會以 Unix exec 直接替換原程序。用 Ctrl+C 結束前景測試。核心會再次開啟該路徑，檢查與開檔間不能允許其他程序置換檔案。
 - 在另一個終端對已啟動的測試實例執行 `./target/debug/kokorobox-dns doctor runtime/policy.json`。檢查政策結構後，只向政策的 `127.0.0.1:listen_port` 查詢 localhost，驗證 UDP／TCP 各自的 A 和 AAAA、交易 ID、狀態與記錄內容。四項都成功時輸出 JSON，失敗結束碼非零。它不驗證執行中核心身分、實際載入的設定、金鑰檔、加密入口、代理或上游。
 - 啟動後可用 `./target/debug/kokorobox-dns doctor runtime/policy.json --wait 8` 等候服務就緒。不指定 `--wait` 時只檢查一輪。秒數為 1 至 60 的十進位整數。讀取並檢查政策後，所有查詢與重試共用同一時限。連線被拒或逾時才重試，每次間隔約 100 毫秒，重新檢查四項。收到錯誤答案會立即失敗。成功只輸出一份與原本相同的 JSON，失敗時結束碼非零。政策讀取和程序排程時間不在網路時限保證內。
 - 驗證時將測試查詢明確送往選定的回環埠，分別測 UDP 和 TCP，不要改動系統解析器。例如已有 dig 且有受控測試區域時，可執行 `dig @127.0.0.1 -p 15353 a.lab.test A` 及相同命令加 `+tcp`。請換成自己測試環境的名稱與埠。

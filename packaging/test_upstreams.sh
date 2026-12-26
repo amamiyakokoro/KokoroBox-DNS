@@ -35,5 +35,6 @@ tar -cf - examples/*.json examples/filters.txt tests/*.py web/server.py \
       ./adguardhome --version
       python3 -B tests/advanced.py --core "$PWD/mosdns"
       python3 -B tests/trusted.py --expiry --core "$PWD/mosdns" --openssl /usr/bin/openssl
+      python3 -B tests/persistence.py --core "$PWD/mosdns" --openssl /usr/bin/openssl
       python3 -B tests/agh.py --core "$PWD/mosdns" --agh "$PWD/adguardhome" --openssl /usr/bin/openssl
     '

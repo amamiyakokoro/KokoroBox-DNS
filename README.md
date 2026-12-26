@@ -13,7 +13,7 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 ## Features
 
 - Loopback UDP and TCP with optional DNS over TLS, HTTPS and QUIC
-- Domain and IP rules, static hosts with optional reverse records, ad blocking and per-route caching
+- Domain and IP rules, static hosts with optional reverse records, ad blocking and per-route caching with optional [restart snapshots](docs/guide.zh-Hant.md#開發版的快取持久化)
 - Encrypted DoT and DoH upstreams with optional SOCKS5 through [KokoroBox CLI](https://github.com/amamiyakokoro/KokoroBox-CLI)
 - Local web console to update filter lists, preview changes and save drafts without reloading DNS
 

@@ -1,0 +1,132 @@
+"""Opt-in real core cache tests, Linux with only loopback and synthetic TLS."""
+import argparse
+from contextlib import contextmanager
+from ipaddress import ip_address
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+
+from advanced import answers, ready
+from loopback import CLI, HOST, ROOT, running
+from tls_upstream import Upstream, make_identity
+
+
+def exercise(root, core, openssl):
+    assert {n for _, n in socket.if_nameindex()} == {"lo"}
+    state = root / "cache"
+    state.mkdir(mode=0o700)
+    snapshot = state / "kokorobox-cache-v1"
+    policy, config = root / "policy.json", root / "mosdns.json"
+    ctx, ca = make_identity(root, openssl)
+    env = dict(os.environ, SSL_CERT_FILE=str(ca), SSL_CERT_DIR=str(ca.parent))
+    data = json.loads((ROOT / "examples/policy.json").read_text())
+    with socket.socket() as sock, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        sock.bind((HOST, 0))
+        udp.bind(sock.getsockname())
+        port = sock.getsockname()[1]
+    data.update(listen_port=port, remote_path="direct",
+                resolution=dict(cache_entries=128, ddns_domains=["dyn.example"], ddns_ttl=3))
+
+    def render():
+        policy.write_text(json.dumps(data))
+        config.unlink(missing_ok=True)
+        subprocess.run([CLI, "render", policy, config], check=True)
+        assert b"dump_file" not in config.read_bytes()
+
+    @contextmanager
+    def session(web=False):
+        flags = ["--cache-dir", state] + ([] if web else ["--no-web"])
+        with running(core, policy, config, env, subprocess.DEVNULL, flags) as proc:
+            ready(proc, port)
+            assert not snapshot.exists()
+            assert (policy.with_suffix(".web") / "session.json").exists() == web
+            yield
+        assert proc.returncode == 0
+        assert list(state.iterdir()) == [snapshot]
+        assert snapshot.stat().st_mode & 0o777 == 0o600
+
+    with Upstream(ctx, "doh", "192.0.2.1") as server:
+        endpoint = dict(server_name="resolver.test", dial_ip=HOST,
+                        port=server.addr[1], transport="doh")
+        data.update(local=endpoint, remote=endpoint)
+        render()
+        original = config.read_bytes()
+        warm = "warm.local.example"
+        short = "short.remote.example"
+        dynamic = "x.dyn.example"
+        negatives = [("nx.example", 3), ("empty.example", 0), ("fail.example", 2)]
+        a, aaaa = "192.0.2.1", "2001:db8::8"
+        server.records[warm, 28] = (0, 30, [aaaa])
+        server.records[short, 1] = (0, 2, [a])
+        for name, code in negatives:
+            server.records[name, 1] = (code, 30, [])
+
+        def check(name, address, kind=1, tcp=False):
+            rows = answers(port, tcp, name, kind)
+            assert len(rows) == 1 and rows[0][2] == ip_address(address).packed
+            return rows[0][1]
+
+        with session(web=True):
+            second = subprocess.run([CLI, "run", policy, config, core, "--no-web",
+                                     "--cache-dir", state], env=env, capture_output=True, timeout=4)
+            assert second.returncode and b"cannot lock cache directory" in second.stderr
+            assert check(warm, a) == check(warm, aaaa, 28) == 30
+            assert check(short, a) == 2
+            assert check(dynamic, a) == 3
+            for name, code in negatives:
+                assert not answers(port, False, name, rcode=code)
+        assert config.read_bytes() == original
+        print("PASS: private state lock, Web lifecycle and unchanged config")
+        time.sleep(2.2)
+        new = "192.0.2.2"
+        for name in (warm, short, dynamic, *(n for n, _ in negatives)):
+            server.records[name, 1] = (0, 30, [new])
+        before = len(server.questions)
+        with session():
+            ttl = check(warm, a, tcp=True)
+            assert 0 < ttl <= 28 and 0 < check(warm, aaaa, 28) <= 28
+            assert len(server.questions) == before
+            assert check(short, new) == 30
+            assert check(dynamic, new) == 3
+            for name, _ in negatives:
+                check(name, new)
+            assert len(server.questions) == before + 5
+        print("PASS: UDP/TCP, aged A/AAAA, expired, DDNS, NXDOMAIN/NODATA/SERVFAIL", ttl)
+
+        time.sleep(1.1)
+        with session():
+            aged = check(warm, a)
+            assert 0 < aged < ttl
+        snapshot.write_bytes(snapshot.read_bytes()[:-1])
+        with session():
+            check(warm, new)
+        data["resolution"]["deny_ips"] = [new]
+        render()
+        with session():
+            assert not answers(port, True, warm, rcode=2)
+            server.records[short, 1] = (0, 2, [a])
+            check("live.example", a)
+            check(short, a)
+        print("PASS: repeated restart, truncated snapshot and changed policy", aged)
+
+    time.sleep(2.2)
+    with session(web=True):
+        assert 0 < check("live.example", a, tcp=True) <= 28
+        assert not answers(port, False, short, rcode=2)
+        assert not answers(port, True, "miss.example", rcode=2)
+    print("PASS: upstream down, fresh hit only, expired and miss fail closed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", type=Path, required=True)
+    parser.add_argument("--openssl", type=Path, required=True)
+    args = parser.parse_args()
+    if not __debug__ or {n for _, n in socket.if_nameindex()} != {"lo"}:
+        parser.error("requires assertions and a private loopback-only network")
+    with tempfile.TemporaryDirectory() as td:
+        exercise(Path(td).resolve(), args.core, args.openssl)
