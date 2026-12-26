@@ -2,6 +2,19 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["運行狀態",["Runtime","运行状态"]],
+  ["重新讀取",["Refresh","刷新"]],
+  ["比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。",["Compare startup settings with the last saved draft. Unsaved edits are excluded. A running process does not guarantee DNS readiness.","比较启动配置与最后保存的草稿，不含尚未保存的编辑。进程存活不代表 DNS 已就绪。"]],
+  ["試算運行中政策",["Predict active route","试算运行中策略"]],
+  ["預設 {0} · {1} 個群組 · {2} 條優先規則",["Default {0} · {1} groups · {2} ordered rules","默认 {0} · {1} 个组 · {2} 条优先规则"]],
+  ["境外路徑",["Remote path","境外路径"]],
+  ["獨立編輯器，沒有受管核心。",["Standalone editor. No managed core.","独立编辑器，没有受管核心。"]],
+  ["MosDNS · PID {0} · 已運行 {1} 秒",["MosDNS · PID {0} · uptime {1} s","MosDNS · PID {0} · 已运行 {1} 秒"]],
+  ["已啟用快取持久化",["Persistent cache enabled","已启用缓存持久化"]],
+  ["未啟用快取持久化",["Persistent cache disabled","未启用缓存持久化"]],
+  ["草稿與啟動設定不同，尚未套用。",["Saved changes have not been applied.","草稿与启动配置不同，尚未应用。"]],
+  ["草稿與啟動設定相同。",["Saved and startup configurations match.","草稿与启动配置相同。"]],
+  ["運行中政策",["Active policy","运行中策略"]],
   ["匯入 MosDNS 清單",["Import a MosDNS list","导入 MosDNS 列表"]],
   ["匯入目標",["Import into","导入目标"]],
   ["加入位置",["Placement","加入位置"]],

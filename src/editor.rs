@@ -248,7 +248,25 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
     json!({"changes":changes,"before_sha256":hash(&a),"after_sha256":hash(&b)})
 }
 
+fn summary(policy: &Value, compiled: &[u8]) -> Value {
+    let tls = &policy["client_tls"];
+    json!({"config_sha256":format!("{:x}",Sha256::digest(compiled)),
+        "listen_port":policy["listen_port"],"default":policy["default"],
+        "dot_port":tls["dot_port"],"doh_port":tls["doh_port"],"doq_port":tls["doq_port"],
+        "groups":policy["upstream_groups"].as_array().map_or(0,Vec::len),
+        "ordered_rules":policy["ordered_rules"].as_array().map_or(0,Vec::len),
+        "proxy":policy["remote_path"].is_object()})
+}
+
+struct Running {
+    policy: Policy,
+    summary: Value,
+    started: std::time::Instant,
+}
+
 pub struct Editor {
+    runtime: Option<Running>,
+    saved: Value,
     policy: Value,
     revision: u64,
     dir: PathBuf,
@@ -315,8 +333,15 @@ impl Editor {
             open_regular(p)?;
         }
         let active = policy["listen_port"].as_u64().ok_or(INVALID)? as u16;
+        let saved = summary(&policy, &expected);
         Ok((
             Self {
+                runtime: config.map(|_| Running {
+                    policy: model,
+                    summary: saved.clone(),
+                    started: std::time::Instant::now(),
+                }),
+                saved,
                 policy,
                 revision: 0,
                 dir,
@@ -327,9 +352,37 @@ impl Editor {
             expected,
         ))
     }
+    pub fn started(&mut self, pid: u32, persistence: bool) {
+        if let Some(r) = &mut self.runtime {
+            r.started = std::time::Instant::now();
+            r.summary["pid"] = json!(pid);
+            r.summary["cache_persistence"] = json!(persistence);
+        }
+    }
+
     pub fn api(&mut self, action: &str, raw: &[u8], lang: Language) -> Result<Value, String> {
         let Unique(req) = serde_json::from_slice(raw).map_err(|_| "invalid JSON")?;
+        if action == "/api/explain-active" && req.as_object().is_some_and(|obj| obj.len() == 2) {
+            let running = self.runtime.as_ref().ok_or("run required")?;
+            return crate::explain::predict(
+                &running.policy,
+                req["name"].as_str().ok_or(INVALID)?,
+                req["qtype"].as_str().ok_or(INVALID)?,
+            )
+            .map_err(|e| lang.message(e));
+        }
         if req == json!({}) {
+            if action == "/api/status" {
+                let Some(r) = &self.runtime else {
+                    return Ok(json!({"mode":"editor"}));
+                };
+                let mut active = r.summary.clone();
+                active["uptime_seconds"] = json!(r.started.elapsed().as_secs());
+                return Ok(
+                    json!({"mode":"run","active":active,"saved":self.saved,"revision":self.revision,
+                    "pending":active["config_sha256"]!=self.saved["config_sha256"]}),
+                );
+            }
             if action == "/api/state" {
                 return Ok(
                     json!({"settings":view(&self.policy),"revision":self.revision,
@@ -440,6 +493,7 @@ impl Editor {
                 self.save(bytes.as_bytes(), &rendered)
                     .map_err(|_| "無法儲存草稿")?,
             );
+            self.saved = summary(&next, &rendered);
             self.revision += 1;
             self.policy = next;
         }
@@ -460,7 +514,7 @@ impl Editor {
     }
 }
 
-fn open_regular(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn open_regular(path: &Path) -> Result<fs::File, String> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

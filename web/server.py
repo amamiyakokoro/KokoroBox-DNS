@@ -220,8 +220,10 @@ class Editor:
                 raise ValueError("invalid set request")
             return json.loads(self.render("import-set", body["kind"], body["sha256"],
                                           language=language, content=body["text"].encode("utf-8")))
-        if action in ("/api/logs", "/api/state") and body:
+        if action in ("/api/logs", "/api/state", "/api/status") and body:
             raise ValueError("unexpected fields")
+        if action == "/api/status":
+            return {"mode":"editor"}
         if action == "/api/logs":
             if not self.log:
                 raise ValueError("未指定日誌檔案")

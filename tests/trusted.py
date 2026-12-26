@@ -182,6 +182,11 @@ def policy_checks(folder, core, trusted, contexts, transport):
             Upstream(contexts[1], transport, "198.51.100.29") as remote, \
             Relay(remote.addr) as relay:
         with start(folder, core, trusted, local, remote, relay, True, "resolver.test", opts) as port:
+            session = folder / "policy.web" / "session.json"
+            state = json.loads(subprocess.check_output([CLI,"status",session]))
+            assert state["active"]["listen_port"] == port and state["active"]["proxy"] and not state["pending"]
+            predicted = json.loads(subprocess.check_output([CLI,"status",session,"www.remote.example","A"]))
+            assert predicted["route"] == "remote" and not local.questions and not remote.questions
             def lookup(name, ip, tcp=False):
                 rows = answers(port, tcp, name, rcode=0 if ip else 2)
                 if not ip:

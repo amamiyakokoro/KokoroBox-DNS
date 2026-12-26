@@ -39,8 +39,14 @@
     <button data-view="routing" aria-pressed="false">分流與代理</button>
     <button data-view="records" aria-pressed="false">本地紀錄</button>
     <button data-view="resolution" aria-pressed="false">解析策略</button>
+    <button data-view="runtime" aria-pressed="false">運行狀態</button>
     <button data-view="history" aria-pressed="false">查詢紀錄</button>
   </nav>
+  <section id="runtime" hidden>
+    <div class="row"><h1>運行狀態</h1><button id="refresh_status">重新讀取</button></div>
+    <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
+    <output id="process_status" aria-live="polite"></output>
+  </section>
   <section id="filters">
     <div class="row"><h1>廣告過濾</h1>
       <label class="switch">啟用過濾<input autocomplete="off" id="enabled" type="checkbox" role="switch"></label>
@@ -99,7 +105,9 @@
         </div>
       </div>
       <button type="button" id="explain">試算</button>
+      <button type="button" id="explain_active" hidden>試算運行中政策</button>
       <output id="test_result" aria-live="polite"></output>
+      <output id="active_result" aria-live="polite"></output>
     </details>
     <details id="groups">
       <summary>上游群組</summary>

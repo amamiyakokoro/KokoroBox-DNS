@@ -180,7 +180,7 @@ function fill() {
   el("test_result").textContent = "";
   forgetImport();
   const v = data.settings, f = v.filter || {};
-  el("endpoint").textContent = "127.0.0.1:" + data.port;
+
   el("enabled").checked = f.enabled === true;
   el("sourceId").value = el("expectedHash").value = "";
   el("importStatus").textContent = "";
@@ -278,6 +278,42 @@ function settings() {
   }
   return next;
 }
+let statusSequence = 0;
+function describeConfig(label, c) {
+  const ports = ["UDP/TCP " + c.listen_port];
+  for (const [key, tag] of [["dot_port","DoT"],["doh_port","DoH"],["doq_port","DoQ"]]) {
+    if (c[key]) ports.push(tag + " " + c[key]);
+  }
+  return [label + " · 127.0.0.1 · " + ports.join(" / "),
+    t("預設 {0} · {1} 個群組 · {2} 條優先規則", c.default, c.groups, c.ordered_rules),
+    t("境外路徑") + " · " + (c.proxy ? "SOCKS5" : t("直連")),
+    "SHA-256 " + c.config_sha256].join("\n");
+}
+async function loadStatus() {
+  const session = generation, id = ++statusSequence;
+  const out = el("process_status");
+  try {
+    const state = await api("status");
+    if (session !== generation || id !== statusSequence) return;
+    const active = state.active;
+    el("explain_active").hidden = !active;
+    if (!active) {
+      out.textContent = t("獨立編輯器，沒有受管核心。");
+      return;
+    }
+    el("endpoint").textContent = "127.0.0.1:" + active.listen_port;
+    out.textContent = [
+      t("MosDNS · PID {0} · 已運行 {1} 秒", active.pid, active.uptime_seconds),
+      t(active.cache_persistence ? "已啟用快取持久化" : "未啟用快取持久化"),
+      t(state.pending ? "草稿與啟動設定不同，尚未套用。" : "草稿與啟動設定相同。"), "",
+      describeConfig(t("運行中政策"),active), "",
+      describeConfig(t("草稿 {0}",state.revision),state.saved)
+    ].join("\n");
+  } catch (e) {
+    if (session === generation && id === statusSequence) out.textContent = e.message;
+  }
+}
+el("refresh_status").onclick = loadStatus;
 el("login").onsubmit = async e => {
   e.preventDefault();
   const session = ++generation;
@@ -289,6 +325,8 @@ el("login").onsubmit = async e => {
     data = state;
     el("error").textContent = "";
     fill();
+    await loadStatus();
+    if (session !== generation) return;
     el("login").hidden = true;
     el("workspace").hidden = el("logout").hidden = false;
   } catch {
@@ -309,6 +347,7 @@ function lock() {
   el("login").hidden = false;
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
+  el("explain_active").hidden = true;
   el("report").hidden = el("comparison").hidden = true;
   groupList.replaceChildren();
   refreshGroups("remote");
@@ -322,7 +361,7 @@ function lock() {
   }
   for (const panel of document.querySelectorAll("details")) panel.open = false;
   for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
-                    "top", "test_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
+                    "top", "test_result", "active_result", "process_status", "notice", "hashes", "before", "after"]) el(id).textContent = "";
   el("endpoint").textContent = t("本機管理");
   el("version").textContent = t("政策草稿");
   document.querySelectorAll("nav button")[0].onclick();
@@ -332,6 +371,7 @@ window.addEventListener("pagehide", lock);
 document.querySelectorAll("nav button").forEach(button => {
   button.onclick = () => {
     document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+    if (button.dataset.view === "runtime") loadStatus();
     document.querySelectorAll("section").forEach(s => { s.hidden = s.id !== button.dataset.view; });
   };
 });
@@ -563,15 +603,18 @@ function describeRoute(result) {
   }
   return lines.join("\n");
 }
-el("explain").onclick = async () => {
-  const session = generation, output = el("test_result");
+el("explain").onclick = () => explain(false);
+el("explain_active").onclick = () => explain(true);
+async function explain(active) {
+  const session = generation, output = el(active ? "active_result" : "test_result");
   el("workspace").inert = true;
   output.classList.toggle("bad", false);
   output.textContent = t("正在離線檢查草稿…");
   try {
-    const result = await api("explain", {revision:data.revision, settings:settings(),
-      name:el("test_name").value.trim(), qtype:el("test_qtype").value});
-    if (session === generation) output.textContent = describeRoute(result);
+    const query = {name:el("test_name").value.trim(), qtype:el("test_qtype").value};
+    const result = active ? await api("explain-active",query)
+      : await api("explain", {revision:data.revision, settings:settings(), ...query});
+    if (session === generation) output.textContent = t(active ? "運行中政策" : "政策草稿") + "\n" + describeRoute(result);
   } catch (e) {
     if (session === generation) {
       output.classList.toggle("bad", true);
@@ -584,7 +627,10 @@ el("explain").onclick = async () => {
 el("workspace").oninput = e => {
   if (e.target.id !== "set_file" && pendingSet) discardSet();
   el("test_result").textContent = "";
-  if (["test_name", "test_qtype"].includes(e.target.id)) return;
+  if (["test_name", "test_qtype"].includes(e.target.id)) {
+    el("active_result").textContent = "";
+    return;
+  }
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));
 };
 const labels = {
@@ -632,6 +678,7 @@ for (const action of ["preview", "save"]) {
         data.settings = next;
         for (const k of ["local","remote"]) el(k + "Name").textContent = next[k].server_name;
         data.revision = result.revision;
+        loadStatus();
         el("version").textContent = t("草稿 {0}", data.revision);
       }
       showDiff(result, base);

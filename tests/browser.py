@@ -495,7 +495,7 @@ def check_lock(tab, server, origin, peer):
             panels: get('comparison').hidden && !document.querySelector('details[open]'),
             logs: get('report').hidden && !get('rows').children.length && !get('stats').textContent,
             info: get('endpoint').textContent === '本機管理' && get('version').textContent === '政策草稿'
-                && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result','set_status']
+                && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result','process_status','active_result','set_status']
                 .every(id => !get(id).textContent),
             storage: !localStorage.length && !sessionStorage.length && !document.cookie
         };
@@ -636,6 +636,10 @@ def exercise(tab, tmp):
             assert value in route, route
         assert "stream.example" not in route and "group/two" not in route
         assert native.revision == 1
+        tab.click("#explain_active")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "運行中政策" in tab.text("active_result") and "第 6 行" not in tab.text("active_result")
+        assert tab.text("test_result") == route
         tab.click("#preview")
         tab.wait("document.getElementById('notice').textContent.includes('優先規則')")
         assert "境外第二上游" in tab.text("notice")
@@ -664,6 +668,10 @@ def exercise(tab, tmp):
         tab.click("#proxy")
         assert tab.js("document.getElementById('lanProxy').disabled && !document.getElementById('lanProxy').checked")
         assert tab.text("endpoint") == "127.0.0.1:15353"
+        tab.click("[data-view=runtime]")
+        tab.wait("document.getElementById('process_status').textContent.includes('21553')")
+        assert all(str(x) in tab.text("process_status") for x in (15353, native.pid, "尚未套用"))
+        tab.click("[data-view=routing]")
         assert native.revision == 2 and native.source.read_bytes() == original
         tab.click("#groups summary")
         tab.click("#add_group")

@@ -110,6 +110,41 @@ class Native(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.f = Fixture(Path(tmp.name))
 
+    def test_managed_status_and_active_prediction(self):
+        from hashlib import sha256
+        f = self.f
+        def cli(*args):
+            return json.loads(subprocess.check_output([f.cli, "status", f.session, *args]))
+        with f.running():
+            state = cli()
+            self.assertEqual(state["active"]["pid"], f.pid)
+            self.assertFalse(state["pending"])
+            self.assertFalse(state["active"]["cache_persistence"])
+            self.assertEqual(state["active"]["config_sha256"], sha256(f.config.read_bytes()).hexdigest())
+            self.assertNotIn(f.token, json.dumps(state))
+            original = f.policy
+            f.api("save", dict(settings={"listen_port":21553, "ordered_rules":["local domain:example"]},revision=0))
+            state = f.api("status")
+            self.assertTrue(state["pending"])
+            self.assertEqual((state["active"]["listen_port"],state["saved"]["listen_port"]), (15353,21553))
+            q = dict(name="site.example",qtype="AAAA")
+            self.assertEqual(cli(*q.values())["route"], "remote")
+            self.assertEqual(f.api("explain",dict(settings={},revision=1,**q))["route"],"local")
+            self.assertEqual(f.request("/api/explain-active",dict(port=53,**q))[0],400)
+            self.assertEqual(f.request("/api/status", Origin=None)[0],403)
+            f.api("save", dict(settings={**original,"ordered_rules":[]},revision=1))
+            self.assertFalse(cli()["pending"])
+            f.session.chmod(0o644)
+            result = subprocess.run([f.cli,"status",f.session],capture_output=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertNotIn(f.token.encode(), result.stdout+result.stderr)
+
+    def test_editor_has_no_running_policy(self):
+        f = self.f
+        with f.running(standalone=True):
+            self.assertEqual(f.api("status"),dict(mode="editor"))
+            self.assertEqual(f.request("/api/explain-active",dict(name="localhost",qtype="A"))[0],400)
+
     def test_binary_only_assets_and_child_lifecycle(self):
         f = self.f
         with f.running() as proc:

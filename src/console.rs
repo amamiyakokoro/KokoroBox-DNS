@@ -179,7 +179,7 @@ fn signals() -> Result<(), String> {
 fn supervise(
     config: &str,
     core: &Path,
-    web: Option<Web>,
+    mut web: Option<Web>,
     cache: Option<crate::persistence::Cache>,
 ) -> Result<(), String> {
     let mut command = Command::new(core);
@@ -213,6 +213,9 @@ fn supervise(
         }
     }
     let mut child = command.spawn().map_err(|e| format!("exec MosDNS: {e}"))?;
+    if let Some((_, site)) = &mut web {
+        site.started(child.id(), cache.is_some());
+    }
     let result = serve(web, Some(&mut child));
     if child.try_wait().ok().flatten().is_none() {
         // SAFETY: this is our own unreaped child, never a PID from a request.

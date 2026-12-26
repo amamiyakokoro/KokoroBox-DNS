@@ -32,6 +32,13 @@ impl Site {
         }
     }
 
+    pub fn started(&mut self, pid: u32, persistence: bool) {
+        self.editor
+            .get_mut()
+            .expect("site has not served any requests")
+            .started(pid, persistence);
+    }
+
     pub fn handle(&self, mut stream: TcpStream) {
         // BSD may inherit O_NONBLOCK from the listening socket. Wait for
         // fragmented browser requests under the per-connection deadline.
