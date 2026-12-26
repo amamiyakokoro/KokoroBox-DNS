@@ -139,6 +139,98 @@ fn ordered_lists_are_bounded_and_cannot_inject_mosdns_actions() {
 }
 
 #[test]
+fn ordered_gray_and_delayed_fallback_are_scoped_to_their_matches() {
+    let mut p = policy();
+    p["ordered_rules"] = json!([
+        "remote full:keep.cn",
+        "gray keyword:cdn",
+        "fallback domain:cn",
+        "local domain:cn"
+    ]);
+    assert!(compile(p.clone()).is_err());
+    p["resolution"] = json!({"local_ips":["192.0.2.0/24"],"remote_ips":["192.0.2.42"],
+        "fallback_threshold_ms":250,"fallback_always_standby":false,"fallback_require_all":true,
+        "cache_entries":123, "ddns_domains":["dyn.cn"],"ddns_ttl":5});
+    let c = compile(p.clone()).unwrap();
+    assert_eq!(plugin(&c, "standby")["args"]["threshold"], 250);
+    assert_eq!(plugin(&c, "standby")["args"]["always_standby"], false);
+    assert_eq!(
+        plugin(&c, "fallback_primary")["args"][2]["matches"][0],
+        "resp_ip $outside_local"
+    );
+    let policy = serde_json::from_value(p.clone()).unwrap();
+    let explain = |n| crate::explain::predict(&policy, n, "A").unwrap();
+    for (name, rule, route) in [
+        ("keep.cn", 1, "remote"),
+        ("cdn.cn", 2, "gray"),
+        ("dyn.cn", 3, "fallback"),
+    ] {
+        let r = explain(name);
+        assert_eq!(r["route"], route);
+        assert_eq!(r["rule"], rule);
+    }
+    assert_eq!(explain("other.test")["route"], "remote");
+    let look = &explain("dyn.cn")["lookup"];
+    assert_eq!(look["cache_eligible"], false);
+    assert_eq!(look["ddns_ttl"], 5);
+    assert_eq!(
+        look["fallback"],
+        json!({"threshold_ms":250,"always_standby":false,
+        "primary_match":"all_local_ips","prefer_remote_check":true})
+    );
+    assert_eq!(look["upstreams"][1]["when"], "primary_failed_or_threshold");
+    assert_eq!(explain("other.cn")["lookup"]["cache_eligible"], true);
+    for n in [0, 1, 5000, 5001] {
+        p["resolution"]["fallback_threshold_ms"] = json!(n);
+        assert_eq!(compile(p.clone()).is_ok(), (1..=5000).contains(&n));
+    }
+    p["ordered_rules"] = json!(["fallback full:one.test"]);
+    p["resolution"] = json!({"local_ips":["192.0.2.0/24"],"fallback_require_all":true});
+    let only = compile(p.clone()).unwrap();
+    assert_eq!(plugin(&only, "outside_local")["type"], "ip_set");
+    p["resolution"]["local_ips"] = json!(["0.0.0.0/0", "::/0"]);
+    assert!(compile(p).is_err());
+}
+
+#[test]
+fn doh_paths_are_per_endpoint_and_cannot_change_the_authority() {
+    let mut p = policy();
+    p["local"]["doh_path"] = json!("/profile-1/dns.query");
+    p["remote_secondary"] = json!({"server_name":"resolver.test","dial_ip":"192.0.2.15",
+        "transport":"doh","port":443,"doh_path":"/dns/other_2"});
+    let c = compile(p.clone()).unwrap();
+    let local = &plugin(&c, "local_tls")["args"]["upstreams"][0];
+    assert_eq!(
+        local["addr"],
+        "https://local-resolver.example:443/profile-1/dns.query"
+    );
+    let remote = &plugin(&c, "remote_tls")["args"]["upstreams"][1];
+    assert_eq!(remote["addr"], "https://resolver.test:443/dns/other_2");
+    assert_eq!(remote["socks5"], "127.0.0.1:7890");
+    assert_eq!(remote["insecure_skip_verify"], false);
+    p["remote"]["doh_path"] = json!("/dns");
+    assert!(compile(p.clone()).is_err());
+    p["remote"].as_object_mut().unwrap().remove("doh_path");
+    for path in [
+        "",
+        "dns",
+        "//proxy",
+        "https://example.org",
+        "/a/../b",
+        "/a//b",
+        "/a?b",
+        "/a#b",
+        "/a%0d",
+        "/bad\n",
+        "/a b",
+        &format!("/{}", "x".repeat(1024)),
+    ] {
+        p["local"]["doh_path"] = json!(path);
+        assert!(compile(p.clone()).is_err(), "{path:?}");
+    }
+}
+
+#[test]
 fn fallback_only_applies_to_unclassified_names_and_keeps_gray_strict() {
     let mut p = policy();
     p["default"] = json!("fallback");

@@ -50,6 +50,7 @@ pub enum RemotePath {
 #[serde(deny_unknown_fields)]
 struct Upstream {
     transport: Transport,
+    doh_path: Option<String>,
     server_name: String,
     dial_ip: IpAddr,
     port: u16,
@@ -174,8 +175,21 @@ impl Upstream {
         {
             return Err(format!("{tag}: invalid or conflicting dial address"));
         }
+        let path = self.doh_path.as_deref().unwrap_or("/dns-query");
+        if self.doh_path.is_some()
+            && (!matches!(self.transport, Transport::Doh)
+                || !path.starts_with('/')
+                || path.len() > 1024
+                || path.contains("//")
+                || path.split('/').any(|s| matches!(s, "." | ".."))
+                || !path
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/-._~".contains(&b)))
+        {
+            return Err(format!("{tag}: invalid DoH path or non-DoH transport"));
+        }
         let addr = match self.transport {
-            Transport::Doh => format!("https://{host}:{port}/dns-query"),
+            Transport::Doh => format!("https://{host}:{port}{path}"),
             Transport::Dot => format!("tls://{host}:{port}"),
         };
         let mut upstream = json!({
@@ -280,6 +294,10 @@ fn ordered(
             ("local ", "goto local_route")
         } else if lines[start].starts_with("remote ") {
             ("remote ", "goto remote_route")
+        } else if lines[start].starts_with("gray ") {
+            ("gray ", "goto gray_route")
+        } else if lines[start].starts_with("fallback ") {
+            ("fallback ", "goto fallback_route")
         } else {
             return Err(format!("ordered_rules[{start}]: invalid ordered rule"));
         };
@@ -384,10 +402,16 @@ impl Policy {
         }
         self.records
             .append(&mut plugins, &mut rules, &filter_rules, hosts)?;
-        let gray_default = matches!(self.default, Route::Gray);
-        let fallback = matches!(self.default, Route::Fallback);
-        self.resolution
-            .prepare(&mut plugins, gray_default, fallback)?;
+        let targeted = |prefix: &str| {
+            self.ordered_rules
+                .iter()
+                .any(|rule| rule.starts_with(prefix))
+        };
+        let gray = matches!(self.default, Route::Gray)
+            || targeted("gray ")
+            || !self.resolution.gray_domains.is_empty();
+        let fallback = matches!(self.default, Route::Fallback) || targeted("fallback ");
+        self.resolution.prepare(&mut plugins, gray, fallback)?;
         if fallback {
             self.resolution.route("fallback", &mut plugins);
         }
@@ -397,7 +421,7 @@ impl Policy {
             ("remote", &self.remote_domains),
             ("gray", &self.resolution.gray_domains),
         ] {
-            if name == "gray" && domains.is_empty() && !gray_default {
+            if name == "gray" && !gray {
                 continue;
             }
             let chain = format!("{name}_route");

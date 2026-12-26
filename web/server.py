@@ -27,7 +27,9 @@ DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
     "records": {"hosts": [], "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
     "resolution": {"cache_entries": 0, "ddns_ttl": None, "ddns_domains": [],
-                   "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": []},
+                   "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
+                   "fallback_threshold_ms": None, "fallback_always_standby": None,
+                   "fallback_require_all": None},
 }
 FIELDS = {*NETWORK, "ordered_rules", "query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -119,6 +121,9 @@ def projection(policy, network=False):
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
         view[group] = {k: values.get(k, default) for k, default in defaults.items()}
+    for key in ("fallback_threshold_ms", "fallback_always_standby", "fallback_require_all"):
+        if view["resolution"][key] is None:
+            del view["resolution"][key]
     # Keep pre-existing fingerprints stable when automatic PTR is disabled.
     if not view["records"]["ptr_nxdomain"]:
         del view["records"]["ptr_nxdomain"]
@@ -151,8 +156,8 @@ def policy_diff(base, draft, network=False):
 
     for field in sorted(before.keys() | after.keys()):
         if field in ("local", "remote"):
-            for key in sorted(before[field]):
-                compare(f"{field}.{key}", before[field][key], after[field][key])
+            for key in sorted(before[field].keys() | after[field].keys()):
+                compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         elif field in DEFAULTS:
             for key in DEFAULTS[field]:
                 compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
@@ -226,8 +231,11 @@ class Editor:
                 if not isinstance(settings[group], dict):
                     raise ValueError(f"{group} must be an object")
                 candidate[group] = {**self.policy.get(group, {}), **settings[group]}
+                if group in ("local", "remote") and candidate[group].get("doh_path") is None:
+                    candidate[group].pop("doh_path", None)
                 if group == "resolution":
-                    for key in ("ddns_ttl", "cache_entries"):
+                    for key in ("ddns_ttl", "cache_entries", "fallback_threshold_ms",
+                                "fallback_always_standby", "fallback_require_all"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)
             check_form(candidate)

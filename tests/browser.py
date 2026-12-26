@@ -555,16 +555,25 @@ def exercise(tab, tmp):
         tab.click("#lanProxy")
         tab.fill("address", "10.1.2.3:1080")
         rules = "remote full:keep.example.cn\nremote regexp:^api\\d+\\.test$\nlocal domain:foo.test:@tag\nlocal domain:cn"
+        rules += "\ngray keyword:video\nfallback full:stream.example"
         tab.fill("fallback", "fallback")
+        tab.click("#fallback_settings summary")
+        assert tab.js("document.getElementById('fallback_always_standby').checked")
+        tab.click("#fallback_always_standby")
+        tab.click("#fallback_require_all")
+        tab.fill("fallback_threshold_ms", "250")
+        tab.fill("local_doh_path", "/group/one")
         tab.fill("local_ips", "192.0.2.0/24")
         tab.fill("ordered_rules", rules)
         tab.click("#remote_secondary_enabled")
         tab.fill("remote_secondary_server_name", "other.example")
         tab.fill("remote_secondary_dial_ip", "198.51.100.21")
         tab.fill("remote_secondary_port", "443")
+        tab.fill("remote_secondary_doh_path", "/group/two")
         tab.click("#preview")
         tab.wait("document.getElementById('notice').textContent.includes('優先規則')")
         assert "境外第二上游" in tab.text("notice")
+        assert "回退門檻" in tab.text("notice") and "DoH 路徑" in tab.text("notice")
         tab.click("#save")
         tab.wait("document.getElementById('notice').textContent.includes('未套用')")
         tab.click("#logout")
@@ -575,6 +584,12 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('lanProxy').checked")
         assert tab.js("document.getElementById('ordered_rules').value") == rules
         assert tab.js("document.getElementById('fallback').value") == "fallback"
+        assert tab.js("document.getElementById('fallback_threshold_ms').value") == "250"
+        assert tab.js("document.getElementById('fallback_require_all').checked")
+        assert not tab.js("document.getElementById('fallback_always_standby').checked")
+        assert tab.js("document.getElementById('local_doh_path').value") == "/group/one"
+        assert tab.js("document.getElementById('remote_secondary_doh_path').value") == "/group/two"
+        assert tab.js("document.getElementById('remote_path_field').hidden")
         assert tab.js("document.getElementById('local_ips').value") == "192.0.2.0/24"
         assert tab.js("document.getElementById('remote_secondary_enabled').checked")
         assert tab.js("document.getElementById('remote_secondary_dial_ip').value") == "198.51.100.21"

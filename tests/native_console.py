@@ -303,9 +303,13 @@ class Native(unittest.TestCase):
                 {"filter":{"enabled": True,"rules":["private.test","! 備註","private.test",""]},
                  "records":{"hosts":["nas.home.arpa 192.0.2.4"],"ptr_from_hosts":True},
                  "resolution":{"cache_entries":100}},
-                {"listen_port":21553,"local":{"transport":"dot","port":8853},
+                {"local":{"doh_path":"/profile/resolver"},"ordered_rules":["gray keyword:cdn","fallback domain:cn"],
+                 "resolution":{"fallback_threshold_ms":250,"fallback_always_standby":False,
+                               "fallback_require_all":True,"local_ips":["192.0.2.0/24"]}},
+                {"listen_port":21553,"local":{"transport":"dot","port":8853,"doh_path":None},
                  "remote":{"dial_ip":"192.0.2.123","server_name":"alt.example"},
-                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None},
+                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None,"fallback_threshold_ms":None,
+                 "fallback_always_standby":None,"fallback_require_all":None},
                  "filter":{"enabled":True,"rules":["! 備註","private.test"]}},
             ]):
                 body = {"revision":revision, "settings":settings}

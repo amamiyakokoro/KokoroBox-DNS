@@ -163,9 +163,14 @@ impl Language {
                 "DDNS 須指定有效網域後綴和 1..3600 的 ddns_ttl",
                 "DDNS 须指定有效域名后缀和 1..3600 的 ddns_ttl",
             ),
-            "fallback requires local_ips" => {
-                ("常備回退須指定 local_ips", "常备回退须指定 local_ips")
+            "invalid DoH path or non-DoH transport" => (
+                "請檢查 DoH 路徑，DoT 不使用路徑",
+                "请检查 DoH 路径，DoT 不使用路径",
+            ),
+            "fallback_threshold_ms must be in 1..5000" => {
+                ("回退門檻須為 1–5000 毫秒", "回退阈值须为 1–5000 毫秒")
             }
+            "fallback requires local_ips" => ("回退須指定 local_ips", "回退须指定 local_ips"),
             "local_ips and remote_ips require gray or fallback" => (
                 "使用 local_ips 或 remote_ips 須啟用 gray 或 fallback",
                 "使用 local_ips 或 remote_ips 须启用 gray 或 fallback",
@@ -174,9 +179,9 @@ impl Language {
                 "使用 gray 路徑須指定 local_ips",
                 "使用 gray 路径须指定 local_ips",
             ),
-            "gray local_ips cannot cover all addresses" => (
-                "灰名單 local_ips 不可涵蓋所有位址",
-                "灰名单 local_ips 不可覆盖所有地址",
+            "strict local_ips cannot cover all addresses" => (
+                "嚴格比對時 local_ips 不可涵蓋所有位址",
+                "严格匹配时 local_ips 不可覆盖所有地址",
             ),
             "invalid IP address" => ("IP 位址無效", "IP 地址无效"),
             "use IPv4 notation for mapped addresses" => {

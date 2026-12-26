@@ -28,11 +28,17 @@ const lists = {
   records: ["hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
   resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
-const numbers = ["cache_entries", "ddns_ttl"];
+const numbers = ["cache_entries", "ddns_ttl", "fallback_threshold_ms"];
+const fallbackFlags = {fallback_always_standby:true, fallback_require_all:false};
 const upstreamFields = ["transport", "server_name", "dial_ip", "port"];
 const secondary = ["local_secondary", "remote_secondary"];
 for (const k of secondary) {
   el(k + "_enabled").onchange = () => { el(k + "_fields").hidden = !el(k + "_enabled").checked; };
+}
+for (const k of ["local", "remote", ...secondary]) {
+  el(k + "_transport").onchange = () => {
+    el(k + "_path_field").hidden = el(k + "_transport").value !== "doh";
+  };
 }
 function port(id) {
   const raw = el(id).value.trim();
@@ -73,6 +79,11 @@ function fill() {
   for (const [group, keys] of Object.entries(lists)) {
     for (const key of keys) el(key).value = (v[group]?.[key] || []).join("\n");
   }
+  for (const k of ["local", "remote", ...secondary]) {
+    el(k + "_doh_path").value = v[k]?.doh_path ?? "";
+    el(k + "_transport").onchange();
+  }
+  for (const [key, initial] of Object.entries(fallbackFlags)) el(key).checked = v.resolution?.[key] ?? initial;
   for (const key of numbers) el(key).value = String(v.resolution?.[key] ?? "");
   el("hint").textContent = data.logs ? t("按重新整理讀取日誌。") : t("未指定日誌來源。");
   el("refresh").disabled = !data.logs;
@@ -100,6 +111,9 @@ function settings() {
       const id = k + "_" + field;
       next[k][field] = field === "port" ? port(id) : el(id).value.trim();
     }
+    const path = el(k + "_doh_path").value.trim();
+    if (next[k].transport === "doh" && path) next[k].doh_path = path;
+    else if (!secondary.includes(k) && data.settings[k]?.doh_path) next[k].doh_path = null;
   }
   for (const [group, keys] of Object.entries(lists)) {
     const values = {...data.settings[group]};
@@ -111,10 +125,15 @@ function settings() {
       values.ptr_from_hosts = el("ptr_from_hosts").checked;
     }
     if (group === "resolution") {
+      for (const [key, initial] of Object.entries(fallbackFlags)) {
+        if (el(key).checked !== (values[key] ?? initial)) {
+          values[key] = el(key).checked === initial ? null : el(key).checked;
+        }
+      }
       for (const key of numbers) {
         const text = el(key).value.trim();
         if (text === String(values[key] ?? "")) continue;
-        if (text && !/^\d+$/.test(text)) throw Error(t("快取筆數及 TTL 請填寫整數。"));
+        if (text && !/^\d+$/.test(text)) throw Error(t("請填寫整數。"));
         if (text && !Number.isSafeInteger(Number(text))) throw Error(t("數值超出範圍。"));
         values[key] = text ? Number(text) : null;
       }
@@ -314,6 +333,8 @@ el("workspace").oninput = e => {
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));
 };
 const labels = {
+  doh_path:"DoH 路徑", fallback_threshold_ms:"回退門檻（毫秒）",
+  fallback_always_standby:"同步查詢境外備援", fallback_require_all:"要求全部 IP 符合本地清單",
   listen_port:"回環 DNS 埠", transport:"傳輸協定", server_name:"TLS 伺服器名稱", dial_ip:"固定 IP", port:"上游埠",
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",

@@ -93,7 +93,15 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let steps = match route {
         "fallback" => vec![
             upstream(p, "local", first)?,
-            upstream(p, "remote", "always_standby")?,
+            upstream(
+                p,
+                "remote",
+                if p.get("standby")?["always_standby"].as_bool()? {
+                    "always_standby"
+                } else {
+                    "primary_failed_or_threshold"
+                },
+            )?,
         ],
         "gray" if matches!(kind, 1 | 28) => vec![
             upstream(p, "local", first)?,
@@ -106,8 +114,14 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let mut info = json!({"cache_eligible":cache,"ddns_ttl":ttl,
                 "deny_ip_check":p.contains_key("unsafe_ips"),"upstreams":steps});
     if route == "fallback" {
+        let strict = p
+            .get("fallback_primary")?
+            .as_array()?
+            .iter()
+            .any(|step| step["matches"][0] == "resp_ip $outside_local");
         info["fallback"] = json!({"threshold_ms":p.get("standby")?["threshold"],
-            "always_standby":true,"primary_match":"any_local_ip",
+            "always_standby":p.get("standby")?["always_standby"],
+            "primary_match":if strict { "all_local_ips" } else { "any_local_ip" },
             "prefer_remote_check":p.contains_key("prefer_remote")});
     }
     Some(info)

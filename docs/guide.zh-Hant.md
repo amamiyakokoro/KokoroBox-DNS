@@ -80,7 +80,8 @@ mkdir -m 700 runtime
 | `default` | 必填，只處理未命中的名稱。可用 `"local"`、`"remote"`，開發版另可明確選 `"gray"` 或 `"fallback"`。若未知網域也應避免送至本地，選 `"remote"`。 |
 | `local`、`remote` | 各指定一個 TLS 上游，兩條路徑都必須提供。 |
 | `local_secondary`、`remote_secondary` | 開發版可各加一個並行端點，欄位與對應的主上游相同。省略或填 null 即停用。 |
-| `transport` | `"dot"` 或 `"doh"`。DoH 固定使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
+| `transport` | `"dot"` 或 `"doh"`。DoH 預設使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
+| `doh_path` | 選用，僅 DoH。每個主、第二上游可獨立設定，如 `/group/dns-query`。以 `/` 開頭，最多 1024 個 ASCII 字元，限英數及 `/-._~`，不可使用空的中間路徑段、`.`、`..`、參數或片段。以明文保存在政策與產生檔，請勿填入機密。 |
 | `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。開發版 DoH 另支援與 `dial_ip` 相同的 IP。 |
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
 | `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。開發版另提供 `lan_socks5`。local 永遠不指定 SOCKS5。 |
@@ -121,14 +122,37 @@ mkdir -m 700 runtime
 
 先執行既有 PTR、保留名稱、靜態紀錄、私有區、過濾與重新導向保護，再對最終名稱套用優先規則，第一條命中即停止分流。接著才用原有後綴清單，最後使用 `default`。因此上例的精確白名單可先於 HTTPS 類型封鎖，灰名單強制境外也先於國內父網域。需要強制境外的名稱應排在可能命中的本地規則之前。使用 `explain` 檢視名稱規則的 `rule`（從 1 開始）及路徑，類型封鎖會顯示 `reason=qtype`。
 
-- `local` 或 `remote` 後加一個空格，再填 `domain:`（含自身與子網域）、`full:`（精確）或 `keyword:`（不分 ASCII 大小寫的子字串，可跨標籤）。關鍵字限英數、點和連字號，須含英數。相鄰同動作合成一組，最多 256 組，避免為每條清單項目產生外掛。
+- `local`、`remote`、`gray` 或 `fallback` 後加一個空格，再填 `domain:`（含自身與子網域）、`full:`（精確）或 `keyword:`（不分 ASCII 大小寫的子字串，可跨標籤）。關鍵字限英數、點和連字號，須含英數。相鄰同動作合成一組，最多 256 組，避免為每條清單項目產生外掛。
 - 特例 `nxdomain qtype:65` 僅拒絕 HTTPS 記錄查詢，不會禁止 DoH 傳輸。此行單獨計為一組。不接受任意 MosDNS 指令或檔案引用。開發版另有 `regexp:` 子集，保留模式大小寫和跳脫。例如 Web 單行填 `remote regexp:^cdn[0-9]+\.example$`，JSON 字串中的反斜線需雙寫。限 256 條、每條最多 512 個可見 ASCII 字元，另限制編譯大小和巢狀深度。拒絕匹配空字串、反向參照、先行斷言及部分跨引擎不一致的寫法。離線檢查使用 Rust regex，實際匹配由 MosDNS 負責。仍應核對兩者對代表性名稱的判定。
 - 對帶有 `:@` 的 domain、full 以及 regexp 保留完整字串。它可能是清單來源的標記，但移除會改變匹配範圍。不把它解讀成篩選指令，也不自動補入去標記後的名稱。
 - **選擇 gray 預設值會先向本地透露未分類 A／AAAA 名稱**，必須提供 `resolution.local_ips`。本地回答通過下述全部位址檢查才會採用，否則循序向境外重查。其他類型走境外。若要重現計時備援，另選下列模式。
 
-**常備回退會同時向兩組上游透露未分類名稱。** 僅在接受此行為時選 `"default":"fallback"`，並提供 `resolution.local_ips`。本模式使用 MosDNS v5 的 fallback 外掛，primary 為本地，secondary 為境外，threshold 為 500 ms，always_standby 開啟。非位址查詢也進入此外掛。主路徑失敗或沒有任何命中本地清單的位址時可採用備援。門檻用於決定何時可採用已就緒的備援，並非整筆查詢的逾時上限。
+### 計時回退
 
-只要一個位址屬於本地即可接受混合答案，這比 gray 寬鬆。若另有 `remote_ips` 或 `deny_ips`，命中時仍丟棄本地結果，最終結果仍受拒絕清單保護。明確命中的境外規則不會改送本地。需要隱藏的名稱請指定境外路由並保留預設 remote。快取、DDNS 和實際代理出口需獨立驗收。
+使用 `"default":"fallback"` 讓未分類名稱走雙路回退，或只在指定規則使用回退。以下片段保留境外預設路徑。兩種 IP 判斷路徑都需要 `resolution.local_ips`。
+
+```json
+{
+  "default": "remote",
+  "ordered_rules": ["remote full:private.example", "gray keyword:cdn", "fallback domain:example"],
+  "resolution": {
+    "local_ips": ["192.0.2.0/24", "2001:db8::/48"],
+    "fallback_threshold_ms": 250,
+    "fallback_always_standby": false,
+    "fallback_require_all": true
+  }
+}
+```
+
+[核心的 fallback 外掛](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/sequence/fallback/fallback.go#L108-L165) 以本地為主路徑，境外為備援。所有 fallback 規則共用下列設定，Web 可在「分流與代理」展開「計時回退設定」。
+
+| `resolution` 欄位 | 預設 | 效果 |
+|---|---|---|
+| `fallback_threshold_ms` | 500 | 1–5000 毫秒。門檻決定何時可以採用或啟動備援，不保證總回應時間。 |
+| `fallback_always_standby` | true | 預設兩組上游都收到名稱。改為 false 後，本地失敗、回覆被捨棄或超過門檻時才啟動境外查詢。 |
+| `fallback_require_all` | false | 預設任一本地 IP 命中即可接受整組答案。改為 true 後，Answer 中的 A／AAAA 必須至少有一筆且全部屬於本地清單。 |
+
+命中 `remote_ips` 或 `deny_ips` 仍會捨棄本地答案。沒有位址的回答也會觸發回退。最終答案仍受 `deny_ips` 限制。需保密的名稱請在更寬的規則前指定 remote。gray 和 fallback 各有獨立快取。舊政策未指定新欄位時沿用原回退語意。同時使用 fallback 和灰名單或 `remote_ips` 時，因 IP 集合改在引用前建立，舊產生檔可能需要重新 render。請用新檔名並先 check。
 
 原有簡單欄位中的本地、境外、灰名單、私有區及保留後綴之間不允許重複或父子重疊。例如已有 `cn` 時，不能再加入 `example.cn`。未指定進階欄位的政策沿用原行為。
 
@@ -265,7 +289,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 
 ### 管理並行上游與優先規則
 
-在管理頁的「分流與代理」可逐行編輯優先規則。將要優先保留的例外排在較寬的條件之前，先預覽再保存。順序改變也會改變摘要。展開「DNS 監聽埠與加密上游」可分別啟用本地或境外第二上游，填入協定、TLS 身分、固定 IP 與埠。取消勾選並儲存會在新草稿停用該端點。灰名單預設路徑使用「解析策略」的 IP 清單。儲存不會套用到運行中的服務。
+在管理頁的「分流與代理」可逐行編輯優先規則。將要優先保留的例外排在較寬的條件之前，先預覽再保存。順序改變也會改變摘要。展開「DNS 監聽埠與加密上游」可分別啟用本地或境外第二上游，填入協定、TLS 身分、固定 IP、埠及選用的 DoH 路徑。取消勾選並儲存會在新草稿停用該端點。灰名單預設路徑使用「解析策略」的 IP 清單。儲存不會套用到運行中的服務。
 
 ## DNS 過濾與 AdGuard Home 邊界
 
@@ -402,7 +426,7 @@ python3 -B tests/rollback.py --core "$core" --openssl "$openssl" --doq
 ## 防污染能力及限制
 
 1. **傳輸與 bootstrap**　上游只接受 DoH／DoT。設定將憑證名稱保留在 `addr`，另以 `dial_addr` 指定已知 IP 和埠，保持 TLS 驗證開啟。沒有額外的明文 bootstrap 查詢。從可信渠道確認 IP，若供應商換址需更新政策。這沒有釘選憑證或公鑰。參考 [MosDNS 上游連線](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。
-2. **分流與 fallback**　一般分流按最終名稱決定單一路徑，gray 路徑依回覆循序重查，fallback 預設路徑啟用雙路常備回退。每組預設一個上游，新增第二個後由 MosDNS 在同組並行查詢，兩個端點均可能收到查詢，沒有固定先後順序。所有境外端點共用同一代理政策。`explain` 的 `parallel` 顯示可能的傳輸與路徑。明確指定的本地或境外路徑沒有故障時的跨路徑備援，全程不使用明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
+2. **分流與 fallback**　一般分流按最終名稱決定單一路徑，gray 路徑依回覆循序重查，fallback 可選雙路常備或按需回退。每組預設一個上游，新增第二個後由 MosDNS 在同組並行查詢，兩個端點均可能收到查詢，沒有固定先後順序。所有境外端點共用同一代理政策。`explain` 的 `parallel` 顯示可能的傳輸與路徑。明確指定的本地或境外路徑沒有故障時的跨路徑備援，全程不使用明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
 3. **信任界線**　TLS 降低上游傳輸被偽造或竄改的風險。仍需信任本機、CA、上游及政策來源。IP 清單只檢查 Answer 內的 A／AAAA，無法證明 IP 正確或排除清單內的偽造答案。未自行驗證 DNSSEC、CNAME 鏈、其他區段或 HTTPS／SVCB hints。不能防止惡意上游、阻斷、客戶端繞過服務或本機回環流量遭觀察。核心錯誤日誌可能包含查詢名稱。
 4. **代理出口**　MosDNS v5.3.4 的 SOCKS5 路徑採無帳密 TCP。需要認證的入口不相容，勿停用既有認證。連上代理不保證最終走指定節點，代理可能選 DIRECT，TUN 也可能攔截直連。以受控上游紀錄、代理記錄及隔離環境的流量觀察驗證實際出口與失敗時無外洩。
 5. **後續範圍**　尚未加入動態私有反查、遠端清單自動更新與版本回退、服務自動安裝或高可用性。目前不適合直接替代兩台主機的完整政策。

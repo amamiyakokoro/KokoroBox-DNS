@@ -70,7 +70,7 @@ class _DoH(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             url = urlsplit(self.path)
-            if (url.scheme or url.netloc or url.fragment or url.path != "/dns-query"
+            if (url.scheme or url.netloc or url.fragment or url.path != self.server.doh_path
                     or "Transfer-Encoding" in self.headers):
                 raise ValueError
             if self.command == "POST":
@@ -130,6 +130,7 @@ class Upstream(ThreadingTCPServer):
         self.context, self.transport, self.ip = context, transport, ip
         self.peers, self.snis, self.requests, self.errors = [], [], [], []
         # (lowercase name, qtype) -> (rcode, ttl, addresses)
+        self.doh_path = "/dns-query"
         self.records = {}
         self.questions = []
         self._active = set()

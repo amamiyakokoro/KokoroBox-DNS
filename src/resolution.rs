@@ -10,6 +10,9 @@ use serde_json::{json, Value};
 #[serde(default, deny_unknown_fields)]
 pub struct Resolution {
     cache_entries: u32,
+    fallback_threshold_ms: Option<u16>,
+    fallback_always_standby: Option<bool>,
+    fallback_require_all: bool,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
     deny_ips: Vec<String>,
@@ -28,9 +31,15 @@ impl Resolution {
     pub fn prepare(
         &self,
         plugins: &mut Vec<Value>,
-        gray_default: bool,
+        gray: bool,
         fallback: bool,
     ) -> Result<(), String> {
+        if self
+            .fallback_threshold_ms
+            .is_some_and(|ms| !(1..=5000).contains(&ms))
+        {
+            return Err("fallback_threshold_ms must be in 1..5000".into());
+        }
         if self.cache_entries > 1_000_000 {
             return Err("cache_entries exceeds 1000000 per route".into());
         }
@@ -51,12 +60,33 @@ impl Resolution {
             "unsafe_ips",
             cidrs(&self.deny_ips, false).map_err(|e| format!("deny_ips: {e}"))?,
         );
-        if fallback {
-            // MosDNS resp_ip accepts any matching address, including mixed
-            // answers. The strict gray path below still requires every IP.
-            if self.local_ips.is_empty() {
-                return Err("fallback requires local_ips".into());
+        if !gray && !fallback && (!self.remote_ips.is_empty() || !self.local_ips.is_empty()) {
+            return Err("local_ips and remote_ips require gray or fallback".into());
+        }
+        if fallback && self.local_ips.is_empty() {
+            return Err("fallback requires local_ips".into());
+        }
+        if gray || (fallback && self.fallback_require_all) {
+            if self.local_ips.is_empty() && gray {
+                return Err("gray route requires local_ips".into());
             }
+            // resp_ip is existential, so reject ANY address outside the allowed union.
+            let outside = cidrs(&self.local_ips, true).map_err(|e| format!("local_ips: {e}"))?;
+            if outside.is_empty() {
+                return Err("strict local_ips cannot cover all addresses".into());
+            }
+            ip_set(plugins, "outside_local", outside);
+        }
+        if gray || fallback {
+            ip_set(
+                plugins,
+                "prefer_remote",
+                cidrs(&self.remote_ips, false).map_err(|e| format!("remote_ips: {e}"))?,
+            );
+        }
+        if fallback {
+            // Always require a positive local match. The optional complement
+            // check also rejects mixed replies, without accepting empty ones.
             ip_set(
                 plugins,
                 "fallback_local",
@@ -66,6 +96,9 @@ impl Resolution {
                 json!({"exec":"$local_tls"}),
                 json!({"matches":["!resp_ip $fallback_local"],"exec":"drop_resp"}),
             ];
+            if self.fallback_require_all {
+                primary.push(json!({"matches":["resp_ip $outside_local"],"exec":"drop_resp"}));
+            }
             for (set, ips) in [
                 ("prefer_remote", &self.remote_ips),
                 ("unsafe_ips", &self.deny_ips),
@@ -78,29 +111,8 @@ impl Resolution {
             plugins.push(json!({"tag":"fallback_secondary","type":"sequence","args":[{"exec":"$remote_tls"}]}));
             plugins.push(json!({"tag":"standby","type":"fallback","args":{
                 "primary":"fallback_primary","secondary":"fallback_secondary",
-                "threshold":500,"always_standby":true}}));
-        }
-        let gray = !self.gray_domains.is_empty() || gray_default;
-        if !gray && !fallback && (!self.remote_ips.is_empty() || !self.local_ips.is_empty()) {
-            return Err("local_ips and remote_ips require gray or fallback".into());
-        }
-        if gray {
-            if self.local_ips.is_empty() {
-                return Err("gray route requires local_ips".into());
-            }
-            // resp_ip is existential, so reject ANY address outside the allowed union.
-            let outside = cidrs(&self.local_ips, true).map_err(|e| format!("local_ips: {e}"))?;
-            if outside.is_empty() {
-                return Err("gray local_ips cannot cover all addresses".into());
-            }
-            ip_set(plugins, "outside_local", outside);
-        }
-        if gray || fallback {
-            ip_set(
-                plugins,
-                "prefer_remote",
-                cidrs(&self.remote_ips, false).map_err(|e| format!("remote_ips: {e}"))?,
-            );
+                "threshold":self.fallback_threshold_ms.unwrap_or(500),
+                "always_standby":self.fallback_always_standby.unwrap_or(true)}}));
         }
         Ok(())
     }

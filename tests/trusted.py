@@ -46,7 +46,7 @@ def check_pair(port, suffix, ip=None):
 
 @contextmanager
 def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
-          resolution=None, *, front_test=False, unreachable_lan=False, pair=None, standby=False):
+          resolution=None, *, front_test=False, unreachable_lan=False, pair=None, standby=False, ordered=None):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
@@ -75,6 +75,10 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         for tag, server, name in [("local", local, "local.test"), ("remote", remote, expected_name)]:
             data[tag] = dict(transport=server.transport, server_name=name,
                              dial_ip=HOST, port=server.addr[1])
+            if server.transport == "doh" and server.doh_path != "/dns-query":
+                data[tag]["doh_path"] = server.doh_path
+        if ordered:
+            data["ordered_rules"] = ordered
         if standby:
             data.update(default="fallback", resolution=dict(local_ips=["192.0.2.0/24"],
                         deny_ips=["203.0.113.1"]), ordered_rules=[
@@ -407,6 +411,62 @@ def fallback_checks(core, trusted, root, contexts):
         print(f"PASS fallback mixed, rejected, negative, AAAA, delay {elapsed:.3f}s, outages, regex", flush=True)
 
 
+def timed_rule_checks(core, trusted, root, contexts):
+    """Measure actual requests at both TLS endpoints, including the SOCKS5 route."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        local.doh_path, remote.doh_path = "/local/query", "/team/profile-2"
+        settings = dict(local_ips=["192.0.2.0/24", "2001:db8::/48"],
+                        remote_ips=["192.0.2.99"], deny_ips=["203.0.113.9"],
+                        fallback_threshold_ms=250, fallback_always_standby=False,
+                        fallback_require_all=True)
+        ordered = ["remote full:private.group.test", "gray keyword:cdn",
+                   "fallback domain:group.test", "local domain:test"]
+        with start(Path(tmp), core, trusted, local, remote, relay, True,
+                   "resolver.test", settings, ordered=ordered) as port:
+            def check(name, tcp, expected, kind=1):
+                result = answers(port, tcp, name, kind, 0 if expected else 2)
+                assert [r[2] for r in result] == [ip_address(ip).packed for ip in expected], name
+
+            local.records["v6.group.test", 28] = (0, 30, ["2001:db8::1", "2001:db8:1::1"])
+            remote.records["v6.group.test", 28] = (0, 30, ["2001:db8:1::2"])
+            for tcp in (False, True):
+                check("fast.group.test", tcp, [local.ip])
+                check("cdn.group.test", tcp, [local.ip])
+                check("private.group.test", tcp, [remote.ip])
+                check("v6.group.test", tcp, ["2001:db8:1::2"], 28)
+                for label, ips in [("mixed", [local.ip, remote.ip]), ("empty", []),
+                                   ("prefer", ["192.0.2.99"]), ("deny", ["203.0.113.9"])]:
+                    name = label + ".group.test"
+                    local.records[name, 1] = (0, 30, ips)
+                    check(name, tcp, [remote.ip])
+                    assert (name, 1) in local.questions and (name, 1) in remote.questions
+            assert ("private.group.test", 1) not in local.questions
+            assert ("v6.group.test", 28) in local.questions
+            original = local.answer
+
+            def slow(*args):
+                time.sleep(1.25)
+                return original(*args)
+
+            local.answer = slow
+            before = time.monotonic()
+            check("late.group.test", True, [remote.ip])
+            elapsed = time.monotonic() - before
+            assert .20 < elapsed < 1.2, elapsed
+            local.stop()
+            check("outage.group.test", False, [remote.ip])
+            relay.stop()
+            check("lost.group.test", True, [])
+            for name in ("fast.group.test", "cdn.group.test"):
+                assert local.questions.count((name, 1)) == 2
+                assert (name, 1) not in remote.questions
+            assert set(relay.targets) == {remote.addr} and sorted(remote.peers) == sorted(relay.peers)
+        print(f"PASS scoped gray/fallback, delayed {elapsed:.3f}s, strict A/AAAA, custom DoH paths, SOCKS5 and outages", flush=True)
+
+
 def run(core, openssl, root, expiry):
     ip_identity_checks(core, openssl, root)
     local, local_ca = make_identity(root, openssl, "local.test")
@@ -417,6 +477,7 @@ def run(core, openssl, root, expiry):
     lan_down_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
     fallback_checks(core, trusted, root, (local, remote))
+    timed_rule_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):
             with tempfile.TemporaryDirectory(dir=root) as tmp:

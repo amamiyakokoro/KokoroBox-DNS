@@ -209,8 +209,11 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "gray_domains",
                     "local_ips",
                     "remote_ips",
+                    "fallback_threshold_ms",
+                    "fallback_always_standby",
+                    "fallback_require_all",
                 ],
-                _ => &["dial_ip", "port", "server_name", "transport"],
+                _ => &["dial_ip", "doh_path", "port", "server_name", "transport"],
             };
             for &sub in fields {
                 compare(format!("{k}.{sub}"), &a[k][sub], &b[k][sub]);
@@ -333,9 +336,17 @@ impl Editor {
             }
             if GROUPS.contains(&key.as_str()) && key != "filter" {
                 for (field, value) in v.as_object().ok_or(INVALID)? {
-                    if key == "resolution"
-                        && value.is_null()
-                        && matches!(field.as_str(), "ddns_ttl" | "cache_entries")
+                    if value.is_null()
+                        && ((key == "resolution"
+                            && matches!(
+                                field.as_str(),
+                                "ddns_ttl"
+                                    | "cache_entries"
+                                    | "fallback_threshold_ms"
+                                    | "fallback_always_standby"
+                                    | "fallback_require_all"
+                            ))
+                            || (matches!(key.as_str(), "local" | "remote") && field == "doh_path"))
                     {
                         if let Some(m) = next[key].as_object_mut() {
                             m.remove(field);

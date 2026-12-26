@@ -86,6 +86,7 @@
     <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
     <p>支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。</p>
     <p><code>local full:keep.example.cn · remote keyword:sample · nxdomain qtype:65 · local domain:cn</code></p>
+    <p><code>gray domain:cdn.example · fallback full:video.example</code></p>
     <textarea autocomplete="off" rows="5" spellcheck="false" id="ordered_rules"></textarea>
     <div class="columns">
       <div>
@@ -96,8 +97,8 @@
       </div>
       <aside>
         <label for="fallback">未分類網域</label>
-        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option><option value="gray">依 IP 判斷（灰名單）</option><option value="fallback">雙路常備回退（500 ms）</option></select>
-        <p>常備回退會把未分類查詢送至兩組上游，任一本地 IP 命中即可採用整組答案。須填寫本地 IP。</p>
+        <select autocomplete="off" id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option><option value="gray">依 IP 判斷（灰名單）</option><option value="fallback">計時回退</option></select>
+        <p>計時回退須填寫本地 IP，預設同步查詢兩組上游。可在下方調整。</p>
         <p>選擇灰名單會先將未分類 A／AAAA 名稱送至本地，須填寫灰名單本地 IP。</p>
         <label class="switch">境外經 SOCKS5<input autocomplete="off" id="proxy" type="checkbox" role="switch"></label>
         <label class="switch">信任區網代理（私有 IPv4）<input autocomplete="off" id="lanProxy" type="checkbox" role="switch"></label>
@@ -107,6 +108,23 @@
         <p>每行一個網域後綴，請勿加入重疊項目。</p>
       </aside>
     </div>
+    <details id="fallback_settings">
+      <summary>計時回退設定</summary>
+      <p>適用於 fallback 規則和未分類網域的計時回退。本地答案不可用時立即請求備援。</p>
+      <div class="fields">
+        <div>
+          <label for="fallback_threshold_ms">回退門檻（毫秒）</label>
+          <input id="fallback_threshold_ms" autocomplete="off" inputmode="numeric" placeholder="500">
+          <p>1–5000 毫秒。留白使用 500 毫秒。</p>
+        </div>
+        <div>
+          <label class="switch">同步查詢境外備援<input id="fallback_always_standby" autocomplete="off" type="checkbox" role="switch"></label>
+          <p>關閉後，等到本地失敗或超過門檻才查境外。</p>
+          <label class="switch">要求全部 IP 符合本地清單<input id="fallback_require_all" autocomplete="off" type="checkbox" role="switch"></label>
+          <p>預設任一位址命中即可。開啟後，混合答案會改用備援。</p>
+        </div>
+      </div>
+    </details>
     <details id="connection">
       <summary>DNS 監聽埠與加密上游</summary>
       <p>只修改草稿。DoH 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
@@ -123,6 +141,10 @@
           <input id="local_dial_ip" autocomplete="off" spellcheck="false">
           <label for="local_port">上游埠</label>
           <input id="local_port" autocomplete="off" inputmode="numeric">
+          <div id="local_path_field" hidden>
+            <label for="local_doh_path">DoH 路徑</label>
+            <input id="local_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
+          </div>
         </div>
         <div>
           <h2>境外上游</h2>
@@ -134,6 +156,10 @@
           <input id="remote_dial_ip" autocomplete="off" spellcheck="false">
           <label for="remote_port">上游埠</label>
           <input id="remote_port" autocomplete="off" inputmode="numeric">
+          <div id="remote_path_field" hidden>
+            <label for="remote_doh_path">DoH 路徑</label>
+            <input id="remote_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
+          </div>
         </div>
       </div>
       <p>兩個端點都可能收到查詢。並行無法驗證答案。</p>
@@ -150,6 +176,10 @@
             <input id="local_secondary_dial_ip" autocomplete="off" spellcheck="false">
             <label for="local_secondary_port">上游埠</label>
             <input id="local_secondary_port" autocomplete="off" inputmode="numeric">
+            <div id="local_secondary_path_field" hidden>
+              <label for="local_secondary_doh_path">DoH 路徑</label>
+              <input id="local_secondary_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
+            </div>
           </div>
         </div>
         <div>
@@ -164,6 +194,10 @@
             <input id="remote_secondary_dial_ip" autocomplete="off" spellcheck="false">
             <label for="remote_secondary_port">上游埠</label>
             <input id="remote_secondary_port" autocomplete="off" inputmode="numeric">
+            <div id="remote_secondary_path_field" hidden>
+              <label for="remote_secondary_doh_path">DoH 路徑</label>
+              <input id="remote_secondary_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
+            </div>
           </div>
         </div>
       </div>
@@ -208,13 +242,13 @@
         <textarea autocomplete="off" id="gray_domains" rows="3" spellcheck="false" placeholder="cdn.example"></textarea>
       </div>
       <div>
-        <label for="local_ips">灰名單和常備回退的本地 IP</label>
-        <p>每行一個 IP 或 CIDR。灰名單要求所有位址命中，常備回退只需任一位址命中。</p>
+        <label for="local_ips">灰名單和計時回退的本地 IP</label>
+        <p>每行一個 IP 或 CIDR。灰名單要求所有位址命中，計時回退可調整。</p>
         <textarea autocomplete="off" id="local_ips" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
       </div>
       <div>
         <label for="remote_ips">灰名單優先境外 IP</label>
-        <p>灰名單或常備回退命中任一位址時，捨棄本地答案。</p>
+        <p>灰名單或計時回退命中任一位址時，捨棄本地答案。</p>
         <textarea autocomplete="off" id="remote_ips" rows="3" spellcheck="false" placeholder="198.51.100.0/24"></textarea>
       </div>
       <div>
