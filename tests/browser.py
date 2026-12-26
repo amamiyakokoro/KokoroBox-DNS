@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "web"))
-from server import Editor, Server
+from server import Editor, Handler, Server
 
 BIN = ROOT / "target/debug/kokorobox-dns"
 HOST = "127.0.0.1"
@@ -207,6 +207,93 @@ def check_import(tab, tmp, editor):
     print("PASS raw SHA-256, missing / invalid / mismatch, byte limits, preview and isolated save")
 
 
+class Observed(Handler):
+    """Record decisions only. No credentials, query strings or bodies."""
+    def send_response(self, code, message=None):
+        self.server.events.append((self.command, self.path.partition("?")[0], code,
+                                   self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")))
+        super().send_response(code, message)
+
+
+class Peer(Observed):
+    """Separate non-management origin with no script or management credentials."""
+    def do_GET(self):
+        # Do not inherit the editor's outbound restrictions on the test peer.
+        page = b"<!doctype html><title>Peer</title>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
+
+
+def check_csp(tab, peer, url):
+    # No bypassCSP, injected event handlers or CSP relaxations. Observe what
+    # the actual page policy does with newly inserted elements and a fetch.
+    assert tab.js("""(() => {
+        window.violations = [];
+        addEventListener('securitypolicyviolation', event => {
+            if (event.disposition === 'enforce') violations.push(event.effectiveDirective);
+        });
+        const peer = """ + json.dumps(url) + """;
+        const script = document.createElement('script');
+        script.textContent = 'window.inlineRan = true';
+        document.body.append(script);
+        const base = document.createElement('base');
+        base.href = peer + '/base/';
+        document.head.append(base);
+        const image = new Image();
+        image.src = peer + '/image';
+        document.body.append(image);
+        const form = document.createElement('form');
+        form.action = peer + '/submit';
+        document.body.append(form);
+        form.submit();
+        return fetch(peer + '/connect').then(() => false, () => true);
+    })()""")
+    tab.wait("['script-src-elem','connect-src','img-src','base-uri','form-action']"
+             ".every(name => window.violations.includes(name))")
+    assert tab.js("!window.inlineRan && document.baseURI === location.href")
+    assert not peer.events, "CSP probe reached the other origin"
+    print("PASS enforced CSP blocked inline script, fetch, image, base and form")
+
+
+def check_origins(tab, server, origin, peer_url):
+    # localhost and 127.0.0.1 are distinct sites. Two ports alone are not.
+    alias = peer_url.replace(HOST, "localhost")
+    for site, url in (("same-site", peer_url), ("cross-site", alias)):
+        tab.go(url + "/")
+        start = len(server.events)
+        results = tab.js("""(async () => {
+            const target = """ + json.dumps(origin) + """;
+            const request = options => fetch(target + '/api/save', options)
+                .then(r => r.type, () => 'rejected');
+            const simple = await request({method:'POST', mode:'no-cors', body:'{}'});
+            const json = await request({method:'POST', body:'{}',
+                headers:{'Content-Type':'application/json', Authorization:'Bearer dummy'}});
+            const frame = document.createElement('iframe');
+            frame.src = target + '/';
+            document.body.append(frame);
+            return [simple, json];
+        })()""")
+        assert results == ["rejected", "rejected"], (site, results)
+        deadline = time.monotonic() + 3
+        while len(server.events) < start + 3 and time.monotonic() < deadline:
+            time.sleep(.03)
+        events = server.events[start:]
+        assert events == [
+            ("POST", "/api/save", 403, url, site),
+            ("OPTIONS", "/api/save", 403, url, site),
+            ("GET", "/", 403, None, site)
+        ], events
+    # Same IP and port with a different Host must not open the management UI.
+    start = len(server.events)
+    tab.go(origin.replace(HOST, "localhost") + "/")
+    assert server.events[start][:3] == ("GET", "/", 403), server.events[start:]
+    assert server.editor.revision == 1 and len(list(server.editor.workspace.iterdir())) == 1
+    print("PASS same-site and cross-site POST, preflight, iframe and Host alias rejected")
+
+
 def exercise(tab, tmp):
     policy = tmp / "source.json"
     original = (ROOT / "examples/policy.json").read_bytes()
@@ -215,10 +302,15 @@ def exercise(tab, tmp):
     log.write_bytes(b'2026-01-01T01:02:03\tINFO\tdispatch.r0\tkbox_query\t'
                     b'{"uqid":1,"qname":"query.private.example","qtype":1,"rcode":3}\n')
     editor = Editor(policy, BIN, tmp / "drafts", log)
-    with serving(Server(editor)) as origin:
+    server, peer = Server(editor), Server(None)
+    server.RequestHandlerClass, peer.RequestHandlerClass = Observed, Peer
+    server.events, peer.events = [], []
+    with serving(server) as origin, serving(peer) as peer_url:
         tab.go(origin + "/")
         login(tab, editor)
         check_import(tab, tmp, editor)
+        check_csp(tab, peer, peer_url)
+        check_origins(tab, server, origin, peer_url)
     assert policy.read_bytes() == original
 
 

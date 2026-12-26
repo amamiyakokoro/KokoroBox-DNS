@@ -67,7 +67,14 @@ class WebTest(unittest.TestCase):
         for path in ("/api/state", "/../source.json", "/%2e%2e/source.json", "/server.py", "/?token=x"):
             self.assertEqual(self.request(path, method="GET")[0], 404)
         self.assertEqual(self.request("/api/state")[0], 200)
-        self.assertEqual(self.request("/api/save", method="OPTIONS")[0], 501)
+        code, headers, raw = self.request("/api/save", method="OPTIONS", Origin="http://localhost:12345",
+                                          **{"Access-Control-Request-Method": "POST",
+                                             "Access-Control-Request-Headers": "authorization,content-type"})
+        self.assertEqual(code, 403)
+        self.assertEqual(json.loads(raw), {"error": "Request rejected"})
+        self.assertNotIn("Access-Control-Allow-Headers", headers)
+        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["Cache-Control"], "no-store")
 
     def test_desktop_icon(self):
         code, headers, html = self.request("/", method="GET", Authorization=None, Origin=None)

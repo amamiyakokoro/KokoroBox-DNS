@@ -263,6 +263,10 @@ class Handler(BaseHTTPRequestHandler):
                 and (origins == ["http://" + host] or (not post and not origins))
                 and (not sites or sites == ["same-origin"] or (not post and sites == ["none"])))
 
+    def do_OPTIONS(self):
+        # There is no cross-origin API. Use the same headers as other denials.
+        self.deny()
+
     def do_GET(self):
         if not self.allowed():
             return self.deny()
