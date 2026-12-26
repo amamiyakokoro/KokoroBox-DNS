@@ -1,0 +1,442 @@
+//! Versioned, offline policy edits. The active pair and TLS paths are never writable.
+use crate::{
+    console::{private_file, random},
+    Language, Policy, RemotePath,
+};
+use serde::{
+    de::{Error, MapAccess, SeqAccess, Visitor},
+    Deserialize, Deserializer,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+pub const LOG_UNAVAILABLE: &str = "log input unavailable";
+pub const LIMIT: usize = 4 * 1024 * 1024;
+const INVALID: &str = "政策欄位或格式不正確";
+const GROUPS: [&str; 5] = ["records", "resolution", "filter", "local", "remote"];
+const FIELDS: [&str; 11] = [
+    "filter",
+    "records",
+    "resolution",
+    "local",
+    "remote",
+    "listen_port",
+    "remote_path",
+    "default",
+    "local_domains",
+    "remote_domains",
+    "query_log",
+];
+
+// Reject duplicate JSON keys at any depth before merging a partial update.
+struct Unique(Value);
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct ReadValue;
+        impl<'de> Visitor<'de> for ReadValue {
+            type Value = Unique;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut input: M) -> Result<Unique, M::Error> {
+                let mut obj = serde_json::Map::new();
+                while let Some((key, Unique(val))) = input.next_entry::<String, Unique>()? {
+                    if obj.insert(key, val).is_some() {
+                        return Err(M::Error::custom("duplicate key"));
+                    }
+                }
+                Ok(Unique(Value::Object(obj)))
+            }
+            fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Unique, S::Error> {
+                let mut list = Vec::new();
+                while let Some(Unique(v)) = seq.next_element()? {
+                    list.push(v);
+                }
+                Ok(Unique(Value::Array(list)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Unique, E> {
+                Ok(Unique(v.into()))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Unique, E> {
+                Ok(Unique(v.into()))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Unique, E> {
+                Ok(Unique(v.into()))
+            }
+            fn visit_unit<E>(self) -> Result<Unique, E> {
+                Ok(Unique(Value::Null))
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Unique, E> {
+                Ok(Unique(v.into()))
+            }
+        }
+        d.deserialize_any(ReadValue)
+    }
+}
+
+fn shape(data: &Value) -> Result<(), String> {
+    if !data.is_object()
+        || GROUPS.iter().any(|&k| {
+            data.get(k)
+                .is_some_and(|v| !v.is_object() && !(k == "filter" && v.is_null()))
+        })
+        || !data["default"].is_string()
+        || !(data["remote_path"] == "direct" || data["remote_path"]["socks5"].is_string())
+    {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+fn view(policy: &Value) -> Value {
+    let mut out = json!({});
+    for field in FIELDS {
+        if let Some(value) = policy.get(field) {
+            out[field] = value.clone();
+        }
+    }
+    out
+}
+fn normalized(policy: &Value, network: bool) -> Value {
+    let mut v = view(policy);
+    if !network {
+        for field in ["local", "remote", "listen_port"] {
+            v.as_object_mut().unwrap().remove(field);
+        }
+    }
+    let defaults = json!({"query_log":false,"filter":{"enabled":false,"response":"nxdomain","rules":[]},
+        "records":{"hosts":[],"ptr":[],"ptr_from_hosts":false,"redirects":[],"private_domains":[]},
+        "resolution":{"cache_entries":0,"ddns_domains":[],"ddns_ttl":null,"deny_ips":[],"gray_domains":[],"local_ips":[],"remote_ips":[]}});
+    for (field, default) in defaults.as_object().unwrap() {
+        if v[field].is_null() {
+            v[field] = default.clone();
+        } else if let Some(map) = default.as_object() {
+            for (k, value) in map {
+                if v[field].get(k).is_none() {
+                    v[field][k] = value.clone();
+                }
+            }
+        }
+    }
+    if v["records"]["ptr_from_hosts"] == false {
+        v["records"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ptr_from_hosts");
+    }
+    if let Some(lines) = v["filter"]["rules"].as_array_mut() {
+        lines.retain(|l| l.as_str().is_some_and(|s| !s.trim().is_empty()));
+    }
+    v
+}
+fn diff(old: &Value, new: &Value, network: bool) -> Value {
+    let (a, b) = (normalized(old, network), normalized(new, network));
+    let mut changes = Vec::new();
+    let mut compare = |field: String, x: &Value, y: &Value| {
+        if x == y {
+            return;
+        }
+        let mut change = json!({"field":field});
+        if let (Some(before), Some(after)) = (x.as_array(), y.as_array()) {
+            let mut delta = BTreeMap::<String, i64>::new();
+            for v in before {
+                *delta.entry(v.to_string()).or_default() -= 1;
+            }
+            for v in after {
+                *delta.entry(v.to_string()).or_default() += 1;
+            }
+            change["added"] = json!(delta.values().map(|n| (*n).max(0)).sum::<i64>());
+            change["removed"] = json!(delta.values().map(|n| (-n).max(0)).sum::<i64>());
+        }
+        changes.push(change);
+    };
+    for k in a.as_object().unwrap().keys().map(String::as_str) {
+        if GROUPS.contains(&k) {
+            let fields: &[&str] = match k {
+                "filter" => &["enabled", "rules", "response"],
+                "records" => &[
+                    "hosts",
+                    "ptr",
+                    "ptr_from_hosts",
+                    "redirects",
+                    "private_domains",
+                ],
+                "resolution" => &[
+                    "cache_entries",
+                    "ddns_ttl",
+                    "ddns_domains",
+                    "deny_ips",
+                    "gray_domains",
+                    "local_ips",
+                    "remote_ips",
+                ],
+                _ => &["dial_ip", "port", "server_name", "transport"],
+            };
+            for &sub in fields {
+                compare(format!("{k}.{sub}"), &a[k][sub], &b[k][sub]);
+            }
+        } else {
+            compare(k.to_string(), &a[k], &b[k]);
+        }
+    }
+    let hash = |v: &Value| format!("{:x}", Sha256::digest(v.to_string().as_bytes()));
+    json!({"changes":changes,"before_sha256":hash(&a),"after_sha256":hash(&b)})
+}
+
+pub struct Editor {
+    policy: Value,
+    revision: u64,
+    dir: PathBuf,
+    log: Option<PathBuf>,
+    web: u16,
+    active: u16,
+}
+fn conflicts(v: &Value, port: u16) -> bool {
+    let same = |n: &Value| n.as_u64() == Some(port as u64);
+    same(&v["listen_port"])
+        || ["dot_port", "doh_port"]
+            .iter()
+            .any(|k| same(&v["client_tls"][k]))
+        || v["remote_path"]["socks5"] == format!("127.0.0.1:{port}")
+        || ["local", "remote"]
+            .iter()
+            .any(|k| v[k]["dial_ip"] == "127.0.0.1" && same(&v[k]["port"]))
+}
+impl Editor {
+    pub fn open(
+        path: &str,
+        via: Option<RemotePath>,
+        dir: PathBuf,
+        log: Option<PathBuf>,
+        web: u16,
+        config: Option<&str>,
+    ) -> Result<Self, String> {
+        // Validate and edit one snapshot. Never follow a link or wait on a FIFO.
+        let mut bytes = Vec::new();
+        open_regular(Path::new(path))?
+            .take((LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > LIMIT {
+            return Err("policy too large".into());
+        }
+        let Unique(mut policy) = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        if !policy.is_object() {
+            return Err(INVALID.into());
+        }
+        if let Some(route) = via {
+            policy["remote_path"] = match route {
+                RemotePath::Direct => json!("direct"),
+                RemotePath::Socks5(addr) => json!({"socks5":addr}),
+            };
+        }
+        shape(&policy)?;
+        let model: Policy = serde_json::from_value(policy.clone()).map_err(|_| INVALID)?;
+        let expected = crate::compile_model(&model)?;
+        if let Some(config) = config {
+            crate::verify_output(config, expected)?;
+        }
+        if conflicts(&policy, web) {
+            return Err("web port conflicts with DNS, proxy or upstream".into());
+        }
+        if let Some(p) = &log {
+            open_regular(p)?;
+        }
+        let active = policy["listen_port"].as_u64().ok_or(INVALID)? as u16;
+        Ok(Self {
+            policy,
+            revision: 0,
+            dir,
+            log,
+            web,
+            active,
+        })
+    }
+    pub fn api(&mut self, action: &str, raw: &[u8], lang: Language) -> Result<Value, String> {
+        let Unique(req) = serde_json::from_slice(raw).map_err(|_| "invalid JSON")?;
+        if req == json!({}) {
+            if action == "/api/state" {
+                return Ok(
+                    json!({"settings":view(&self.policy),"revision":self.revision,
+                    "logs":self.log.is_some(),"port":self.active,
+                    "servers":[self.policy["local"]["server_name"],self.policy["remote"]["server_name"]]}),
+                );
+            }
+            if action == "/api/logs" {
+                return logs(self.log.as_deref().ok_or("未指定日誌檔案")?)
+                    .map_err(|_| LOG_UNAVAILABLE.to_string());
+            }
+        }
+        if !matches!(action, "/api/preview" | "/api/save")
+            || req.as_object().map(|m| m.len()) != Some(2)
+        {
+            return Err(INVALID.into());
+        }
+        if req["revision"].as_u64() != Some(self.revision) {
+            return Err("版本已變更，請重新載入".into());
+        }
+        let mut next = self.policy.clone();
+        for (key, v) in req["settings"].as_object().ok_or(INVALID)? {
+            if !FIELDS.contains(&key.as_str()) {
+                return Err(INVALID.into());
+            }
+            if GROUPS.contains(&key.as_str()) && key != "filter" {
+                for (field, value) in v.as_object().ok_or(INVALID)? {
+                    if key == "resolution"
+                        && value.is_null()
+                        && matches!(field.as_str(), "ddns_ttl" | "cache_entries")
+                    {
+                        if let Some(m) = next[key].as_object_mut() {
+                            m.remove(field);
+                        }
+                    } else {
+                        next[key][field] = value.clone();
+                    }
+                }
+            } else {
+                next[key] = v.clone();
+            }
+        }
+        shape(&next)?;
+        if conflicts(&next, self.web) {
+            return Err("管理埠與政策衝突".into());
+        }
+        let bytes = next.to_string();
+        if bytes.len() > LIMIT {
+            return Err("policy too large".into());
+        }
+        let model: Policy = serde_json::from_str(&bytes).map_err(|_| INVALID)?;
+        let config = model.compile().map_err(|e| {
+            if e.starts_with("overlapping suffixes:") {
+                "網域後綴重疊，請檢查分流與私有網域".to_string()
+            } else {
+                lang.message(&e)
+            }
+        })?;
+        if let Some(tls) = model.client_tls {
+            tls.check_files().map_err(|_| INVALID)?;
+        }
+        let mut counts = json!({});
+        for p in config["plugins"].as_array().ok_or(INVALID)? {
+            if let Some(tag) = p["tag"].as_str().filter(|_| p["type"] == "domain_set") {
+                counts[tag] = json!(p["args"]["exps"].as_array().map_or(0, Vec::len));
+            }
+        }
+        let network = ["local", "remote", "listen_port"]
+            .iter()
+            .any(|k| req["settings"].get(k).is_some());
+        let delta = diff(&self.policy, &next, network);
+        let mut folder = None;
+        if action == "/api/save" {
+            let mut rendered = serde_json::to_vec_pretty(&config).map_err(|_| INVALID)?;
+            rendered.push(b'\n');
+            folder = Some(
+                self.save(bytes.as_bytes(), &rendered)
+                    .map_err(|_| "無法儲存草稿")?,
+            );
+            self.revision += 1;
+            self.policy = next;
+        }
+        Ok(json!({"counts":counts,"diff":delta,"revision":self.revision,"folder":folder}))
+    }
+    fn save(&self, policy: &[u8], config: &[u8]) -> std::io::Result<String> {
+        let suffix = &random()?[..16];
+        let name = format!("draft-{suffix}");
+        let stage = self.dir.join(format!(".tmp-{suffix}"));
+        fs::DirBuilder::new().mode(0o700).create(&stage)?;
+        let result = private_file(&stage.join("policy.json"), policy)
+            .and_then(|_| private_file(&stage.join("mosdns.json"), config))
+            .and_then(|_| fs::rename(&stage, self.dir.join(&name)));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(stage);
+        }
+        result.map(|_| name)
+    }
+}
+
+fn open_regular(path: &Path) -> Result<fs::File, String> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| INVALID)?;
+    if !file.metadata().map_err(|_| INVALID)?.is_file() {
+        return Err(INVALID.into());
+    }
+    Ok(file)
+}
+fn logs(path: &Path) -> Result<Value, String> {
+    let mut file = open_regular(path)?;
+    let start = file
+        .metadata()
+        .map_err(|_| INVALID)?
+        .len()
+        .saturating_sub(512 * 1024);
+    file.seek(SeekFrom::Start(start)).map_err(|_| INVALID)?;
+    let mut raw = Vec::new();
+    file.take(512 * 1024)
+        .read_to_end(&mut raw)
+        .map_err(|_| INVALID)?;
+    let mut blocks = HashSet::new();
+    let mut rows = Vec::new();
+    for bytes in raw.split(|b| *b == b'\n') {
+        let Ok(line) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        let mut parts = line.splitn(5, '\t');
+        let (Some(time), Some("INFO"), _, Some(tag @ ("kbox_query" | "kbox_block")), Some(msg)) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(msg) else {
+            continue;
+        };
+        let (Some(uid), Some(kind), Some(name)) =
+            (v["uqid"].as_u64(), v["qtype"].as_u64(), v["qname"].as_str())
+        else {
+            continue;
+        };
+        let code = v["rcode"].as_u64();
+        let key = (uid, kind, code);
+        if tag == "kbox_block" {
+            blocks.insert(key);
+            continue;
+        }
+        rows.push(json!({"name":name.chars().take(255).collect::<String>(),"time":time.chars().take(19).collect::<String>(),
+            "code":code,"kind":kind,"blocked":blocks.remove(&key)}));
+    }
+    rows.reverse();
+    rows.truncate(500);
+    let mut hits = BTreeMap::new();
+    for (index, r) in rows.iter().rev().enumerate() {
+        if r["blocked"] == true {
+            hits.entry(r["name"].as_str().unwrap())
+                .or_insert((0usize, index))
+                .0 += 1;
+        }
+    }
+    let blocked = hits.values().map(|(count, _)| count).sum::<usize>();
+    let mut ranking: Vec<_> = hits.into_iter().collect();
+    ranking.sort_by_key(|(_, (count, index))| (std::cmp::Reverse(*count), *index));
+    let top: Vec<_> = ranking
+        .into_iter()
+        .take(5)
+        .map(|(name, (count, _))| (name, count))
+        .collect();
+    let failed = rows
+        .iter()
+        .filter(|r| r["code"].is_null() || r["code"] == 2)
+        .count();
+    Ok(json!({"total":rows.len(),"blocked":blocked,"failed":failed,"top":top,"rows":rows}))
+}

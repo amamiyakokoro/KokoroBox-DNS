@@ -33,15 +33,16 @@ def read_unit():
     # Allow only these literal arguments, with no shell or proxy overrides.
     pair = ["policy.json", "mosdns.json"]
     commands = [service[key].split() for key in ("ExecStartPre", "ExecStart", "ExecStartPost")]
-    assert commands == [[BIN, "check", *pair], [BIN, "run", *pair, CORE],
+    assert service["StateDirectory"] == "kokorobox-dns-%i" and service["StateDirectoryMode"] == "0700"
+    assert commands == [[BIN, "check", *pair], [BIN, "run", *pair, CORE, "--web-dir", "/var/lib/kokorobox-dns-%i"],
                         [BIN, "doctor", pair[0], "--wait", "8"]]
     return commands
 
 
 def exercise(folder, commands, core):
-    # Substitute only the verified test binary paths. Profile inputs remain
+    # Substitute the verified test paths and private state directory. Profile inputs remain
     # relative to the per-version working directory throughout the rehearsal.
-    pre, run, post = [[{BIN: CLI, CORE: core}.get(word, word) for word in cmd] for cmd in commands]
+    pre, run, post = [[{BIN: CLI, CORE: core, "/var/lib/kokorobox-dns-%i":"admin"}.get(word, word) for word in cmd] for cmd in commands]
     env = dict(PATH=os.defpath, HOME=str(folder), TMPDIR=str(folder))
     policy = json.loads((ROOT / "examples/policy.json").read_bytes())
     with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:

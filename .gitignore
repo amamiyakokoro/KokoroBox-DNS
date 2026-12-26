@@ -3,3 +3,6 @@
 /runtime/
 __pycache__/
 /drafts/
+*.web/
+**/session.json
+**/draft-*/

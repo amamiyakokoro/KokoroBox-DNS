@@ -25,6 +25,7 @@ class Browser:
     def __init__(self, channel):
         self.channel, self.buffer, self.sequence = channel, b"", 0
         self.session = None
+        self.statuses = []
         print(self.call("Browser.getVersion")["product"], flush=True)
         target = self.call("Target.createTarget", url="about:blank")
         self.session = self.call("Target.attachToTarget", **target, flatten=True)["sessionId"]
@@ -44,6 +45,8 @@ class Browser:
                 self.buffer += block
             item, _, self.buffer = self.buffer.partition(b"\0")
             result = json.loads(item)
+            if result.get("method") == "Network.responseReceivedExtraInfo":
+                self.statuses.append(result["params"]["statusCode"])
             if result.get("id") == self.sequence:
                 if "error" in result:
                     raise RuntimeError(method, result["error"]["message"])
@@ -213,8 +216,9 @@ def check_languages(tab, editor, tmp):
         tab.click("#logout")
         assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"
                       " && !document.getElementById('rules').value && !document.getElementById('after').textContent")
-    assert editor.revision == 0 and not list(editor.workspace.iterdir())
+    assert editor.revision == 0 and not list(editor.workspace.glob("draft-*"))
     print("PASS three languages, digest mismatch, rule errors, identical draft hashes, logs and lock")
+    return digest
 
 
 def check_import(tab, tmp, editor):
@@ -264,14 +268,14 @@ def check_import(tab, tmp, editor):
     lines = [f"! source sample-01 sha256 {digest}", "||ads.private.example^",
              "@@||ok.ads.private.example^", "! end sample-01"]
     assert tab.js("document.getElementById('rules').value") == "\n".join(lines)
-    assert editor.revision == 0 and not list(editor.workspace.iterdir())
+    assert editor.revision == 0 and not list(editor.workspace.glob("draft-*"))
     tab.click("#preview")
     tab.wait("!document.getElementById('comparison').hidden")
     assert "封鎖 1，例外 1" in tab.text("notice") and "過濾規則 +4/−0" in tab.text("notice")
     assert "private.example" not in tab.text("notice")
     before, after = [tab.text(k).split()[-1] for k in ("before", "after")]
     assert len(before) == len(after) == 64 and before != after
-    assert editor.revision == 0 and not list(editor.workspace.iterdir())
+    assert editor.revision == 0 and not list(editor.workspace.glob("draft-*"))
     tab.click("#hashes")
     check_layout(tab)
     assert tab.js("!!lastImport && !document.getElementById('undoImport').hidden")
@@ -290,7 +294,7 @@ def check_import(tab, tmp, editor):
     tab.wait("document.getElementById('notice').textContent.includes('未套用')")
     assert tab.text("after").endswith(after) and editor.revision == 1
     assert tab.js("!lastImport && document.getElementById('undoImport').hidden")
-    draft, = editor.workspace.iterdir()
+    draft, = editor.workspace.glob("draft-*")
     assert json.loads((draft / "policy.json").read_bytes())["filter"]["rules"] == lines
     tab.click("#preview")
     tab.wait("document.getElementById('notice').textContent.includes('沒有差異')")
@@ -361,10 +365,14 @@ def check_csp(tab, peer, url):
 
 def check_origins(tab, server, origin, peer_url):
     # localhost and 127.0.0.1 are distinct sites. Two ports alone are not.
+    native = not hasattr(server, "events")
+    if native:
+        tab.call("Network.enable")
     alias = peer_url.replace(HOST, "localhost")
     for site, url in (("same-site", peer_url), ("cross-site", alias)):
         tab.go(url + "/")
-        start = len(server.events)
+        tab.statuses.clear()
+        start = 0 if native else len(server.events)
         results = tab.js("""(async () => {
             const target = """ + json.dumps(origin) + """;
             const request = options => fetch(target + '/api/save', options)
@@ -379,6 +387,14 @@ def check_origins(tab, server, origin, peer_url):
         })()""")
         assert results == ["rejected", "rejected"], (site, results)
         deadline = time.monotonic() + 3
+        if native:
+            # The Rust server has no test hooks or request log. Count denied
+            # responses through Chrome without retaining any request headers.
+            while tab.statuses.count(403) < 3 and time.monotonic() < deadline:
+                tab.js("document.readyState")
+                time.sleep(.03)
+            assert tab.statuses.count(403) >= 3, (site, tab.statuses)
+            continue
         while len(server.events) < start + 3 and time.monotonic() < deadline:
             time.sleep(.03)
         events = server.events[start:]
@@ -388,6 +404,14 @@ def check_origins(tab, server, origin, peer_url):
             ("GET", "/", 403, None, site)
         ], events
     # Same IP and port with a different Host must not open the management UI.
+    if native:
+        tab.statuses.clear()
+        tab.go(origin.replace(HOST, "localhost") + "/")
+        assert 403 in tab.statuses and not tab.js("!!document.getElementById('login')")
+        tab.call("Network.disable")
+        assert server.revision == 1 and len(list(server.workspace.glob("draft-*"))) == 1
+        print("PASS native cross-origin denials, preflight, iframe, alias and unchanged draft")
+        return
     start = len(server.events)
     tab.go(origin.replace(HOST, "localhost") + "/")
     assert server.events[start][:3] == ("GET", "/", 403), server.events[start:]
@@ -396,7 +420,8 @@ def check_origins(tab, server, origin, peer_url):
 
 
 def check_lock(tab, server, origin, peer):
-    editor = server.editor
+    native = not hasattr(server, "editor")
+    editor = server if native else server.editor
     tab.click("[data-view=history]")
     tab.click("#refresh")
     tab.wait("document.getElementById('rows').textContent.includes('query.private.example')")
@@ -434,17 +459,39 @@ def check_lock(tab, server, origin, peer):
         if button == "refresh":
             tab.click("[data-view=history]")
         started, resume = threading.Event(), threading.Event()
-        server.hold = path, started, resume
+        if native:
+            # Pause delivery of a real successful fetch to the application.
+            tab.js("""(() => {
+                const original = window.fetch;
+                window.held = false;
+                window.fetch = async (...args) => {
+                    window.fetch = original;
+                    const r = await original(...args);
+                    if (r.ok) await new Promise(resolve => {
+                        window.held = true;
+                        window.resume = resolve;
+                    });
+                    return r;
+                };
+            })()""")
+        else:
+            server.hold = path, started, resume
         try:
             tab.js(f"void(window.pending = document.getElementById('{button}').onclick())")
-            assert started.wait(4), path
+            if native:
+                tab.wait("window.held")
+            else:
+                assert started.wait(4), path
             tab.click("#logout")
             assert all(tab.js(fields).values())
             if button == "refresh":
                 login(tab, editor)
         finally:
-            resume.set()
-            server.hold = None
+            if native:
+                tab.js("window.resume?.()")
+            else:
+                resume.set()
+                server.hold = None
         tab.js("window.pending")
         if button == "preview":
             assert all(tab.js(fields).values())
@@ -475,13 +522,45 @@ def exercise(tab, tmp):
     server.events, peer.events = [], []
     with serving(server) as origin, serving(peer) as peer_url:
         tab.go(origin + "/")
-        check_languages(tab, editor, tmp)
+        reference = check_languages(tab, editor, tmp)
         login(tab, editor)
         check_import(tab, tmp, editor)
         check_csp(tab, peer, peer_url)
         check_lock(tab, server, origin, peer_url)
         check_origins(tab, server, origin, peer_url)
     assert policy.read_bytes() == original
+
+    # Run the same real browser flow against the isolated, single-file Rust CLI.
+    from native_console import Fixture
+    root = tmp / "native"
+    root.mkdir(mode=0o700)
+    native = Fixture(root)
+    peer = Server(None)
+    peer.RequestHandlerClass, peer.events = Peer, []
+    with native.running("--web-log", native.log), serving(peer) as peer_url:
+        tab.go(native.origin + "/")
+        assert check_languages(tab, native, root) == reference
+        login(tab, native)
+        check_import(tab, root, native)
+        check_csp(tab, peer, peer_url)
+        check_lock(tab, native, native.origin, peer_url)
+        check_origins(tab, native, native.origin, peer_url)
+        tab.go(native.origin + "/")
+        login(tab, native)
+        tab.click("[data-view=routing]")
+        tab.click("#connection summary")
+        tab.fill("listen_port", "21553")
+        tab.fill("remote_server_name", "new.remote.example")
+        tab.click("#save")
+        tab.wait("document.getElementById('notice').textContent.includes('未套用')")
+        tab.click("#logout")
+        login(tab, native)
+        assert tab.js("document.getElementById('remote_server_name').value") == "new.remote.example"
+        assert tab.js("document.getElementById('listen_port').value") == "21553"
+        assert tab.text("endpoint") == "127.0.0.1:15353"
+        assert native.revision == 2 and native.source.read_bytes() == original
+        tab.click("#logout")
+        print("PASS embedded console matches Python fingerprints, isolated settings save and unlock")
 
 
 if __name__ == "__main__":

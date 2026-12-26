@@ -37,19 +37,22 @@ The examples use reserved addresses. Before starting DNS, create a private `runt
 "$bin" run runtime/policy.json runtime/mosdns.json /absolute/path/to/mosdns
 ```
 
-`run` checks the generated configuration and starts MosDNS in the foreground. It leaves system DNS settings unchanged. TLS protects the connection to the resolver. The resolver can still return incorrect answers.
+`run` checks the configuration, supervises MosDNS and serves the built-in web console. It leaves system DNS settings unchanged. TLS protects the connection to the resolver. The resolver can still return incorrect answers.
 
 Use `"$bin" doctor runtime/policy.json --wait 8` to check local readiness from another terminal. An optional [systemd template](packaging/systemd/kokorobox-dns@.service) is available for review.
 
 ## Web console
 
-Run the editor from a private terminal with Python 3.10 or later.
+`run` binds the console to a random port on `127.0.0.1`. Open the URL and enter the token from `runtime/policy.web/session.json` in a private session. Use `--web-port 18080` for a fixed port or `--no-web` to disable it.
 
 ```sh
-python3 -B web/server.py examples/policy.json --bin "$bin" --workspace "$PWD/drafts"
+# Preview the same UI without starting DNS
+"$bin" web examples/policy.json --web-dir "$PWD/drafts"
+# From a second private terminal
+cat drafts/session.json
 ```
 
-Open the loopback URL and enter the key shown in the terminal. Choose English, Traditional Chinese or Simplified Chinese before unlocking.
+The console needs no Python or separate web files. Saving creates a validated draft and leaves live DNS unchanged. See the [console guide](docs/guide.zh-Hant.md#本機-web-管理) for settings and the optional Python editor.
 
 ## Development
 

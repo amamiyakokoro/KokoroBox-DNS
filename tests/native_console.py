@@ -1,0 +1,308 @@
+"""Black-box tests for an isolated binary. Python is the client, never a child of run."""
+from contextlib import contextmanager
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "web"))
+from server import Editor, ASSETS, LIMIT
+
+BIN = ROOT / "target/debug/kokorobox-dns"
+HOST = "127.0.0.1"
+
+
+class Fixture:
+    def __init__(self, root, binary=None):
+        self.root = root
+        self.cli = root / "kokorobox-dns"
+        shutil.copyfile(binary or BIN, self.cli)
+        self.cli.chmod(0o700)
+        self.source = root / "policy.json"
+        self.source.write_bytes((ROOT / "examples/policy.json").read_bytes())
+        self.config = root / "config.json"
+        self.workspace = root / "policy.web"
+        self.session = self.workspace / "session.json"
+        self.log = root / "synthetic.log"
+        self.log.write_bytes(b'2026-01-01T01:02:03\tINFO\tdispatch.r0\tkbox_query\t'
+                             b'{"uqid":1,"qname":"query.private.example","qtype":1,"rcode":3}\n')
+        self.core = root / "test-double"
+        self.core.write_text('#!/bin/sh\n[ "$1" = start ] && [ "$2" = -c ] || exit 9\n'
+                             'echo $$ > child.pid\nexec /bin/sleep 90\n')
+        self.core.chmod(0o700)
+        self.env = {"PATH":str(root / "no-programs"), "HOME":str(root)}
+        self.cmd = [self.cli, "run", self.source, self.config, self.core]
+        subprocess.run([self.cli, "render", self.source, self.config], check=True, env=self.env, cwd=root)
+
+    @property
+    def revision(self):
+        return self.api("state")["revision"]
+
+    @property
+    def policy(self):
+        return self.api("state")["settings"]
+
+    @contextmanager
+    def running(self, *options, standalone=False):
+        cmd = [self.cli,"web",self.source] if standalone else self.cmd
+        with subprocess.Popen([*cmd, *options], env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                for _ in range(200):
+                    if proc.poll() is not None:
+                        raise AssertionError(proc.stderr.read())
+                    if self.session.is_file() and self.session.stat().st_size and (standalone or (self.root / "child.pid").is_file()):
+                        break
+                    time.sleep(.02)
+                state = json.loads(self.session.read_bytes())
+                self.token = state["token"]
+                self.origin = state["url"].rstrip("/")
+                self.port = urlsplit(self.origin).port
+                assert self.origin == f"http://127.0.0.1:{self.port}"
+                if standalone:
+                    assert not (self.root / "child.pid").exists()
+                else:
+                    self.pid = int((self.root / "child.pid").read_text())
+                yield proc
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                try:
+                    out, err = proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise
+                assert not self.session.exists()
+                assert not out and not err, (out,err)
+
+    def request(self, path, body=None, method="POST", **headers):
+        conn = http.client.HTTPConnection(HOST, self.port, timeout=5)
+        try:
+            auth = {"Origin": self.origin, "Content-Type": "application/json",
+                    "Authorization": "Bearer " + self.token, **headers}
+            payload = body if isinstance(body, bytes) else json.dumps(body or {}).encode()
+            conn.request(method, path, body=payload if method == "POST" else None,
+                         headers={k:v for k,v in auth.items() if v is not None})
+            r = conn.getresponse()
+            return r.status, r.headers, r.read()
+        finally:
+            conn.close()
+
+    def api(self, action, body=None):
+        status, _, response = self.request("/api/" + action, body)
+        assert status == 200, (action,status,response[:120])
+        return json.loads(response)
+
+
+class Native(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=ROOT / "target")
+        self.addCleanup(tmp.cleanup)
+        self.f = Fixture(Path(tmp.name))
+
+    def test_binary_only_assets_and_child_lifecycle(self):
+        f = self.f
+        with f.running() as proc:
+            self.assertFalse((f.root / "web").exists())
+            self.assertEqual(f.session.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(f.workspace.stat().st_mode & 0o777, 0o700)
+            for path,(name, mime) in ASSETS.items():
+                code, headers, payload = f.request(path, method="GET", Authorization=None, Origin=None)
+                self.assertEqual(code, 200)
+                self.assertEqual(payload, (ROOT / "web" / name).read_bytes())
+                self.assertIn(mime, headers["Content-Type"])
+                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+                self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertFalse(f.api("state")["logs"])
+        self.assertEqual(proc.returncode, 0)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(f.pid, 0)
+        with self.assertRaises(OSError):
+            socket.create_connection((HOST, f.port), .3)
+
+    def test_conflicts_and_early_exit(self):
+        f = self.f
+        def reject(*flags):
+            result = subprocess.run([*f.cmd, *flags], cwd=f.root, env=f.env, capture_output=True, timeout=4)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((f.root / "child.pid").exists())
+        with socket.socket() as sock:
+            sock.bind((HOST, 0))
+            sock.listen()
+            reject("--web-port", str(sock.getsockname()[1]))
+        for bad in ("53", "15353", "7890", "65536", "0.0.0.0:18080"):
+            reject("--web-port",bad)
+        f.workspace.mkdir(mode=0o700)
+        f.session.write_text("keep")
+        reject()
+        self.assertEqual(f.session.read_text(), "keep")
+        f.session.unlink()
+        f.core.write_text("#!/bin/sh\nexit 9\n")
+        reject()
+        self.assertFalse(f.session.exists())
+        self.assertEqual(subprocess.run([*f.cmd, "--no-web"], cwd=f.root, env=f.env, timeout=4).returncode,9)
+
+    def test_standalone_configured_listener_and_workspace(self):
+        f = self.f
+        with socket.socket() as reserve:
+            reserve.bind((HOST,0))
+            port = reserve.getsockname()[1]
+        f.workspace = f.root / "private"
+        f.session = f.workspace / "session.json"
+        with f.running("--web-dir", f.workspace, "--web-port", str(port), standalone=True):
+            self.assertEqual(f.port,port)
+            self.assertEqual(f.revision,0)
+            first = f.token
+            result = f.api("save",{"revision":0,"settings":{"listen_port":22553}})
+            folder = f.workspace/result["folder"]
+        f.source = folder/"policy.json"
+        with f.running("--web-dir", f.workspace, standalone=True):
+            self.assertNotEqual(first,f.token)
+            self.assertEqual(f.api("state")["port"],22553)
+            self.assertEqual(f.request("/api/state",Authorization="Bearer "+first)[0],403)
+
+    def test_reject_untrusted_policy_input(self):
+        f = self.f
+        link = f.root/"link.json"
+        link.symlink_to(f.source)
+        fifo = f.root/"pipe.json"
+        os.mkfifo(fifo)
+        huge = f.root/"huge.json"
+        huge.write_bytes(f.source.read_bytes() + b" " * LIMIT)
+        for p in (link, fifo, huge, f.root):
+            for command in ([f.cli,"web",p], [f.cli,"run",p,f.config,f.core]):
+                result = subprocess.run(command, cwd=f.root, env=f.env, capture_output=True,timeout=3)
+                self.assertNotEqual(result.returncode,0)
+                self.assertFalse(f.session.exists())
+                self.assertFalse((f.root/"child.pid").exists())
+
+    def test_http_boundaries(self):
+        f = self.f
+        with f.running():
+            with socket.create_connection((HOST,f.port),timeout=3) as slow:
+                slow.sendall(b"GET / HTTP/1.1\r\n")
+                time.sleep(.1)
+                slow.sendall(f"Host: {HOST}:{f.port}\r\n\r\n".encode())
+                self.assertIn(b"200 OK",slow.recv(128))
+            for bad in ({"Host":"localhost:"+str(f.port)}, {"Origin":"null"}, {"Origin":None},
+                        {"Origin":f.origin+".other"}, {"Sec-Fetch-Site":"same-site"},
+                        {"Authorization":None}, {"Authorization":"Bearer wrong"},
+                        {"Transfer-Encoding":"chunked"}, {"Content-Type":"text/plain"},
+                        {"Content-Length":str(LIMIT+1)}):
+                self.assertIn(f.request("/api/state", **bad)[0], (400,403,413))
+            self.assertEqual(f.request("/api/save",method="OPTIONS")[0],403)
+            for path in ("/../session.json","/%2e%2e/policy.json","/app.js?key=x","/api/state"):
+                self.assertEqual(f.request(path,method="GET")[0],404)
+            with socket.create_connection((HOST, f.port), timeout=3) as sock:
+                host = f"Host: {HOST}:{f.port}\r\n"
+                sock.sendall(("GET / HTTP/1.1\r\n" + host + host + "\r\n").encode())
+                self.assertIn(b"400",sock.recv(160))
+            for body in [b'{"revision":0,"settings":{"local":{"port":1,"port":2}}}',
+                         *({"revision":0,"settings": s} for s in [
+                             {"client_tls":{"key":"../../secret"}},{"core":"/bin/sh"},
+                             {"log":"../other"},{"listen_port":f.port},
+                             {"remote":{"insecure_skip_verify": True}},{"local":{"port":53}}])]:
+                self.assertEqual(f.request("/api/save",body)[0],400)
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+
+    def test_cross_open_advanced_drafts_and_preserve_hidden_tls(self):
+        f = self.f
+        policy = json.loads((ROOT/"examples/advanced.json").read_bytes())
+        tls = {"dot_port":18530,"doh_port":18443,"doq_port":18530}
+        for key in ("cert","key"):
+            path = f.root/("private-" + key)
+            path.write_text("placeholder only, never used to establish TLS")
+            path.chmod(0o600)
+            tls[key] = str(path)
+        policy["client_tls"] = tls
+        f.source.write_text(json.dumps(policy))
+        legacy = Editor(f.source, f.cli, f.root/"legacy", None)
+        draft = legacy.request("/api/save", {"revision":0,"settings":{"query_log":True}})
+        f.source = legacy.workspace/draft["folder"]/"policy.json"
+        with f.running("--web-dir", f.workspace, standalone=True):
+            state = f.api("state")
+            self.assertEqual(state["settings"],legacy.request("/api/state",{})["settings"])
+            self.assertNotIn(str(f.root),json.dumps(state))
+            result = f.api("save", {"revision":0,"settings":{"resolution":{"ddns_ttl":15}}})
+            saved = f.workspace/result["folder"]
+        expected = {**policy, "query_log":True,
+                    "resolution":{**policy["resolution"],"ddns_ttl":15}}
+        self.assertEqual(json.loads((saved/"policy.json").read_bytes()),expected)
+        reopened = Editor(saved/"policy.json", f.cli, f.root/"reopened",None)
+        self.assertEqual(reopened.policy,expected)
+        reopened.render("check",saved/"policy.json",saved/"mosdns.json")
+
+    def test_web_workspace_and_proxy_override(self):
+        f = self.f
+        private = f.root/"private"
+        private.mkdir(mode=0o700)
+        link = f.root/"link"
+        link.symlink_to(private)
+        for invalid in (link, f.source, f.root/"nonexistent"/"child"):
+            result = subprocess.run([*f.cmd,"--web-dir",invalid],cwd=f.root,env=f.env,
+                                    timeout=3,capture_output=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertFalse((f.root/"child.pid").exists())
+        self.assertFalse(list(private.iterdir()))
+        f.config.unlink()
+        subprocess.run([f.cli,"render",f.source,f.config,"--proxy","off"],check=True,env=f.env)
+        with f.running("--proxy","off"):
+            self.assertEqual(f.policy["remote_path"],"direct")
+            self.assertNotEqual(json.loads(f.source.read_bytes())["remote_path"],"direct")
+
+    def test_python_and_rust_policy_round_trip(self):
+        f = self.f
+        original = f.source.read_bytes(),f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", f.log)
+        with f.running("--web-log", f.log):
+            for action in ("state","logs"):
+                self.assertEqual(f.api(action), reference.request("/api/"+action, {}))
+            for revision, settings in enumerate([
+                {"filter":{"enabled": True,"rules":["private.test","! 備註","private.test",""]},
+                 "records":{"hosts":["nas.home.arpa 192.0.2.4"],"ptr_from_hosts":True},
+                 "resolution":{"cache_entries":100}},
+                {"listen_port":21553,"local":{"transport":"dot","port":8853},
+                 "remote":{"dial_ip":"192.0.2.123","server_name":"alt.example"},
+                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None},
+                 "filter":{"enabled":True,"rules":["! 備註","private.test"]}},
+            ]):
+                body = {"revision":revision, "settings":settings}
+                preview = f.api("preview",body)
+                self.assertEqual(preview, reference.request("/api/preview",body))
+                result = f.api("save",body)
+                other = reference.request("/api/save",body)
+                a,b = f.workspace/result.pop("folder"), reference.workspace/other.pop("folder")
+                self.assertEqual(result,other)
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual(json.loads((a/"policy.json").read_bytes()),json.loads((b/"policy.json").read_bytes()))
+                self.assertEqual((a/"mosdns.json").read_bytes(), (b/"mosdns.json").read_bytes())
+                subprocess.run([f.cli,"check",a/"policy.json",a/"mosdns.json"],check=True,env=f.env,capture_output=True)
+                self.assertEqual(f.request("/api/save",body)[0],400)
+                self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+                self.assertEqual(f.api("state")["port"],15353)
+
+    @unittest.skipUnless(shutil.which("node"), "optional Node test")
+    def test_original_ui_handlers(self):
+        f = self.f
+        f.log.write_bytes(f.log.read_bytes().replace(b"query.private.example",b"ads.example"))
+        with f.running("--web-log", f.log):
+            session = {"origin":f.origin,"token":f.token}
+            subprocess.run(["node", ROOT/"tests/ui.mjs"],check=True,timeout=30,input=json.dumps(session).encode())
+            self.assertEqual(f.revision,5)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--binary"]:
+        BIN = Path(sys.argv[2]).resolve(strict=True)
+        del sys.argv[1:3]
+    unittest.main()

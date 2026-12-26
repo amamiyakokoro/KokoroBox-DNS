@@ -1,6 +1,9 @@
 mod client_tls;
+mod console;
+mod console_http;
 mod diagnostics;
 mod doctor;
+mod editor;
 mod explain;
 mod filter;
 mod networks;
@@ -14,12 +17,9 @@ use policy::{Policy, RemotePath};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::{
-    fs::{OpenOptionsExt, PermissionsExt},
-    process::CommandExt,
-};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 const USAGE: &str = "kokorobox-dns --version
 kokorobox-dns --help [en|zh-Hant|zh-Hans]
@@ -28,7 +28,8 @@ kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns render POLICY.json CONFIG.json
-kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns";
+kokorobox-dns web POLICY.json [--web-port PORT] [--web-dir DIR] [--web-log FILE]
+kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS]";
 
 fn help(lang: Language) -> String {
     let text = match lang {
@@ -37,7 +38,8 @@ fn help(lang: Language) -> String {
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
 --wait retries startup connection refusals and timeouts for 1 to 60 seconds.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
-render creates a new file. run checks both files, then replaces this process with MosDNS v5.
+render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
+web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web runs only MosDNS.
 
 For check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
 on reads kokorobox status --json from stdin. off selects direct TLS.
@@ -48,7 +50,7 @@ Use the same override when rendering, checking and running."
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
-render 建立新檔。run 核對兩份檔案後，以指定的 MosDNS v5 取代目前程序。
+render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
 
 check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，只覆寫境外路徑。
 on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
@@ -59,7 +61,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
 --wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
-render 创建新文件。run 核对两个文件后，以指定的 MosDNS v5 替换当前进程。
+render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
 
 check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，仅覆盖境外路径。
 on 从标准输入读取 kokorobox status --json。off 使用 TLS 直连。
@@ -79,7 +81,10 @@ fn load_policy(policy: &str, via: Option<RemotePath>) -> Result<Policy, String> 
 }
 
 fn compile(policy: &str, via: Option<RemotePath>) -> Result<Vec<u8>, String> {
-    let policy = load_policy(policy, via)?;
+    compile_model(&load_policy(policy, via)?)
+}
+
+fn compile_model(policy: &Policy) -> Result<Vec<u8>, String> {
     let output = policy.compile()?;
     if let Some(tls) = &policy.client_tls {
         tls.check_files()?;
@@ -100,7 +105,10 @@ fn config_path(path: &str) -> Result<&Path, String> {
 }
 
 fn verify(policy: &str, config: &str, via: Option<RemotePath>) -> Result<(), String> {
-    let expected = compile(policy, via)?;
+    verify_output(config, compile(policy, via)?)
+}
+
+fn verify_output(config: &str, expected: Vec<u8>) -> Result<(), String> {
     let path = config_path(config)?;
     let meta = path
         .symlink_metadata()
@@ -193,14 +201,15 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             );
         }
         [cmd, policy, config] if cmd == "render" => render(policy, config, via)?,
-        [cmd, policy, config, core] if cmd == "run" => {
-            verify(policy, config, via)?;
+        [cmd, policy, options @ ..] if cmd == "web" => {
+            console::launch(policy, None, None, options)?;
+        }
+        [cmd, policy, config, core, options @ ..] if cmd == "run" => {
             let core = Path::new(core);
             if !core.is_absolute() || !core.is_file() {
                 return Err("supply an absolute path to a trusted MosDNS v5 executable".into());
             }
-            let error = Command::new(core).args(["start", "-c", config]).exec();
-            return Err(format!("exec MosDNS: {error}"));
+            console::launch(policy, Some((config, core)), via, options)?;
         }
         _ => return Err(help(lang)),
     }

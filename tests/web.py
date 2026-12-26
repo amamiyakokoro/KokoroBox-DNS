@@ -44,6 +44,9 @@ class WebTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
+    def workspace_entries(self):
+        return list(self.drafts.iterdir())
+
     def request(self, path, body=None, method="POST", **headers):
         client = http.client.HTTPConnection(self.host, self.port, timeout=4)
         try:
@@ -65,7 +68,7 @@ class WebTest(unittest.TestCase):
         body = {"revision":0, "settings":settings}
         preview = json.loads(self.request("/api/preview", body)[2])
         self.assertNotIn("alt.example", str(preview))
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
         result = json.loads(self.request("/api/save", body)[2])
         self.assertEqual(preview["diff"], result["diff"])
         self.assertEqual(len(result["diff"]["changes"]), 5)
@@ -93,7 +96,7 @@ class WebTest(unittest.TestCase):
         for lang in ["--proxy", "../en", "zh-Hant, en", ""]:
             self.assertEqual(self.request("/api/save", {"revision": 0, "settings": {}},
                                           **{"X-KokoroBox-Language": lang})[0], 400)
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
         self.assertEqual(self.editor.revision, 0)
         for revision, language in enumerate(["en", "zh-Hans", "zh-Hant"]):
             code, _, raw = self.request("/api/save", {"revision": revision, "settings": {}},
@@ -151,7 +154,7 @@ class WebTest(unittest.TestCase):
                     {"Transfer-Encoding":"chunked"}, {"Content-Length":str(LIMIT+1)}]:
             self.assertIn(self.request("/api/save", {"revision":0,"settings":{}}, **bad)[0],
                           (400,403,413), bad)
-        self.assertEqual(list(self.drafts.iterdir()), [])
+        self.assertEqual(self.workspace_entries(), [])
 
     @unittest.skipUnless(shutil.which("node"), "optional JS handler test requires Node 20+")
     def test_page_handlers_with_loopback_api(self):
@@ -161,7 +164,7 @@ class WebTest(unittest.TestCase):
         subprocess.run(["node", ROOT / "tests/ui.mjs"], check=True, timeout=12,
                        input=json.dumps(session).encode())
         self.assertEqual(self.editor.revision, 5)
-        self.assertEqual(len(list(self.drafts.iterdir())), 5)
+        self.assertEqual(len(self.workspace_entries()), 5)
         self.assertIs(self.editor.policy["records"]["ptr_from_hosts"], False)
         self.assertEqual(self.editor.policy["records"]["ptr"], ["192.168.1.10 nas.home.arpa"])
         self.assertEqual(self.editor.policy["remote_path"], {"socks5":"127.0.0.1:17890"})
@@ -183,13 +186,13 @@ class WebTest(unittest.TestCase):
         self.assertNotIn("192.0.", str(error))
         self.assertNotIn("home.arpa", str(error))
         self.assertEqual(self.editor.revision, 0)
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
         off = submit("save", dict(hosts=hosts))
         self.assertNotIn("static_ptr", config(off))
         preview = submit("preview", dict(ptr_from_hosts=True))["diff"]
         self.assertEqual(preview["changes"], [{"field": "records.ptr_from_hosts"}])
         self.assertNotEqual(preview["before_sha256"], preview["after_sha256"])
-        self.assertEqual(len(list(self.drafts.iterdir())), 1)
+        self.assertEqual(len(self.workspace_entries()), 1)
         on = submit("save", dict(ptr_from_hosts=True))
         self.assertEqual(preview, on["diff"])
         self.assertEqual(len(config(on)["static_ptr"]["rules"]), 2)
@@ -238,7 +241,7 @@ class WebTest(unittest.TestCase):
             body = {"revision": 0, "settings": invalid}
             self.assertEqual(self.request("/api/save", body)[0], 400, invalid)
         self.assertEqual(self.editor.revision, 0)
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
 
     def test_duplicate_headers(self):
         for field in ["Host", "Origin", "Authorization", "Content-Length", "Sec-Fetch-Site"]:
@@ -260,7 +263,7 @@ class WebTest(unittest.TestCase):
             self.assertEqual(code, 400, bad)
         for data in (b'{"revision":0,"revision":1,"settings":{}}', b"not-json", b"[]", b"\xff"):
             self.assertEqual(self.request("/api/save",data)[0],400)
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
         self.assertEqual(self.source.read_bytes(),self.original)
         self.assertEqual(self.request("/api/logs",{"path":"../other"})[0],400)
 
@@ -279,7 +282,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual(code, 200, raw)
         self.assertEqual(json.loads(raw)["diff"], {"changes": [], "before_sha256": expected,
                                                   "after_sha256": expected})
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
 
     def test_diff_lists_revisions_and_privacy(self):
         first = {"filter": {"enabled": True, "rules": ["private.example", "private.example"]},
@@ -314,7 +317,7 @@ class WebTest(unittest.TestCase):
             if action == "preview":
                 preview = diff
                 self.assertEqual(self.editor.revision, 1)
-                self.assertEqual(len(list(self.drafts.iterdir())), 1)
+                self.assertEqual(len(self.workspace_entries()), 1)
             else:
                 self.assertEqual(diff, preview)
         code, _, raw = self.request("/api/preview", {"revision": 2, "settings": {}})
@@ -333,7 +336,7 @@ class WebTest(unittest.TestCase):
                 code, _, raw = self.request("/api/" + action, {"revision": 0, "settings": invalid})
                 self.assertEqual(code, 400)
                 self.assertNotIn(b"private.example", raw)
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
         self.assertEqual(self.editor.revision, 0)
 
     def test_invalid_diff_does_not_reflect_values(self):
@@ -343,7 +346,7 @@ class WebTest(unittest.TestCase):
                 self.assertEqual(code, 400)
                 self.assertNotIn(b"secret", raw)
                 self.assertNotIn(b"diff", raw)
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
 
     def test_revision_no_overwrite(self):
         settings = {"remote_path":{"socks5":"127.0.0.1:17890"}, "query_log":True,
@@ -352,7 +355,7 @@ class WebTest(unittest.TestCase):
         code,_,preview = self.request("/api/preview", body)
         self.assertEqual(code,200)
         self.assertEqual(json.loads(preview)["counts"]["deny"],1)
-        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertFalse(self.workspace_entries())
         code,_,saved = self.request("/api/save", body)
         self.assertEqual(code,200)
         folder = self.drafts / json.loads(saved)["folder"]
@@ -361,7 +364,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual((folder / "policy.json").stat().st_mode & 0o077,0)
         self.assertEqual(self.request("/api/save",body)[0],400)
         self.assertEqual(self.source.read_bytes(),self.original)
-        self.assertEqual(len(list(self.drafts.iterdir())),1)
+        self.assertEqual(len(self.workspace_entries()),1)
 
     def test_redirect_blocks_count_original_query_only(self):
         marker = b'2026-01-01T01:02:03\tINFO\tblocked.r0\tkbox_block\t'
@@ -398,6 +401,29 @@ class WebTest(unittest.TestCase):
         link.symlink_to(self.drafts)
         with self.assertRaises(ValueError):
             Editor(self.source, BIN, link, None)
+
+
+class RustWebTest(WebTest):
+    """Repeat the HTTP contract against the independent Rust web command."""
+    def setUp(self):
+        from native_console import Fixture
+        tmp = tempfile.TemporaryDirectory(dir=ROOT / "target")
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.editor = Fixture(self.folder)
+        self.source, self.log = self.editor.source, self.editor.log
+        self.original = self.source.read_bytes()
+        self.drafts = self.editor.workspace
+        context = self.editor.running("--web-log", self.log, standalone=True)
+        context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        self.host, self.port = "127.0.0.1", self.editor.port
+        self.origin = self.editor.origin
+        self.headers = {"Origin":self.origin, "Content-Type":"application/json",
+                        "Authorization":"Bearer " + self.editor.token}
+
+    def workspace_entries(self):
+        return [p for p in self.drafts.iterdir() if p != self.editor.session]
 
 
 if __name__ == "__main__":
