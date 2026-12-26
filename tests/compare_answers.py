@@ -99,6 +99,20 @@ class OfflineComparison(unittest.TestCase):
             large.truncate(16 * 1024 * 1024 + 1)
         self.cli(2, self.new, self.old)
 
+    def test_matching_placeholders_are_not_route_evidence(self):
+        missing = row("missing")
+        del missing["route"]
+        same = sample(missing, *(row(label, route=label) for label in
+                                ("UNKNOWN", "route_unknown", "unobserved", "Unchecked")))
+        summary = self.compare(same, same, 0)
+        self.assertEqual((summary["route_checked"], summary["route_unchecked"]), (0, 5))
+        report = self.cli(1, "--require-route", self.old, self.new)
+        self.assertEqual(report["different"], 5)
+        self.assertTrue(all(d["fields"] == ["route_unknown"] for d in report["differences"]))
+        self.compare(sample(row(route="unknown")), sample(row()), 0)
+        self.assertEqual(self.cli(1, "--require-route", self.old, self.new)
+                         ["differences"][0]["fields"], ["route_unknown"])
+
     def test_invalid_documents_and_keys(self):
         valid = sample(row())
         nested = json.dumps(valid).replace('"ttl": 30', '"ttl": 30, "ttl": 10').encode()

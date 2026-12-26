@@ -10,6 +10,7 @@ TYPES = ("A", "AAAA", "PTR", "CNAME")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
 MAX_BYTES = 16 * 1024 * 1024
+UNKNOWN_ROUTES = {"unknown", "route_unknown", "unobserved", "unchecked"}
 
 
 def require(condition):
@@ -68,6 +69,8 @@ def load(path):
         require(key[1] in ("udp", "tcp") and key[2] in TYPES and key not in rows)
         require(type(row["rcode"]) is int and 0 <= row["rcode"] <= 4095)
         route = token(row["route"]) if "route" in row else None
+        if route and route.lower() in UNKNOWN_ROUTES:
+            route = None
         rows[key] = row["rcode"], records(row["answers"]), route
     return host, rows
 
