@@ -241,6 +241,26 @@ bin=./target/debug/kokorobox-dns
 - 啟動後可用 `./target/debug/kokorobox-dns doctor runtime/policy.json --wait 8` 等候服務就緒。不指定 `--wait` 時只檢查一輪。秒數為 1 至 60 的十進位整數。讀取並檢查政策後，所有查詢與重試共用同一時限。連線被拒或逾時才重試，每次間隔約 100 毫秒，重新檢查四項。收到錯誤答案會立即失敗。成功只輸出一份與原本相同的 JSON，失敗時結束碼非零。政策讀取和程序排程時間不在網路時限保證內。
 - 驗證時將測試查詢明確送往選定的回環埠，分別測 UDP 和 TCP，不要改動系統解析器。例如已有 dig 且有受控測試區域時，可執行 `dig @127.0.0.1 -p 15353 a.lab.test A` 及相同命令加 `+tcp`。請換成自己測試環境的名稱與埠。
 
+### Linux 服務託管範本
+
+[systemd 範本](../packaging/systemd/kokorobox-dns@.service) 供已規劃好 Linux 帳號、權限及回退程序的管理者審閱。倉庫不會安裝、啟用或切換服務。Web 儲存的草稿也不會被範本自動讀取。
+
+| 項目 | 範本約定 |
+|---|---|
+| 執行身分 | 專用的非特權使用者及群組 `kokorobox-dns`，只用回環高埠。 |
+| 執行檔 | `/usr/local/bin/kokorobox-dns` 與自行核驗的 `/usr/local/bin/mosdns`。服務帳號不得修改程式、政策或其父目錄。 |
+| 版本 | 例如 `kokorobox-dns@blue.service` 使用 `/etc/kokorobox-dns/blue/` 中的 `policy.json` 和 `mosdns.json`。一個版本一個目錄。只使用可信管理者指定的簡短英數代號。 |
+| 檔案 | 兩份 JSON 需能由服務帳號讀取，可由管理者持有並授予專用群組唯讀權。TLS 檔案使用絕對路徑，私鑰需由服務帳號讀取且群組及其他人無權限，例如由服務帳號持有且模式為 0400。不要放在家目錄或臨時目錄。 |
+| 代理 | 依政策指定的 `remote_path`，不讀 stdin 或執行代理控制命令。以相同政策產生設定，避免使用啟動時無法重現的 `--proxy` 覆寫。 |
+
+**啟動與失敗處理**　先以 `check` 核對設定，接著由 `run` 再次核對並以前景方式交給核心。啟動後執行 `doctor policy.json --wait 8`。整體啟動時限 20 秒，停止時限 10 秒。失敗後隔 3 秒重試同一版本，限制每 60 秒內啟動 3 次。就緒檢查僅在啟動時執行。另一個正在使用相同埠的程序也可能給出正確的 localhost 回覆，切換前務必確認舊程序已退出。
+
+**日誌與權限**　範本關閉標準輸出和錯誤輸出，避免把查詢和政策細節持久寫入日誌。這也會捨棄診斷以及查詢統計來源，管理員應在受控終端獨立檢查。服務管理器仍可能記錄啟停狀態。範本保護主機檔案系統和家目錄，但保留上游所需網路。政策仍負責選擇出口。參考 [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) 和 [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)。
+
+**版本切換**　取得現場授權後，先核驗新舊目錄、核心、憑證和代理依賴，確認兩版本不會同時搶占相同埠。手動停止舊實例後再啟動新實例，並重新驗證前端、TLS 入口以及未快取名稱的實際出口。失敗時先停止新實例及其重試，再明確啟動保留的舊實例。此流程有短暫中斷，不會自動回退或同步兩台主機。
+
+**驗證範圍**　`python3 -B tests/service.py` 只檢查範本約定。隔離 Linux 測試另將範本的執行檔路徑換成測試副本，使用真實 MosDNS 在臨時目錄執行 A → B → A，驗證就緒、版本專屬答案與檔案錯配拒絕。另以 Rocky Linux 8 的 systemd 239 在無外網容器內執行 `systemd-analyze verify`，以佔位程式滿足執行檔路徑檢查。尚未由 systemd 實際啟動，帳號權限、沙箱、重啟限制、開機順序及正式主機仍待驗收。
+
 ### 隔離回退演練
 
 離線建置後執行 `python3 -B tests/loopback.py`。這個預設模式只啟停倉庫內的 mock。它在臨時目錄以 Web 編輯器建立封鎖回應不同的兩份草稿 A、B，依序啟動 A、B、A。每次都重新 `check` 同一版本的政策與輸出，再明確 `run`，核對 mock 實際讀入的設定摘要及同一回環埠的 UDP／TCP 回覆。另測試混用 A 政策與 B 設定時，兩個命令都拒絕。回退後管理程式的最新草稿仍為 B。原檔及兩個版本均保留至測試結束。
@@ -265,7 +285,7 @@ python3 -B tests/rollback.py --core "$core" --openssl "$openssl" --doq
 2. **分流與 fallback**　一般分流按最終名稱決定單一路徑，僅明確設定的灰名單可依回覆循序重查。每個 forward 只有一個上游，並行數為 1。沒有傳輸故障時的跨路徑 fallback、同時競速、明文降級或系統 DNS 備援。上游競速只能選快速回應，無法驗證答案。NXDOMAIN 等合法協定回應也可能是錯誤資料。代理或 TLS 故障時預期解析失敗，依 [核心錯誤處理](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/server_handler/entry_handler.go#L100-L116) 可能收到 SERVFAIL，客戶端也可能先逾時。
 3. **信任界線**　TLS 降低上游傳輸被偽造或竄改的風險。仍需信任本機、CA、上游及政策來源。IP 清單只檢查 Answer 內的 A／AAAA，無法證明 IP 正確或排除清單內的偽造答案。未自行驗證 DNSSEC、CNAME 鏈、其他區段或 HTTPS／SVCB hints。不能防止惡意上游、阻斷、客戶端繞過服務或本機回環流量遭觀察。核心錯誤日誌可能包含查詢名稱。
 4. **代理出口**　MosDNS v5.3.4 的 SOCKS5 路徑採無帳密 TCP。需要認證的入口不相容，勿停用既有認證。連上代理不保證最終走指定節點，代理可能選 DIRECT，TUN 也可能攔截直連。以受控上游紀錄、代理記錄及隔離環境的流量觀察驗證實際出口與失敗時無外洩。
-5. **後續範圍**　尚未加入動態私有反查、清單自動更新與回退、服務託管或高可用性。目前不適合直接替代兩台主機的完整政策。
+5. **後續範圍**　尚未加入動態私有反查、清單自動更新與回退、服務自動安裝或高可用性。目前不適合直接替代兩台主機的完整政策。
 
 ### 遷移前離線比對
 
@@ -328,6 +348,7 @@ cargo clippy --locked --offline --all-targets -- -D warnings
 cargo build --locked --offline
 python3 -B tests/loopback.py
 python3 -B tests/readiness.py -v
+python3 -B tests/service.py
 python3 -B tests/web.py -v
 ```
 

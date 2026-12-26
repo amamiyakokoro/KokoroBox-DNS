@@ -1,0 +1,38 @@
+[Unit]
+Description=KokoroBox DNS (%i)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=kokorobox-dns
+Group=kokorobox-dns
+WorkingDirectory=/etc/kokorobox-dns/%i
+ExecStartPre=/usr/local/bin/kokorobox-dns check policy.json mosdns.json
+ExecStart=/usr/local/bin/kokorobox-dns run policy.json mosdns.json /usr/local/bin/mosdns
+ExecStartPost=/usr/local/bin/kokorobox-dns doctor policy.json --wait 8
+TimeoutStartSec=20
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=3
+
+# Do not persist query details or policy diagnostics in the journal.
+StandardInput=null
+StandardOutput=null
+StandardError=null
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

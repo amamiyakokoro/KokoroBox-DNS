@@ -65,7 +65,8 @@ cargo vendor --locked --offline --quiet "$stage/vendor" >/dev/null
 # Stream an allowlist into tmpfs. No source directory, Docker socket or
 # host trust store is mounted. All child processes share an isolated loopback.
 COPYFILE_DISABLE=1 tar --no-xattrs -cf - Cargo.toml Cargo.lock src/*.rs \
-  examples/*.json examples/*.txt web/server.py tools/query_metrics.py tests/*.py tests/cli.rs -C "$stage" "${artifacts[@]}" |
+  examples/*.json examples/*.txt web/server.py tools/query_metrics.py packaging/systemd/kokorobox-dns@.service \
+  tests/*.py tests/cli.rs -C "$stage" "${artifacts[@]}" |
   docker run -i --rm --pull=never --network=none --read-only --user=65534:65534 \
   --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=128 --memory=1536m \
   --tmpfs /tmp:rw,exec,nosuid,nodev,size=768m,mode=1777 --workdir=/tmp --env HOME=/tmp \
@@ -83,6 +84,8 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - Cargo.toml Cargo.lock src/*.rs \
       "[source.offline]" "directory = \"vendor\"" > .cargo/config.toml
     cargo build --locked --offline -q
     cargo test --locked --offline -q
+    python3 -B tests/readiness.py -q
+    python3 -B tests/service.py --core "$PWD/mosdns"
     python3 -B tests/advanced.py --core "$PWD/mosdns"
     python3 -B tests/fixture_controls.py --openssl /usr/bin/openssl
     python3 -B tests/rollback.py --core "$PWD/mosdns" --openssl /usr/bin/openssl

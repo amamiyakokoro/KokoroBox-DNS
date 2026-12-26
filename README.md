@@ -37,6 +37,8 @@ The examples use reserved addresses. Before starting DNS, create a private `runt
 
 `run` checks the generated configuration and starts MosDNS in the foreground. It leaves system DNS settings unchanged. TLS protects the connection to the resolver. The resolver can still return incorrect answers.
 
+Use `"$bin" doctor runtime/policy.json --wait 8` to check local readiness from another terminal. An optional [systemd template](packaging/systemd/kokorobox-dns@.service) is available for review.
+
 ## Web console
 
 Run the editor from a private terminal with Python 3.10 or later.
