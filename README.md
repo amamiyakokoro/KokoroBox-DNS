@@ -2,7 +2,7 @@
 
 面向 Linux 無頭環境的獨立 DNS 服務。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。各階段的完成條件與缺口見 [開發路線圖](ROADMAP.md)。
 
-**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。受信任 DoT 上游的端到端成功轉發與 Linux 整合仍待驗證。請先在隔離環境驗證，不要直接取代現有 DNS。
+**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。[隔離 Linux arm64 測試](#隔離-linux-上游驗證) 已通過受信任 DoT／DoH 的直連和 SOCKS5 轉發、憑證錯誤與中斷案例。請先在隔離環境驗證，不要直接取代現有 DNS。
 
 ## 元件邊界
 
@@ -205,7 +205,7 @@ Web 測試啟動臨時回環 HTTP 伺服器，驗證請求來源、金鑰、路�
 
 ### 可選的真實核心測試
 
-先核實核心來源、平台及版本，並把壓縮檔 SHA-256 與 [GitHub 官方 release API](https://api.github.com/repos/IrineSistiana/mosdns/releases/tags/v5.3.4) 的資產摘要比對。測試使用本機已備妥的 OpenSSL、Python 標準庫及回環高埠，無需安裝憑證。測試專用的伺服器憑證、金鑰和設定在結束時清除。兩個上游只提供本機 DoT，且透過獨立 Python TLS 客戶端先確認可回覆。
+先核實核心來源、平台及版本，並把壓縮檔 SHA-256 與 [GitHub 官方 release API](https://api.github.com/repos/IrineSistiana/mosdns/releases/tags/v5.3.4) 的資產摘要比對。測試使用本機已備妥的 OpenSSL、Python 標準庫及回環高埠，無需安裝憑證。測試專用的伺服器憑證、金鑰和設定在結束時清除。下列 loopback.py 的兩個上游只提供本機 DoT，且透過獨立 Python TLS 客戶端先確認可回覆。
 
 ```sh
 core=/absolute/path/to/trusted/mosdns
@@ -227,8 +227,38 @@ python3 -B tests/advanced.py --core "$core"
 - `--client-tls` 可加在任一模式。需要 OpenSSL 支援 `req -addext` 和 `s_client -quic`。客戶端以獨立的測試憑證驗證 DoT、DoH HTTP/1.1 GET／POST、DoQ，測試錯誤主機名、localhost A／AAAA、保留名稱及兩條上游路徑。
 - `--untrusted-ca` 刻意不把上游測試憑證交給核心信任。檢查 UDP／TCP 的兩種預設政策、上游收到的 TLS SNI 和目標埠、核心的未知 CA 錯誤及 SERVFAIL，並驗證未配置的 PTR 和 `.local` 被拒絕。另查灰名單 A／AAAA 與 TXT，確認前者遇到不可信憑證停在本地，後者只嘗試境外上游。此測試不會放寬任何 TLS 驗證，也不能證實受信任上游可成功轉發。
 - `advanced.py` 先用 `run` 啟動經比對的原始輸出，驗證本地記錄、轉址、過濾、統計與 `doctor`。第二輪僅在測試副本中將兩個 forward 換成核心內的固定答案，直接啟動測試核心。以回覆和各路查詢次數確認混合位址、境外重查、拒絕 IP、快取和 DDNS 上限。此輪沒有網路上游，不提供受信任 TLS 成功轉發的證據。
-- **實測**　在 macOS arm64 使用官方 v5.3.4 和 OpenSSL 4.0.3，拒絕不可信憑證、代理與進階政策三項測試通過。另驗證真實核心運行時另存關閉過濾的草稿，原政策、設定與有效封鎖行為保持不變。第一條測試在上游回報 `x509: certificate signed by unknown authority`，未能取得正常上游答案。[Go 的 Darwin 實作](https://go.dev/src/crypto/x509/root_darwin.go) 依賴系統信任，[使用 SSL_CERT_FILE 的 Unix 實作](https://go.dev/src/crypto/x509/root_unix.go) 不含 Darwin。未變更鑰匙圈或系統信任。
-- 尚未驗證 Linux、受信任上游成功轉發與上游主機名不匹配、DoH 上游、HTTP/2、正式 Mihomo 代理、真實 TUN、AGH 或完整出口流量。測試觀察範圍限兩個本機測試上游。
+- **實測**　在 macOS arm64 使用官方 v5.3.4 和 OpenSSL 4.0.3，拒絕不可信憑證、代理與進階政策三項測試通過。另驗證真實核心運行時另存關閉過濾的草稿，原政策、設定與有效封鎖行為保持不變。此平台上的 DoT 正向測試在上游回報 `x509: certificate signed by unknown authority`，未能取得正常上游答案。[Go 的 Darwin 實作](https://go.dev/src/crypto/x509/root_darwin.go) 依賴系統信任，[使用 SSL_CERT_FILE 的 Unix 實作](https://go.dev/src/crypto/x509/root_unix.go) 不含 Darwin。未變更鑰匙圈或系統信任。
+- Linux arm64 另通過上述 DoT 正向、錯誤主機名、未知 CA、代理和進階政策測試。該次 Linux 測試未開啟 `--client-tls`。
+
+### 隔離 Linux 上游驗證
+
+這組測試用暫時的根 CA 簽發帶 SAN 的伺服器憑證，只對測試核心子程序設定 `SSL_CERT_FILE` 和空的 `SSL_CERT_DIR`。不匯入系統信任。上游、客戶端和無驗證 SOCKS5 轉送器都只使用 `127.0.0.1` 隨機高埠。每次透過本倉庫的 `render`、`check`、`run` 啟動真實核心，代理開關採用模擬的一般使用者 CLI 狀態及 `--proxy on`／`off`。
+
+**從有本機 Docker 的主機重跑**　使用已在運行的本機引擎、預先備妥的可信 Linux arm64 映像、Python 3、Bash、tar 和 Cargo 快取。測過的 `rust:1.85-bookworm` 映像內有 Rust 1.85.1、Python 3.11.2 及 OpenSSL 3.0.15。請先從 [官方 v5.3.4 資產頁](https://github.com/IrineSistiana/mosdns/releases/expanded_assets/v5.3.4) 確認 ZIP 來源及摘要。從倉庫根目錄執行下列命令。
+
+```sh
+bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-bookworm
+```
+
+[隔離腳本](tests/linux_arm64.sh) 固定核對該版 Linux ARM64 ZIP 的 SHA-256 `82d80a1a21606fca0bc6b65ac6f90d30cff6bb4a19a6ab6a246cf247dbb78bc0`，解出指定核心後再核對二進位摘要。不完整的 ZIP 會在執行核心前遭拒。只使用既有映像與離線依賴，以 `--network=none`、`--pull=never`、非特權 UID、唯讀根檔案系統及暫存記憶體執行。無主機目錄掛載，未發布埠。腳本不啟停 Docker、不下載核心或映像，結束時移除容器和本次暫存副本。使用者提供的 ZIP 仍由使用者保管。
+
+**在已隔離的 Linux 環境直接重跑**　先完成離線建置。需獨立網路命名空間，只有回環介面啟用，且沒有其他 UDP 流量。請先自行核驗原始核心檔。[控制測試](tests/fixture_controls.py) 只測試憑證、上游和轉送器，可單獨在 macOS 執行。
+
+```sh
+python3 -B tests/fixture_controls.py --openssl "$openssl"
+python3 -B tests/trusted.py --core "$core" --openssl "$openssl"
+```
+
+Linux arm64 官方 v5.3.4 的 [整合測試](tests/trusted.py) 通過 14 組路徑案例與 2 組政策案例。每項路徑檢查均包含 UDP 和 TCP 客戶端。
+
+| 案例 | DoT 及 DoH 實測結果 |
+|---|---|
+| 直連、SOCKS5 正向查詢 | 回覆指定的 A 記錄。核對 TLS SNI、查詢名稱和代理的數字 IP 目標。代理出站來源埠與境外上游收到的每條 TCP 連線一致。 |
+| 錯誤主機名、未知 CA | 兩條路徑均有對應的 x509 錯誤，回 SERVFAIL，沒有向失敗的上游送出 DNS 內容。 |
+| 上游停止、代理中斷 | 先成功查詢，再中斷連線，改查新名稱。均回 SERVFAIL，未在受控端觀察到改走直連或本地預設上游。本地查詢仍成功。 |
+| 分流政策 | 灰名單本地接受或經代理重查，確認路由快取命中、拒絕 IP 不入快取、DDNS 更新與 TTL 上限。本地上游停止時本地與灰名單均失敗，境外仍成功。 |
+
+測試比對各端的實際連線及名稱，並在成對查詢前後核對 Linux `/proc/net/snmp` 的 UDP 送出計數，預期只有回環客戶端的一問一答。這份證據限於受控路徑與測試期間，無完整封包擷取，也無法證明其他網路環境不會洩漏。上游 DoH 實際使用 HTTP/1.1 GET。控制測試另涵蓋 POST。尚未驗證 MosDNS 上游 POST、HTTP/2、公共上游、真實 Mihomo／TUN、兩台 Linux 主機或 AGH 遷移。TLS 與政策測試無法證實上游答案必然正確。
 
 ## 授權
 
