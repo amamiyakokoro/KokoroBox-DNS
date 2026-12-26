@@ -2,6 +2,12 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["實際 DNS 查詢",["Live DNS lookup","实际 DNS 查询"]],
+  ["查詢運行中服務，可能聯絡上游、寫入快取及日誌。請勿輸入敏感名稱。",["A live lookup can contact upstreams, populate caches and appear in logs. Avoid sensitive names.","查询运行中服务，可能连接上游、写入缓存及日志。请勿输入敏感名称。"]],
+  ["送出查詢",["Send query","发送查询"]],
+  ["回覆遭截斷，請改用 TCP 重試。",["Truncated response. Retry over TCP.","响应被截断，请改用 TCP 重试。"]],
+  ["只顯示前 64 筆回答。",["Only the first 64 answers are shown.","只显示前 64 条回答。"]],
+  ["查詢中…",["Querying…","查询中…"]],
   ["運行狀態",["Runtime","运行状态"]],
   ["重新讀取",["Refresh","刷新"]],
   ["比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。",["Compare startup settings with the last saved draft. Unsaved edits are excluded. A running process does not guarantee DNS readiness.","比较启动配置与最后保存的草稿，不含尚未保存的编辑。进程存活不代表 DNS 已就绪。"]],

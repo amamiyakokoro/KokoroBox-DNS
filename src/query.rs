@@ -1,0 +1,229 @@
+//! One explicit IN lookup through the managed listener. No system resolver,
+//! automatic retries, fallback transport or caller-supplied destination.
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::hash::{BuildHasher, RandomState};
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::time::Instant;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    name: String,
+    qtype: String,
+    transport: String,
+}
+
+fn question(name: &str, kind: u16) -> Vec<u8> {
+    let id = RandomState::new().hash_one((name, kind)) as u16;
+    let mut q = id.to_be_bytes().to_vec();
+    q.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+    for label in name.split('.') {
+        q.push(label.len() as u8);
+        q.extend_from_slice(label.as_bytes());
+    }
+    q.push(0);
+    q.extend_from_slice(&kind.to_be_bytes());
+    q.extend_from_slice(&1u16.to_be_bytes());
+    q
+}
+
+fn number(data: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?))
+}
+
+// Only follow backwards pointers. Bound both output length and pointer depth.
+fn name(data: &[u8], pos: &mut usize) -> Option<String> {
+    let mut cursor = *pos;
+    let mut jumped = false;
+    let mut value = String::new();
+    for _ in 0..160 {
+        let len = *data.get(cursor)? as usize;
+        if len >= 192 {
+            let target = (number(data, cursor)? & 0x3fff) as usize;
+            if target < 12 || target >= cursor {
+                return None;
+            }
+            if !jumped {
+                *pos = cursor + 2;
+                jumped = true;
+            }
+            cursor = target;
+            continue;
+        }
+        cursor += 1;
+        if len == 0 {
+            if !jumped {
+                *pos = cursor;
+            }
+            return Some(if value.is_empty() { ".".into() } else { value });
+        }
+        if len > 63 || value.len() + len + 1 > 254 {
+            return None;
+        }
+        for b in data.get(cursor..cursor + len)? {
+            if !b.is_ascii_graphic() || *b == b'.' || *b == b'\\' {
+                return None;
+            }
+            value.push(*b as char);
+        }
+        value.push('.');
+        cursor += len;
+    }
+    None
+}
+
+fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
+    if data.len() < q.len()
+        || q[..2] != data[..2]
+        || data[2] & 0xf9 != 0x81
+        || data[3] & 0x40 != 0
+        || data[4..6] != [0, 1]
+        || !data[12..q.len()].eq_ignore_ascii_case(&q[12..])
+    {
+        return None;
+    }
+    let count = number(data, 6)?;
+    let code = data[3] & 15;
+    let tc = data[2] & 2 != 0;
+    let mut rows = Vec::new();
+    let mut at = q.len();
+    let mut soa_ttl = None;
+    if !tc {
+        for section in [6, 8, 10] {
+            for _ in 0..number(data, section)? {
+                let owner = name(data, &mut at)?;
+                let kind = number(data, at)?;
+                let class = number(data, at + 2)?;
+                let ttl = u32::from_be_bytes(data.get(at + 4..at + 8)?.try_into().ok()?);
+                let len = number(data, at + 8)? as usize;
+                at += 10;
+                let bytes = data.get(at..at + len)?;
+                let mut cursor = at;
+                at += len;
+                if section == 8 && class == 1 && kind == 6 {
+                    name(data, &mut cursor)?;
+                    name(data, &mut cursor)?;
+                    if cursor + 20 != at {
+                        return None;
+                    }
+                    let minimum = u32::from_be_bytes(data.get(at - 4..at)?.try_into().ok()?);
+                    soa_ttl = Some(ttl.min(minimum));
+                }
+                if section != 6 {
+                    continue;
+                }
+                if class != 1 {
+                    return None;
+                }
+                let answer = match kind {
+                    1 => Some(Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?).to_string()),
+                    28 => Some(Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?).to_string()),
+                    5 | 12 => {
+                        let target = name(data, &mut cursor)?;
+                        if cursor != at {
+                            return None;
+                        }
+                        Some(target)
+                    }
+                    _ => None,
+                };
+                if rows.len() < 64 {
+                    rows.push(json!({"owner":owner,"type":kind,"ttl":ttl,"value":answer}));
+                }
+            }
+        }
+        if at != data.len() {
+            return None;
+        }
+    }
+    let status = match code {
+        _ if tc => "TRUNCATED",
+        0 if count == 0 && soa_ttl.is_some() => "NODATA",
+        0 => "NOERROR",
+        1 => "FORMERR",
+        2 => "SERVFAIL",
+        3 => "NXDOMAIN",
+        4 => "NOTIMP",
+        5 => "REFUSED",
+        _ => "OTHER",
+    };
+    Some(
+        json!({"rcode":code,"status":status,"truncated":tc,"answer_count":count,"answers":rows,"soa_ttl":soa_ttl}),
+    )
+}
+
+pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
+    let port = port.ok_or("run required")?;
+    let query: Query = serde_json::from_slice(body).map_err(|_| "invalid DNS query")?;
+    let domain = query
+        .name
+        .strip_suffix('.')
+        .unwrap_or(&query.name)
+        .to_ascii_lowercase();
+    if !crate::policy::valid_name(&domain) {
+        return Err("invalid query name");
+    }
+    let kind = match query.qtype.to_ascii_uppercase().as_str() {
+        "A" => 1,
+        "AAAA" => 28,
+        "CNAME" => 5,
+        "PTR" => 12,
+        _ => return Err("invalid DNS query"),
+    };
+    let tcp = match query.transport.as_str() {
+        "udp" => false,
+        "tcp" => true,
+        _ => return Err("invalid DNS query"),
+    };
+    let q = question(&domain, kind);
+    let start = Instant::now();
+    let packet = crate::doctor::exchange(
+        (Ipv4Addr::LOCALHOST, port).into(),
+        tcp,
+        &q,
+        None,
+        u16::MAX as usize,
+    )
+    .map_err(|_| "DNS listener unavailable or timed out")?;
+    let micros = start.elapsed().as_micros();
+    let mut result = parse(&q, &packet).ok_or("invalid DNS reply")?;
+    result["elapsed_us"] = json!(micros);
+    result["listen_port"] = json!(port);
+    result["qtype"] = json!(kind);
+    result["transport"] = json!(query.transport);
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compression_codes_and_bad_packets() {
+        let q = question("example.test", 1);
+        let mut p = q.clone();
+        p[2] = 0x81;
+        p[3] = 0x83;
+        assert_eq!(parse(&q, &p).unwrap()["status"], "NXDOMAIN");
+        p[2] |= 2;
+        assert_eq!(parse(&q, &p).unwrap()["status"], "TRUNCATED");
+        p[2] = 0x81;
+        p[3] = 0x80;
+        p[7] = 2;
+        p.extend_from_slice(&[192, 12, 0, 5, 0, 1, 0, 0, 0, 3, 0, 4, 1, b'x', 192, 12]);
+        p.extend_from_slice(&[192, 12, 0, 1, 0, 1, 0, 0, 0, 2, 0, 4, 192, 0, 2, 9]);
+        let data = parse(&q, &p).unwrap();
+        assert_eq!(data["answers"][0]["value"], "x.example.test.");
+        assert_eq!(data["answers"][1]["value"], "192.0.2.9");
+        for size in 0..p.len() {
+            assert!(parse(&q, &p[..size]).is_none());
+        }
+        for i in [0, 12, q.len() - 1, q.len() + 11] {
+            p[i] ^= 1;
+            assert!(parse(&q, &p).is_none());
+            p[i] ^= 1;
+        }
+        p[q.len() + 1] = q.len() as u8;
+        assert!(parse(&q, &p).is_none());
+    }
+}

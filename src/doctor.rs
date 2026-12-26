@@ -51,11 +51,12 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
     Ok(left)
 }
 
-fn exchange(
+pub(crate) fn exchange(
     addr: SocketAddr,
     tcp: bool,
     query: &[u8],
     until: Option<Instant>,
+    tcp_limit: usize,
 ) -> io::Result<Vec<u8>> {
     // A wait budget spans all attempts, transports and record types.
     let end = Instant::now() + TIMEOUT;
@@ -68,6 +69,9 @@ fn exchange(
         let mut buf = [0; 513]; // one extra byte ensures oversized datagrams fail validation
         socket.set_read_timeout(Some(remaining(deadline)?))?;
         let n = socket.recv(&mut buf)?;
+        if n > 512 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         return Ok(buf[..n].to_vec());
     }
     let mut stream = TcpStream::connect_timeout(&addr, remaining(deadline)?)?;
@@ -87,7 +91,7 @@ fn exchange(
     let mut size = [0; 2];
     read(&mut size)?;
     let len = u16::from_be_bytes(size) as usize;
-    if !(12..=512).contains(&len) {
+    if !(12..=tcp_limit).contains(&len) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut packet = vec![0; len];
@@ -136,20 +140,21 @@ fn check_all(listen: SocketAddr, until: Option<Instant>) -> Result<Value, Failur
             (28, "AAAA", v6.as_slice(), IpAddr::V6(Ipv6Addr::LOCALHOST)),
         ] {
             let query = question(ids.hash_one((transport, kind)) as u16, kind);
-            let response = exchange(listen, transport == "tcp", &query, until).map_err(|e| {
-                let retry = matches!(
-                    e.kind(),
-                    io::ErrorKind::ConnectionRefused
-                        | io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                );
-                let msg = format!("{listen} {transport} localhost {qtype}: {e}");
-                if retry {
-                    Failure::Transient(msg)
-                } else {
-                    Failure::Invalid(msg)
-                }
-            })?;
+            let response =
+                exchange(listen, transport == "tcp", &query, until, 512).map_err(|e| {
+                    let retry = matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionRefused
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                    );
+                    let msg = format!("{listen} {transport} localhost {qtype}: {e}");
+                    if retry {
+                        Failure::Transient(msg)
+                    } else {
+                        Failure::Invalid(msg)
+                    }
+                })?;
             if !valid_reply(&query, &response, expected) {
                 return Err(Failure::Invalid(format!(
                     "{listen} {transport} localhost {qtype}: invalid reply"

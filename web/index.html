@@ -46,6 +46,20 @@
     <div class="row"><h1>運行狀態</h1><button id="refresh_status">重新讀取</button></div>
     <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
     <output id="process_status" aria-live="polite"></output>
+    <div id="live_panel" hidden>
+      <h2>實際 DNS 查詢</h2>
+      <p>查詢運行中服務，可能聯絡上游、寫入快取及日誌。請勿輸入敏感名稱。</p>
+      <label for="live_name">查詢名稱</label>
+      <input id="live_name" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
+      <div class="fields">
+        <div><label for="live_kind">記錄類型</label>
+          <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option></select></div>
+        <div><label for="live_transport">傳輸協定</label>
+          <select id="live_transport" autocomplete="off"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
+      </div>
+      <button id="live_send" type="button">送出查詢</button>
+      <output id="live_result" aria-live="polite"></output>
+    </div>
   </section>
   <section id="filters">
     <div class="row"><h1>廣告過濾</h1>

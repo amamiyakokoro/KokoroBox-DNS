@@ -352,6 +352,10 @@ impl Editor {
             expected,
         ))
     }
+    pub fn managed_port(&self) -> Option<u16> {
+        self.runtime.as_ref().map(|r| r.policy.listen_port)
+    }
+
     pub fn started(&mut self, pid: u32, persistence: bool) {
         if let Some(r) = &mut self.runtime {
             r.started = std::time::Instant::now();

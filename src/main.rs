@@ -11,6 +11,7 @@ mod networks;
 mod persistence;
 mod policy;
 mod proxy;
+mod query;
 mod records;
 mod resolution;
 mod sets;
@@ -29,6 +30,7 @@ kokorobox-dns --help [en|zh-Hant|zh-Hans]
 kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
+kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns import-set domain_set|ip_set [SHA256] < FILE
@@ -40,6 +42,7 @@ fn help(lang: Language) -> String {
     let text = match lang {
         Language::En => {
             "check validates a policy offline and optionally compares a generated configuration.
+query sends one real lookup to the managed DNS listener. It may contact upstreams.
 status shows the managed child and saved draft, or predicts a route using the startup policy.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
 --wait retries startup connection refusals and timeouts for 1 to 60 seconds.
@@ -55,6 +58,7 @@ Use the same override when rendering, checking and running."
         }
         Language::Hant => {
             "check 離線檢查政策，可同時比對已產生的設定。
+query 對受管 DNS 執行一次實際查詢，可能連到上游。
 status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
@@ -69,6 +73,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
         }
         Language::Hans => {
             "check 离线检查策略，可同时比对已生成的配置。
+query 对受管 DNS 执行一次实际查询，可能连接上游。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
 --wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。
@@ -180,6 +185,11 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
                 .unwrap_or(lang);
             println!("{}", help(selected));
         }
+        [cmd, file, name, kind, transport] if cmd == "query" => management::print(
+            file,
+            "query",
+            serde_json::json!({"name":name,"qtype":kind,"transport":transport}),
+        )?,
         [cmd, file] if cmd == "status" => management::print(file, "status", serde_json::json!({}))?,
         [cmd, file, name, kind] if cmd == "status" => management::print(
             file,

@@ -139,6 +139,16 @@ class Native(unittest.TestCase):
             self.assertNotEqual(result.returncode,0)
             self.assertNotIn(f.token.encode(), result.stdout+result.stderr)
 
+    def test_query_rejects_unmanaged_or_retargeted_requests(self):
+        f = self.f
+        req = dict(name="localhost",qtype="A",transport="udp")
+        with f.running(standalone=True):
+            self.assertEqual(f.request("/api/query",req)[0],400)
+        with f.running():
+            for field in ({"port":53},{"name":"bad name"},{"transport":"http"},{"qtype":"ANY"}):
+                self.assertEqual(f.request("/api/query",{**req,**field})[0],400)
+            self.assertEqual(f.request("/api/query",req,Origin="http://example.org")[0],403)
+
     def test_editor_has_no_running_policy(self):
         f = self.f
         with f.running(standalone=True):

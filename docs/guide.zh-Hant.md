@@ -217,6 +217,19 @@ kokorobox-dns status "$session" www.example.org AAAA
 
 `pending` 比較啟動與最後儲存的編譯設定 SHA-256，排除快取暫存路徑，不包含未儲存的編輯。儲存相同設定只增加版本。狀態來自監督程序，不會讀回核心內部狀態、驗證服務可用性或套用草稿。請用 `doctor` 另驗就緒。
 
+### 實際 DNS 查詢
+
+在開發版 `run` 的「運行狀態」輸入名稱、類型和傳輸協定，按「送出查詢」才送出一筆實際 DNS 請求。只送到啟動政策的 127.0.0.1 UDP 或 TCP 埠，略過 AGH。這可能聯絡上游、改變快取並留下查詢日誌。若只想檢查規則，請用試算。CLI 同樣使用私有管理工作階段。
+
+```sh
+kokorobox-dns query runtime/policy.web/session.json localhost A udp
+kokorobox-dns query runtime/policy.web/session.json localhost AAAA tcp
+```
+
+支援 A、AAAA、CNAME 和反向名稱 PTR。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
+
+不使用系統解析器或額外代理，無 EDNS，單次時限約兩秒。UDP 截斷時明示 TRUNCATED，請自行用 TCP 重查。傳輸失敗不改走其他路徑。查詢結果不能證明實際勝出的上游、代理出口、快取命中或 DNSSEC 驗證。
+
 ### 試算草稿分流
 
 在 Web「分流與代理」展開「試算草稿分流」，填入名稱、選擇記錄類型後按「試算」。使用目前整份表單，包含尚未儲存的優先規則、Hosts、過濾、上游和代理變更。試算不增加草稿版本，也不送出 DNS 查詢。修改表單後請重新試算。

@@ -60,6 +60,21 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
         reply.extend_from_slice(&buf[..n]);
     }
     let (head, body) = std::str::from_utf8(&reply).ok()?.split_once("\r\n\r\n")?;
+    if head.starts_with("HTTP/1.1 400 ") && action == "query" {
+        let response: Value = serde_json::from_str(body).ok()?;
+        if matches!(
+            response["error"].as_str(),
+            Some(
+                "invalid DNS reply"
+                    | "DNS listener unavailable or timed out"
+                    | "invalid query name"
+                    | "invalid DNS query"
+                    | "run required"
+            )
+        ) {
+            return Some(response);
+        }
+    }
     if !head.starts_with("HTTP/1.1 200 ") {
         return None;
     }
@@ -70,6 +85,9 @@ pub fn print(file: &str, action: &str, body: Value) -> Result<(), String> {
     let result = request(file, action, body).ok_or(
         "management request failed, check the private session.json, run mode and query arguments",
     )?;
+    if let Some(message) = result["error"].as_str() {
+        return Err(message.into());
+    }
     println!("{result}");
     Ok(())
 }

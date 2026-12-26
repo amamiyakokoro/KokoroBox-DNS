@@ -239,12 +239,24 @@ def dual_stack_checks(folder, core, trusted, contexts, transport, proxied, expir
                     expected = [key] if server in sources else []
                     assert server.questions[before:] == expected, (key, server.questions[before:], expected)
 
+            session = folder / "policy.web" / "session.json"
+            def inspect(name,kind,protocol):
+                result=json.loads(subprocess.check_output([CLI,"query",session,name,kind,protocol]))
+                assert result["listen_port"]==port and result["transport"]==protocol
+                return result
+            for protocol in ("udp","tcp"):
+                reply=inspect("localhost","A",protocol)
+                assert reply["answers"][0]["value"]=="127.0.0.1"
             # Same owner, distinct RR types. A cache hit must not answer AAAA.
             dual = ("dual.remote.example", 28)
             remote.records[dual] = (0, 60, [v6, "2001:db8:2::22"])
             expect((dual[0], 1), [v4], [remote])
             expect(dual, remote.records[dual][2], [remote], tcp=True)
             expect(dual, remote.records[dual][2], [])
+            before=len(remote.questions)
+            live=inspect(dual[0],"AAAA","tcp")
+            assert {row["value"] for row in live["answers"]}==set(remote.records[dual][2])
+            assert all(0 < row["ttl"] <= 60 for row in live["answers"]) and len(remote.questions)==before
             stay = ("stay.gray.example", 28)
             local.records[stay] = (0, 60, [local_v6])
             expect(stay, [local_v6], [local])
@@ -271,6 +283,9 @@ def dual_stack_checks(folder, core, trusted, contexts, transport, proxied, expir
                 expect(key, [], [remote], code=code)
                 remote.records[key] = (0, 60, [v6])
                 expect(key, [], [], code=code, tcp=True)
+                negative=inspect(key[0],"AAAA","udp")
+                assert negative["status"]==("NXDOMAIN" if code else "NODATA")
+                assert not negative["answers"] and 0 <= negative["soa_ttl"] <= 2
             expect((empty[0], 1), [v4], [remote])
             for label, code in [("nx", 3), ("nodata", 0)]:
                 key = (label + ".gray.example", 28)

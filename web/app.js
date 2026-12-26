@@ -296,7 +296,7 @@ async function loadStatus() {
     const state = await api("status");
     if (session !== generation || id !== statusSequence) return;
     const active = state.active;
-    el("explain_active").hidden = !active;
+    el("live_panel").hidden = el("explain_active").hidden = !active;
     if (!active) {
       out.textContent = t("獨立編輯器，沒有受管核心。");
       return;
@@ -314,6 +314,38 @@ async function loadStatus() {
   }
 }
 el("refresh_status").onclick = loadStatus;
+function describeAnswer(result) {
+  const lines = [result.transport.toUpperCase() + " · 127.0.0.1:" + result.listen_port +
+    " · " + result.status + " (" + result.rcode + ") · " + (result.elapsed_us / 1000).toFixed(2) + " ms"];
+  if (result.truncated) lines.push(t("回覆遭截斷，請改用 TCP 重試。"));
+  else {
+    const kinds = {1:"A", 5:"CNAME", 12:"PTR", 28:"AAAA"};
+    for (const r of result.answers) {
+      lines.push([r.owner, kinds[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
+    }
+    if (result.answer_count > result.answers.length) lines.push(t("只顯示前 64 筆回答。"));
+    if (result.soa_ttl != null) lines.push("SOA TTL ≤ " + result.soa_ttl + " s");
+  }
+  return lines.join("\n");
+}
+el("live_send").onclick = async () => {
+  const session = generation, output = el("live_result");
+  el("workspace").inert = true;
+  output.classList.toggle("bad", false);
+  output.textContent = t("查詢中…");
+  try {
+    const result = await api("query", {name:el("live_name").value.trim(),
+      qtype:el("live_kind").value, transport:el("live_transport").value});
+    if (session === generation) output.textContent = describeAnswer(result);
+  } catch (e) {
+    if (session === generation) {
+      output.classList.toggle("bad", true);
+      output.textContent = e.message;
+    }
+  } finally {
+    if (session === generation) el("workspace").inert = false;
+  }
+};
 el("login").onsubmit = async e => {
   e.preventDefault();
   const session = ++generation;
@@ -347,7 +379,7 @@ function lock() {
   el("login").hidden = false;
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
-  el("explain_active").hidden = true;
+  el("live_panel").hidden = el("explain_active").hidden = true;
   el("report").hidden = el("comparison").hidden = true;
   groupList.replaceChildren();
   refreshGroups("remote");
@@ -361,7 +393,7 @@ function lock() {
   }
   for (const panel of document.querySelectorAll("details")) panel.open = false;
   for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
-                    "top", "test_result", "active_result", "process_status", "notice", "hashes", "before", "after"]) el(id).textContent = "";
+                    "top", "test_result", "active_result", "process_status", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
   el("endpoint").textContent = t("本機管理");
   el("version").textContent = t("政策草稿");
   document.querySelectorAll("nav button")[0].onclick();
@@ -625,6 +657,10 @@ async function explain(active) {
   }
 };
 el("workspace").oninput = e => {
+  if (e.target.id.startsWith("live_")) {
+    el("live_result").textContent = "";
+    return;
+  }
   if (e.target.id !== "set_file" && pendingSet) discardSet();
   el("test_result").textContent = "";
   if (["test_name", "test_qtype"].includes(e.target.id)) {

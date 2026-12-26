@@ -564,6 +564,43 @@ def check_lock(tab, server, origin, peer):
     print("PASS immediate lock, delayed preview and logs, re-login, history back, storage checks")
 
 
+def live_lookup(tab, root):
+    from native_console import Fixture
+    from loopback import reply, question
+    import subprocess
+    root.mkdir(mode=0o700)
+    fixture = Fixture(root)
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
+        udp.bind((HOST,0))
+        udp.settimeout(3)
+        port = udp.getsockname()[1]
+        data = json.loads(fixture.source.read_text())
+        data["listen_port"] = port
+        fixture.source.write_text(json.dumps(data))
+        fixture.config.unlink()
+        subprocess.run([fixture.cli,"render",fixture.source,fixture.config],check=True)
+        with fixture.running():
+            fixture.api("save",dict(settings={"listen_port":21554},revision=0))
+            tab.go(fixture.origin + "/")
+            login(tab,fixture)
+            tab.click("[data-view=runtime]")
+            tab.fill("live_name","isolated.example")
+            tab.click("#live_send")
+            packet, peer = udp.recvfrom(512)
+            assert packet[12:] == question("isolated.example")[12:]
+            udp.sendto(reply(packet,"192.0.2.123"),peer)
+            tab.wait("document.getElementById('live_result').textContent.includes('NOERROR')")
+            assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
+            tab.click("#live_send")
+            packet, peer = udp.recvfrom(512)
+            tab.click("#logout")
+            udp.sendto(reply(packet,"192.0.2.123"),peer)
+            time.sleep(.1)
+            assert not tab.text("live_result") and not tab.js("document.getElementById('live_name').value")
+            assert fixture.revision == 1
+    print("PASS live query targets startup port and late answers cannot repopulate locked UI")
+
+
 def exercise(tab, tmp):
     policy = tmp / "source.json"
     original = (ROOT / "examples/policy.json").read_bytes()
@@ -588,6 +625,7 @@ def exercise(tab, tmp):
 
     # Run the same real browser flow against the isolated, single-file Rust CLI.
     from native_console import Fixture
+    live_lookup(tab, tmp / "live")
     root = tmp / "native"
     root.mkdir(mode=0o700)
     native = Fixture(root)
