@@ -222,9 +222,10 @@ def check_languages(tab, editor, tmp):
         tab.click("#refresh")
         tab.wait("!!document.getElementById('rows').children.length")
         assert stats in tab.text("stats")
+        assert "remote-2-" in tab.text("member_warnings") and "secret.detail" not in tab.text("forwards")
         assert all(s in tab.text("forward_rows") for s in ("local-1-", "100%", "3.00 ms"))
         tab.click("#logout")
-        assert not tab.text("forward_rows") and not tab.text("forward_info")
+        assert not tab.text("forward_rows") and not tab.text("forward_info") and not tab.text("member_warnings")
         assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"
                       " && !document.getElementById('rules').value && !document.getElementById('after').textContent")
     assert editor.revision == 0 and not list(editor.workspace.glob("draft-*"))
@@ -642,6 +643,7 @@ def exercise(tab, tmp):
     log.write_bytes(b'2026-01-01T01:02:03\tINFO\tdispatch.r0\tkbox_query\t'
                     b'{"uqid":1,"qname":"query.private.example","qtype":1,"rcode":3}\n')
     with log.open("ab") as stream:
+        stream.write(b'T\tWARN\tseq\tupstream error\t{"upstream":"kbox_node_remote-2-0011223344556677-1","error":"secret.detail"}\n')
         for phase, elapsed in [("begin","1ms"),("end","4ms")]:
             row = dict(uqid=7,qname="example.test.",qtype=1,elapsed=elapsed)
             if phase == "end":

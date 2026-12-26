@@ -16,6 +16,18 @@ pub fn append(plugins: &mut Vec<Value>, mut plugin: Value, slot: Option<&str>) {
     let width = plugin["args"]["upstreams"].as_array().unwrap().len();
     let hash = format!("{:x}", Sha256::digest(plugin.to_string()));
     let id = format!("{slot}-{width}-{}", &hash[..16]);
+    // MosDNS logs the configured member tag on exchange errors, even
+    // when another member has already returned the batch's response.
+    if width > 1 {
+        for (i, member) in plugin["args"]["upstreams"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            member["tag"] = json!(format!("kbox_node_{id}-{}", i + 1));
+        }
+    }
     plugin["tag"] = json!(format!("{tag}_wire"));
     plugins.push(plugin);
     plugins.push(json!({"tag":format!("{tag}_begin"),"type":"sequence",
@@ -36,11 +48,24 @@ fn micros(s: &str) -> Option<u64> {
     (value <= 60_000_000.).then(|| value.round() as u64)
 }
 
+fn member_warning(pattern: &regex::Regex, payload: &str) -> Option<(String, u8)> {
+    let v: Value = serde_json::from_str(payload).ok()?;
+    v["error"].as_str()?;
+    let caps = pattern.captures(v["upstream"].as_str()?)?;
+    let member = caps[3].parse::<u8>().ok()?;
+    (member <= caps[2].parse::<u8>().ok()?).then(|| (caps[1].to_owned(), member))
+}
+
 pub fn summarize(raw: &[u8]) -> Value {
     let pattern = regex::Regex::new(
         r"^kbox_(begin|end)_((?:local|remote|g(?:[1-9]|1[0-6])b[1-6])-([123])-[0-9a-f]{16})$",
     )
     .unwrap();
+    let member_pattern = regex::Regex::new(
+        r"^kbox_node_((?:local|remote|g(?:[1-9]|1[0-6])b[1-6])-([23])-[0-9a-f]{16})-([123])$",
+    )
+    .unwrap();
+    let mut warnings = Vec::new();
     let mut starts = BTreeMap::new();
     let mut samples = Vec::new();
     let mut incomplete = 0;
@@ -52,16 +77,24 @@ pub fn summarize(raw: &[u8]) -> Value {
             continue;
         };
         let mut fields = line.splitn(5, '\t');
-        if fields.nth(1) != Some("INFO") {
-            continue;
-        }
-        let Some(c) = fields.nth(1).and_then(|msg| pattern.captures(msg)) else {
+        let (Some(level), Some(message), Some(payload)) =
+            (fields.nth(1), fields.nth(1), fields.next())
+        else {
             continue;
         };
-        let Some(v) = fields
-            .next()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        else {
+        if level == "WARN" && message == "upstream error" {
+            if let Some(event) = member_warning(&member_pattern, payload) {
+                warnings.push(event);
+            }
+            continue;
+        }
+        if level != "INFO" {
+            continue;
+        }
+        let Some(c) = pattern.captures(message) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(payload) else {
             incomplete += 1;
             continue;
         };
@@ -99,7 +132,17 @@ pub fn summarize(raw: &[u8]) -> Value {
         samples.push((id, width, dt, code));
     }
     incomplete += starts.len();
-    let full = samples.len() >= 500 || raw.len() >= LIMIT;
+    let full = samples.len() >= 500 || raw.len() >= LIMIT || warnings.len() >= 500;
+    // Warnings can arrive after the winning response or outside a pair.
+    // Do not merge them into batch failures or infer a success denominator.
+    let mut counts = BTreeMap::new();
+    for key in warnings.into_iter().rev().take(500) {
+        *counts.entry(key).or_insert(0usize) += 1;
+    }
+    let member_errors: Vec<_> = counts
+        .into_iter()
+        .map(|((id, member), n)| json!({"id":id,"member":member,"warnings":n}))
+        .collect();
     let mut by_id = BTreeMap::new();
     for (id, width, dt, code) in samples.into_iter().rev().take(500) {
         let (times, counts) = by_id
@@ -129,5 +172,5 @@ pub fn summarize(raw: &[u8]) -> Value {
             },
         )
         .collect();
-    json!({"rows":rows,"incomplete":incomplete,"window_full":full})
+    json!({"rows":rows,"member_errors":member_errors,"incomplete":incomplete,"window_full":full})
 }

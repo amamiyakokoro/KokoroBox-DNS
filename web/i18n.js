@@ -2,6 +2,8 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["並行成員的轉送警告另計，最多 500 筆。批次可能成功，未見警告不能證明成功。",["Up to 500 parallel member warnings are counted separately. A batch can succeed despite errors. Silence does not prove success.","并行成员的转发警告另计，最多 500 条。批次可能成功，未见警告不能证明成功。"]],
+  ["第 {0} 個成員收到 {1} 次轉送警告",["Member {0} · {1} forward warnings","第 {0} 个成员收到 {1} 次转发警告"]],
   ["記錄上游轉送",["Log upstream attempts","记录上游转发"]],
   ["需啟用查詢摘要。每次轉送多記兩行，可能含網域及客戶端 IP。並行轉送只統計整批結果。",["Requires query summaries. Each forward adds two log lines that may contain names and client IPs. Parallel results cover the whole batch.","需启用查询摘要。每次转发多记两行，可能包含域名和客户端 IP。并行转发只统计整批结果。"]],
   ["上游轉送",["Upstream attempts","上游转发"]],

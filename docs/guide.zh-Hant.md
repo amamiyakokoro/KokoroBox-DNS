@@ -459,6 +459,7 @@ tail -c 524288 /path/to/private.log | kokorobox-dns upstream-stats
 
 - `local`、`remote`、`g2b1` 分別代表本地、境外、第 2 個具名群組第 1 批。後接批次寬度及轉送設定的短摘要。用運行政策試算的 `observation` 核對代號，避免混用不同端點或代理設定。摘要僅供識別。
 - 每次呼叫 [forward](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L222-L300) 算一次。寬度 1 可歸屬單一節點。並行時只量整批，無法判定勝出者、各成員的成功率或延遲。備援、灰名單重查分開計算，快取命中不增加轉送次數。
+- 並行時 `member_errors` 另列 [MosDNS 轉送警告](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L254-L269)。`member` 從 1 開始，依該批上游的設定順序編號。例如寬度 2 的第 2 批中，成員 1 對應群組第 3 個端點。警告只統計日誌視窗內最近 500 筆符合代號的交換錯誤，不輸出錯誤文字。它可能晚於勝出回答或落在不完整的批次中。不可將警告加到批次失敗數，亦不可用「嘗試次數減警告數」推算成員的成功率。SERVFAIL 等 DNS 回覆不一定產生交換警告。
 - `success_pct` 為 NOERROR（含空答案）與 NXDOMAIN 佔完整樣本的百分比。另列 SERVFAIL、REFUSED、其他回覆碼及核心轉送錯誤。後續 IP 拒絕和最終客戶端結果可能不同。成功不表示答案可信。
 - 使用 [query_summary](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/query_summary/query_summary.go) 在轉送前後配對查詢編號、名稱、類型和批次。以兩次累計耗時差計算平均與最近秩 P95（微秒），包含失敗與記錄開銷，不含先前批次等待。最多取末端 512 KiB 內最近 500 次完整轉送，與 500 筆查詢分開計算。`incomplete` 標示未配對或無效樣本，`window_full` 表示可能截斷。切檔、跨程序、缺行及日誌格式變更可能影響結果。
 

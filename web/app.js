@@ -802,7 +802,15 @@ for (const action of ["preview", "save"]) {
 function forwardStats(info) {
   const body = el("forward_rows");
   body.replaceChildren();
-  el("forwards").hidden = !info || !(info.rows.length || info.incomplete);
+  const warnings = info?.member_errors || [];
+  el("forwards").hidden = !info || !(info.rows.length || info.incomplete || warnings.length);
+  el("member_hint").hidden = !warnings.length;
+  el("member_warnings").replaceChildren();
+  for (const w of warnings) {
+    const li = document.createElement("li");
+    li.textContent = w.id + " · " + t("第 {0} 個成員收到 {1} 次轉送警告", w.member, w.warnings);
+    el("member_warnings").append(li);
+  }
   el("forward_info").textContent = info ? t("最近最多 500 次。NOERROR 和 NXDOMAIN 算成功，耗時含失敗。未配對或無效紀錄 {0}。", info.incomplete)
     + (info.window_full ? " " + t("可能已截斷") : "") : "";
   const ms = us => (us / 1000).toFixed(2) + " ms";

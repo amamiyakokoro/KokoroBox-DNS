@@ -91,7 +91,7 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         if pair:
             for tag, other in zip(("local", "remote"), pair):
                 data[tag + "_secondary"] = dict(data[tag], port=other.addr[1])
-            data.update(default="gray", resolution={"local_ips": ["192.0.2.0/24"]},
+            data.update(default="gray", resolution=dict(resolution or {}, local_ips=["192.0.2.0/24"]),
                         ordered_rules=["local full:keep.remote.example", "local keyword:trustme",
                                        "nxdomain qtype:65", "remote domain:remote.example",
                                        "local domain:example"])
@@ -371,7 +371,7 @@ def ordered_pair_check(core, trusted, root, contexts):
             Upstream(contexts[1], "doh", remote.ip) as remote2, \
             Relay(remote.addr) as relay:
         with start(Path(tmp), core, trusted, local, remote, relay, False, "resolver.test",
-                   pair=(local2, remote2)) as port:
+                   resolution={"upstream_log":True}, pair=(local2, remote2)) as port:
             for tcp in (False, True):
                 for name, ip in [("keep.remote.example", local.ip),
                                  ("xtrustme.remote.example", local.ip),
@@ -392,9 +392,22 @@ def ordered_pair_check(core, trusted, root, contexts):
                 assert {r[1] for r in s.requests} == {"child.keep.remote.example"}
             remote.stop()
             check_pair(port, "remote.example", remote2.ip)
+            session = Path(tmp) / "policy.web" / "session.json"
+            def verify_members(expected, failures):
+                for _ in range(40):
+                    stats = json.loads(subprocess.check_output([CLI,"metrics",session]))["upstreams"]
+                    row, = [r for r in stats["rows"] if r["id"].startswith("remote-2-")]
+                    counts = {e["member"]:e["warnings"] for e in stats["member_errors"] if e["id"] == row["id"]}
+                    if counts == expected and row["failed"] == failures:
+                        return
+                    time.sleep(.025)
+                raise AssertionError((counts,row))
+            verify_members({1:2},0)
             remote2.stop()
             before = len(local.requests), len(local2.requests)
             check_pair(port, "fresh.remote.example")
+            verify_members({1:4,2:2},2)
+            print("PASS parallel warnings: 2 on first (batch succeeds), then 2 each (batch fails)",flush=True)
             assert (len(local.requests), len(local2.requests)) == before
     print("PASS parallel DoH, ordered rules, qtype, gray default, one/both down", flush=True)
 

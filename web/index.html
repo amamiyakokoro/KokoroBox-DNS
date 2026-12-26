@@ -391,6 +391,8 @@
         <h2>上游轉送</h2><p id="forward_info"></p>
         <div class="table"><table><thead><tr><th>ID</th><th>上游轉送</th><th>次數</th><th>成功率</th><th>平均耗時</th><th>P95</th><th>失敗</th><th>SERVFAIL</th><th>REFUSED</th><th>轉送錯誤</th><th>其他回覆碼</th></tr></thead>
           <tbody id="forward_rows"></tbody></table></div>
+        <p id="member_hint" hidden>並行成員的轉送警告另計，最多 500 筆。批次可能成功，未見警告不能證明成功。</p>
+        <ul id="member_warnings"></ul>
       </div>
       <input autocomplete="off" id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋網域">
       <div class="table"><table><thead><tr><th>時間</th><th>網域</th><th>類型</th><th>結果</th><th>快取</th></tr></thead>

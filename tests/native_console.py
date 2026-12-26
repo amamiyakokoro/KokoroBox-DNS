@@ -261,6 +261,20 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.request("/api/query",{**req,**field})[0],400)
             self.assertEqual(f.request("/api/query",req,Origin="http://example.org")[0],403)
 
+    def test_member_errors_are_independent_and_bounded(self):
+        def warning(member):
+            data = dict(upstream="kbox_node_"+member,error="secret.private",qname="hidden.test.")
+            return ("T\tWARN\twire\tupstream error\t"+json.dumps(data)+"\n").encode()
+        label = "remote-2-0123456789abcdef"
+        raw = warning(label+"-1") + warning(label+"-2")*500 + warning(label+"-3") + warning("private-2-1")
+        raw += warning(label+"-1").replace(b"WARN",b"INFO")
+        stats = json.loads(subprocess.check_output([self.f.cli,"upstream-stats"],input=raw))
+        self.assertEqual(stats["member_errors"],[dict(id=label,member=2,warnings=500)])
+        self.assertTrue(stats["window_full"])
+        self.assertEqual(stats["rows"],[])
+        self.assertNotIn("private",json.dumps(stats))
+        self.assertNotIn("hidden",json.dumps(stats))
+
     def test_forward_window_matches_cli_and_does_not_export_log_values(self):
         f = self.f
         label = "local-1-0123456789abcdef"
