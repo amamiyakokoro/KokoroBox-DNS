@@ -751,6 +751,23 @@ class Native(unittest.TestCase):
             self.assertEqual(f.revision,0)
             self.assertFalse(list(f.workspace.glob("draft-*")))
 
+    def test_aaaa_policy_preview_and_restore(self):
+        f = self.f
+        with f.running():
+            def form(flag,rev=0):
+                return dict(revision=rev,settings=dict(resolution=dict(suppress_upstream_aaaa=flag)))
+            self.assertEqual(f.api("preview",form(False))["diff"]["changes"],[])
+            self.assertEqual(f.request("/api/save",form("yes"))[0],400)
+            cases="test.cn A local\ntest.cn AAAA empty -\nlocalhost AAAA loopback"
+            self.assertEqual(f.api("route-check",dict(form(True),cases=cases))["passed"],3)
+            saved=f.api("save",form(True))
+            self.assertEqual(saved["diff"]["changes"],[dict(field="resolution.suppress_upstream_aaaa")])
+            self.assertEqual(f.api("route-check-active",dict(cases=cases))["passed"],2)
+            self.assertTrue(f.api("status")["pending"])
+            f.api("save",form(None,1))
+            self.assertNotIn("suppress_upstream_aaaa",f.policy["resolution"])
+            self.assertFalse(f.api("status")["pending"])
+
     def test_route_checks_compare_draft_and_startup_without_writes(self):
         f = self.f
         reference = Editor(f.source, f.cli, f.root/"python", None)
@@ -824,13 +841,13 @@ class Native(unittest.TestCase):
                 {"upstream_groups":[],"default":"remote","ordered_rules":[]},
                 {"filter":{"enabled": True,"rules":["private.test","! 備註","private.test",""]},
                  "records":{"hosts":["nas.home.arpa 192.0.2.4"],"ptr_from_hosts":True},
-                 "query_log":True,"resolution":{"cache_entries":100,"cache_log":True,"upstream_log":True}},
+                 "query_log":True,"resolution":{"cache_entries":100,"cache_log":True,"upstream_log":True,"suppress_upstream_aaaa":True}},
                 {"local":{"doh_path":"/profile/resolver"},"ordered_rules":["gray keyword:cdn","fallback domain:cn"],
                  "resolution":{"fallback_threshold_ms":250,"fallback_always_standby":False,
                                "fallback_require_all":True,"local_ips":["192.0.2.0/24"]}},
                 {"listen_port":21553,"local":{"transport":"dot","port":8853,"doh_path":None},
                  "remote":{"dial_ip":"192.0.2.123","server_name":"alt.example"},
-                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None,"cache_log":None,"upstream_log":None,"fallback_threshold_ms":None,
+                 "records":{"ptr_from_hosts":False},"resolution":{"suppress_upstream_aaaa":None,"cache_entries":None,"cache_log":None,"upstream_log":None,"fallback_threshold_ms":None,
                  "fallback_always_standby":None,"fallback_require_all":None},
                  "filter":{"enabled":True,"rules":["! 備註","private.test"]}},
             ]):

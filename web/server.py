@@ -27,7 +27,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
     "records": {"hosts": [], "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
-    "resolution": {"cache_entries": 0, "cache_log": None, "upstream_log": None, "ddns_ttl": None, "ddns_domains": [],
+    "resolution": {"suppress_upstream_aaaa": False, "cache_entries": 0, "cache_log": None, "upstream_log": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
                    "fallback_require_all": None},
@@ -149,6 +149,8 @@ def projection(policy, network=False):
     for key in ("fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
         if view["resolution"][key] is None:
             del view["resolution"][key]
+    if not view["resolution"]["suppress_upstream_aaaa"]:
+        del view["resolution"]["suppress_upstream_aaaa"]
     # Keep pre-existing fingerprints stable when automatic PTR is disabled.
     if not view["records"]["ptr_nxdomain"]:
         del view["records"]["ptr_nxdomain"]
@@ -319,7 +321,7 @@ class Editor:
                 if group in ("local", "remote") and candidate[group].get("doh_path") is None:
                     candidate[group].pop("doh_path", None)
                 if group == "resolution":
-                    for key in ("ddns_ttl", "cache_entries", "fallback_threshold_ms",
+                    for key in ("suppress_upstream_aaaa", "ddns_ttl", "cache_entries", "fallback_threshold_ms",
                                 "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)

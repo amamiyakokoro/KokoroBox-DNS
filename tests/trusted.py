@@ -363,6 +363,31 @@ def lan_down_check(core, trusted, root, contexts):
     print("PASS unreachable LAN SOCKS5, no direct or local fallback, UDP+TCP", flush=True)
 
 
+def aaaa_policy_check(core, trusted, root, contexts):
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        settings = dict(suppress_upstream_aaaa=True, cache_entries=16,
+                        gray_domains=["gray.test"], local_ips=["192.0.2.0/24"])
+        with start(Path(tmp), core, trusted, local, remote, relay, True, "resolver.test",
+                   settings, front_test=True, ordered=["remote keyword:edge"]) as port:
+            for tcp in (False, True):
+                for name in ("other.test","edge.test","gray.test","host.remote.example"):
+                    assert not answers(port, tcp, name, 28)
+                assert not answers(port,tcp,"blocked.remote.example",28,3)
+                assert not answers(port,tcp,"unlisted.home.arpa",28,5)
+                assert answers(port,tcp,"localhost",28)[0][2] == ip_address("::1").packed
+            assert not local.questions and not remote.questions and not relay.targets
+            for tcp in (False,True):
+                for name, server in [("other.test",local),("edge.test",remote)]:
+                    assert answers(port,tcp,name)[0][2] == ip_address(server.ip).packed
+                    assert not answers(port,tcp,name,28)
+            assert local.questions == [("other.test",1)] and remote.questions == [("edge.test",1)]
+            assert relay.targets
+    print("PASS upstream AAAA suppression, privacy and filter priority, cached A via direct/SOCKS5")
+
+
 def ordered_pair_check(core, trusted, root, contexts):
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
@@ -647,6 +672,7 @@ def run(core, openssl, root, expiry):
     trusted = root / "trusted.pem"
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
     lan_down_check(core, trusted, root, (local, remote))
+    aaaa_policy_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))

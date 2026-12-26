@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Resolution {
+    pub suppress_upstream_aaaa: bool,
     cache_entries: u32,
     cache_log: bool,
     pub upstream_log: bool,

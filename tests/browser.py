@@ -828,6 +828,7 @@ def exercise(tab, tmp):
         tab.click("#upstream_log")
         tab.click("[data-view=resolution]")
         tab.fill("cache_entries","256")
+        tab.click("#suppress_upstream_aaaa")
         tab.click("[data-view=routing]")
         tab.fill("test_name", "stream.example")
         tab.click("#explain")
@@ -841,6 +842,11 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert "運行中政策" in tab.text("active_result") and "第 6 行" not in tab.text("active_result")
         assert tab.text("test_result") == route
+        tab.fill("test_qtype","AAAA")
+        tab.click("#explain")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "空答案" in tab.text("test_result") and "停止向上游查詢 AAAA" in tab.text("test_result")
+        tab.fill("test_qtype","A")
         tab.fill("route_cases", "stream.example A fallback 6")
         for button in ("verify_routes","verify_active"):
             tab.click("#" + button)
@@ -865,6 +871,10 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('fallback').value") == "fallback"
         assert tab.js("document.getElementById('fallback_threshold_ms').value") == "250"
         assert tab.js("document.getElementById('fallback_require_all').checked")
+        assert tab.js("document.getElementById('suppress_upstream_aaaa').checked")
+        tab.click("[data-view=resolution]")
+        tab.click("#suppress_upstream_aaaa")
+        tab.click("[data-view=routing]")
         assert not tab.js("document.getElementById('fallback_always_standby').checked")
         assert tab.js("document.getElementById('local_doh_path').value") == "/group/one"
         assert tab.js("document.getElementById('remote_secondary_doh_path').value") == "/group/two"

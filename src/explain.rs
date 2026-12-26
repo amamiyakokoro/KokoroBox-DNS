@@ -282,6 +282,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 let cond = condition.as_str()?;
                 let matched = match cond {
                     "qtype 12" => kind == 12,
+                    "qtype 28" => kind == 28,
                     "qtype 65" => kind == 65,
                     "has_resp" => ptr,
                     _ => {
@@ -311,6 +312,10 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 continue;
             }
             "accept" if ptr => ("static_ptr", "ptr"),
+            "reject 0" if kind == 28 => {
+                report["rcode"] = json!(0);
+                ("empty", "suppress_upstream_aaaa")
+            }
             "reject 3" => {
                 report["rcode"] = json!(3);
                 ("nxdomain", if kind == 12 { "ptr_zone" } else { "qtype" })

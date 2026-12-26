@@ -433,6 +433,11 @@ impl Policy {
         }
         self.records
             .append(&mut plugins, &mut rules, &filter_rules, hosts)?;
+        // Preserve local answers, privacy guards and both filter passes. Stop
+        // before any forwarding decision, including cache and group lookups.
+        if self.resolution.suppress_upstream_aaaa {
+            rules.push(json!({"matches":["qtype 28"],"exec":"reject 0"}));
+        }
         let targeted = |prefix: &str| {
             self.ordered_rules
                 .iter()

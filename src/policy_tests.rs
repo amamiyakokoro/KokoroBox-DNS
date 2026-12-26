@@ -19,6 +19,41 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn suppress_only_forwarded_aaaa_and_preserve_local_decisions() {
+    let mut p = policy();
+    let original = compile(p.clone()).unwrap();
+    p["resolution"] = json!({"suppress_upstream_aaaa":false});
+    assert_eq!(compile(p.clone()).unwrap(), original);
+    p["resolution"] = json!({"suppress_upstream_aaaa":"false"});
+    assert!(compile(p.clone()).is_err());
+    p["resolution"] = json!({"suppress_upstream_aaaa":true,"cache_entries":64});
+    p["records"] = json!({"hosts":["nas.home.arpa 2001:db8::2"],
+        "redirects":["alias.test nas.home.arpa","proxy.test news.cn"]});
+    p["filter"] = json!({"enabled":true,"rules":["ads.test"]});
+    p["ordered_rules"] = json!(["nxdomain qtype:65", "remote keyword:edge"]);
+    let model = serde_json::from_value(p).unwrap();
+    let predict = |n, t| crate::explain::predict(&model, n, t).unwrap();
+    for (name, route) in [
+        ("localhost", "loopback"),
+        ("nas.home.arpa", "static"),
+        ("alias.test", "static"),
+        ("missing.home.arpa", "refused"),
+        ("ads.test", "blocked"),
+    ] {
+        assert_eq!(predict(name, "AAAA")["route"], route);
+    }
+    for name in ["other.test", "edge.cn", "news.cn", "proxy.test"] {
+        let r = predict(name, "28");
+        assert_eq!(r["route"], "empty");
+        assert_eq!(r["rcode"], 0);
+        assert!(r.get("lookup").is_none() && r.get("rule").is_none());
+    }
+    assert_eq!(predict("edge.cn", "A")["rule"], 2);
+    assert_eq!(predict("edge.cn", "HTTPS")["rule"], 1);
+    assert_eq!(predict("news.cn", "A")["lookup"]["cache_eligible"], true);
+}
+
+#[test]
 fn observations_are_opt_in_and_identify_a_changed_forward() {
     let mut p = policy();
     let before = compile(p.clone()).unwrap();

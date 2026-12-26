@@ -59,6 +59,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                 | "static"
                 | "static_ptr"
                 | "loopback"
+                | "empty"
                 | "blocked"
                 | "refused"
                 | "nxdomain"

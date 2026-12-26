@@ -393,6 +393,8 @@
   </section>
   <section id="resolution" hidden>
     <h1>解析策略</h1>
+    <label class="switch">停止向上游查詢 AAAA<input id="suppress_upstream_aaaa" autocomplete="off" type="checkbox" role="switch"></label>
+    <p>保留本地紀錄與封鎖結果。其餘 AAAA 回空答案，不讀取分流快取，不影響系統 IPv6。</p>
     <div class="fields">
       <div>
         <label for="gray_domains">灰名單網域</label>

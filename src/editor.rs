@@ -176,6 +176,12 @@ fn normalized(policy: &Value, network: bool) -> Value {
             }
         }
     }
+    if v["resolution"]["suppress_upstream_aaaa"] == false {
+        v["resolution"]
+            .as_object_mut()
+            .unwrap()
+            .remove("suppress_upstream_aaaa");
+    }
     if v["records"]["ptr_nxdomain"] == json!([]) {
         v["records"].as_object_mut().unwrap().remove("ptr_nxdomain");
     }
@@ -235,6 +241,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "private_domains",
                 ],
                 "resolution" => &[
+                    "suppress_upstream_aaaa",
                     "cache_entries",
                     "cache_log",
                     "upstream_log",
@@ -590,6 +597,7 @@ impl Editor {
                                 field.as_str(),
                                 "ddns_ttl"
                                     | "cache_entries"
+                                    | "suppress_upstream_aaaa"
                                     | "cache_log"
                                     | "upstream_log"
                                     | "fallback_threshold_ms"

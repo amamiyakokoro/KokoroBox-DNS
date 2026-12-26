@@ -378,7 +378,7 @@ missing.home.arpa A refused -
 CASES
 ```
 
-- 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
+- 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略第四欄只核對路徑。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
 - 完整批次輸出 JSON 的 `total`、`passed` 和 `failures`。失敗項記錄輸入行號（含註解及空行）、預測路徑、規則及原因。報告可能包含群組代號，省略查詢名稱。全部通過才以 0 結束。任何格式錯誤會拒絕整批且不輸出局部報告。
 - CLI 依政策檔本身試算，不接受 `--proxy` 覆寫。驗收僅比較分流決策，無法保證實際出口、上游答案、快取、TTL 或 AGH 行為。實際查詢結果另用 [遷移前離線比對](#遷移前離線比對) 核對。
@@ -411,6 +411,14 @@ CASES
 反查在產生設定時固定，不讀系統 hosts、DHCP 租約或其他 DNS 服務。更改政策後需要重新產生、檢查並明確啟動新設定。動態私有反查仍交由前端處理。
 
 先處理 PTR、localhost 與私有區保護，再檢查廣告規則。若有轉址，原名和目標都須通過過濾。其後依目標查 hosts、分流、快取及套用上游 TTL 政策。靜態記錄由管理者信任，無上游 IP 檢查。未列出的內網後綴與單標籤名稱可能走預設分流，請明列或先由前端處理。
+
+### 控制上游 AAAA 查詢
+
+預設沿用雙棧解析。在 Web「解析策略」勾選「停止向上游查詢 AAAA」，或在政策的 `resolution` 加入 `"suppress_upstream_aaaa": true`。只在明確啟動新政策後生效。IPv4 專用網路可用此選項減少不需要的轉送。
+
+localhost、私有區、過濾、轉址及 Hosts 仍優先處理。其餘 IN AAAA 在優先規則、分流快取及任何上游之前停止，回 NOERROR 且不產生 AAAA 答案。轉址仍可能帶有別名。`explain` 的預測路徑為 `empty`，原因為 `suppress_upstream_aaaa`。例如用 `example.test AAAA empty -` 驗收。未開啟或明確設為 false 都保留舊設定輸出。
+
+這個選項不調整系統 IPv6、上游撥號位址、IPv6 PTR 或 HTTPS／SVCB 內的提示，也不清除 AGH 及用戶端既有快取。仍需要外部 IPv6 答案的網路請保持關閉。
 
 ### 回應 IP、灰名單與快取
 
