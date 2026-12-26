@@ -1,6 +1,6 @@
 # KokoroBox DNS
 
-Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。無需代理訂閱即可獨立使用。
+Linux 無頭 DNS 服務的第一階段 MVP。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。
 
 **驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。受信任 DoT 上游的端到端成功轉發與 Linux 整合仍待驗證。請先在隔離環境驗證，不要直接取代現有 DNS。
 
@@ -98,7 +98,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 ```
 
 - 三個命令均支援此參數。未指定時使用政策的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列。
-- 使用相同選項產生、檢查和啟動。設定不同時拒絕啟動，請另存新檔。沒有背景自動切換或重載。若需持久保存位址，修改政策的 `remote_path` 。
+- 使用相同選項產生、檢查和啟動。設定不同時拒絕啟動，請另存新檔。沒有背景自動切換或重載。若需持久保存位址，修改政策的 `remote_path` 或用 Web 儲存新版本。
 - `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
 - 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 主機名。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。
 
@@ -118,8 +118,21 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 ```
 
 1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"`。所有查詢類型按原始 QNAME 判斷，不解析網頁或回應中的別名。
-2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
+2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。Web 讀取指定日誌並合併標記，顯示最近查詢、封鎖數、錯誤數和常見封鎖網域。這是有限視窗的近似統計，切檔、截斷或混用多個進程可能漏算。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
 3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意 hosts 重寫、CNAME 過濾、清單訂閱更新、每客戶端政策、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
+
+## 本機 Web 管理
+
+選用 Python 3.10+ 標準庫，無前端套件、CDN 或背景外連。請從私有互動終端啟動，選用已建置的可信二進位及受控的本機設定。工作目錄的父目錄也必須可信。以下操作不會啟動 DNS。
+
+```sh
+python3 -B web/server.py examples/policy.json --bin "$PWD/target/debug/kokorobox-dns" --workspace "$PWD/drafts"
+```
+
+- 只綁定 `127.0.0.1`，預設隨機埠，可用 `--port 18080` 指定高埠。用終端顯示的完整 IP 網址開啟，將當次管理金鑰填入解鎖頁。金鑰不放網址、Cookie 或瀏覽器儲存空間。鎖定只清除目前頁面的工作階段，停止並重新啟動管理程式才會輪換金鑰。不要分享終端輸出。
+- 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。
+- 只有啟動時指定 `--log /absolute/path/to/private.log` 才能手動讀取查詢。讀取最多尾端 512 KiB，顯示最近 500 筆，不傳出原始錯誤或獨立客戶端 IP 欄位。網域及時間本身仍屬敏感資料。Web 不提供任意檔案瀏覽、日誌路徑修改、私鑰讀取或服務命令。
+- HTTP 僅適用同機受信任環境，不要轉發至 LAN、公開網路或共用反向代理。靜態頁面不包含政策，所有資料及儲存 API 只接受同源 JSON POST、精確 Host 與 Origin、當次 Bearer 金鑰，不允許 CORS。即使在回環，其他本機程序仍可連線，非瀏覽器客戶端可以偽造標頭。此設計仰賴金鑰保密，不防同帳戶惡意程式、終端側錄、惡意瀏覽器外掛或資源耗盡。無多人權限控管或自動逾時。[Python http.server](https://docs.python.org/3/library/http.server.html) 適合此處的本機測試，不應作公開管理伺服器。
 
 ## 啟動自己核實的核心
 
@@ -155,16 +168,35 @@ cargo test --locked --offline
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo build --locked --offline
 python3 -B tests/loopback.py
+python3 -B tests/web.py -v
 ```
 
 Rust 測試檢查產生的插件、路由與拒絕條件。預設 Python 測試只使用標準庫和倉庫內的 mock，於 `target/` 下建立暫存檔，使用隨機 IPv4 回環高埠，測試後停止子程序。mock 依監聽設定回覆固定 A 記錄，驗證前景啟動、參數、UDP／TCP 封包及錯誤處理，不模擬 MosDNS 的分流或 TLS。
 
-以已核實的 MosDNS v5.3.4 和 OpenSSL 執行隔離測試。下列命令檢查不受信任的回環 DoT 上游被拒絕，未驗證正常轉發。
+Web 測試啟動臨時回環 HTTP 伺服器，驗證請求來源、金鑰、路徑、輸入大小、日誌最小化與版本隔離。若已有 Node 20+，亦以簡化 DOM 執行實際 JavaScript 和 API 互動，不涵蓋真實瀏覽器呈現或 CSP 執行。
+
+### 可選的真實核心測試
+
+先核實核心來源、平台及版本，並把壓縮檔 SHA-256 與 [GitHub 官方 release API](https://api.github.com/repos/IrineSistiana/mosdns/releases/tags/v5.3.4) 的資產摘要比對。測試使用本機已備妥的 OpenSSL、Python 標準庫及回環高埠，無需安裝憑證。測試專用的伺服器憑證、金鑰和設定在結束時清除。兩個上游只提供本機 DoT，且透過獨立 Python TLS 客戶端先確認可回覆。
 
 ```sh
-python3 -B tests/loopback.py --core /absolute/path/to/mosdns --openssl /absolute/path/to/openssl --untrusted-ca --client-tls
-python3 -B tests/proxy.py --core /absolute/path/to/mosdns --openssl /absolute/path/to/openssl
+core=/absolute/path/to/trusted/mosdns
+openssl=/absolute/path/to/trusted/openssl
+
+# Linux 正向測試。以子程序的 SSL_CERT_FILE 提供測試信任。
+python3 -B tests/loopback.py --core "$core" --openssl "$openssl"
+
+# 上游憑證不受信任時的測試，同時測試本地加密入口
+python3 -B tests/loopback.py --core "$core" --openssl "$openssl" --untrusted-ca --client-tls
+
+# 以 CLI 狀態樣本和臨時 SOCKS5 轉送，核對數字 IP、DoT 握手和斷線時的失敗路徑
+python3 -B tests/proxy.py --core "$core" --openssl "$openssl"
 ```
+
+- `--client-tls` 可加在任一模式。需要 OpenSSL 支援 `req -addext` 和 `s_client -quic`。客戶端以獨立的測試憑證驗證 DoT、DoH HTTP/1.1 GET／POST、DoQ，測試錯誤主機名、localhost A／AAAA、保留名稱及兩條上游路徑。
+- `--untrusted-ca` 刻意不把上游測試憑證交給核心信任。檢查 UDP／TCP 的兩種預設政策、上游收到的 TLS SNI 和目標埠、核心的未知 CA 錯誤及 SERVFAIL，並驗證 PTR 和 `.local` 被拒絕。此測試不會放寬任何 TLS 驗證，也不能證實受信任上游可成功轉發。
+- **實測**　在 macOS arm64 使用官方 v5.3.4 和 OpenSSL 4.0.3，第二、第三條測試通過。另驗證真實核心運行時另存關閉過濾的草稿，原政策、設定與有效封鎖行為保持不變。第一條測試在上游回報 `x509: certificate signed by unknown authority`，未能取得正常上游答案。[Go 的 Darwin 實作](https://go.dev/src/crypto/x509/root_darwin.go) 依賴系統信任，[使用 SSL_CERT_FILE 的 Unix 實作](https://go.dev/src/crypto/x509/root_unix.go) 不含 Darwin。未變更鑰匙圈或系統信任。
+- 尚未驗證 Linux、受信任上游成功轉發與上游主機名不匹配、DoH 上游、HTTP/2、正式 Mihomo 代理、真實 TUN、AGH 或完整出口流量。測試觀察範圍限兩個本機測試上游。
 
 ## 授權
 

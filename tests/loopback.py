@@ -7,6 +7,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -274,13 +275,25 @@ def exercise(folder, args, local, remote):
                         check_filter(port, attempts)
                     if args.client_tls and default == "remote":
                         exercise_clients(args.openssl, tls, True, attempts)
+                    if default == "remote":
+                        sys.path.insert(0, str(ROOT / "web"))
+                        from server import Editor, summarize
+                        # Saving a disabled draft must leave live rules and files untouched.
+                        editor = Editor(policy, CLI, folder / "drafts", None)
+                        initial = (policy.read_bytes(), config.read_bytes())
+                        editor.request("/api/save", {"revision": 0, "settings": {
+                            "filter": {"enabled": False, "rules": []}}})
+                        assert initial == (policy.read_bytes(), config.read_bytes())
+                        assert query(port, True, "ads.example")[3] & 15 == 3
                     assert proc.poll() is None
                 log.seek(0)
                 messages = log.read()
                 assert b"certificate signed by unknown authority" in messages, messages
                 if default == "remote":
-                    assert messages.count(b"kbox_block") == (12 if args.client_tls else 8)
-                    assert messages.count(b"kbox_query") == (63 if args.client_tls else 39)
+                    stats = summarize(messages)
+                    assert stats["blocked"] == (13 if args.client_tls else 9), stats["blocked"]
+                    assert stats["total"] == (64 if args.client_tls else 40), stats["total"]
+                    print("PASS: live filter unaffected by draft, summaries", stats["total"], stats["blocked"])
         print("PASS: real MosDNS rejected untrusted CA. Trusted DoT answers NOT tested.")
         return
 

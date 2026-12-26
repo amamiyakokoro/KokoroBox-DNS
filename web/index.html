@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KokoroBox DNS · 本機管理</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="bar">
+  <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
+    <rect width="40" height="40" rx="11" fill="currentColor"/>
+    <path d="M12 10v20m0-10h6l9-9m-9 9 9 9" stroke="white" stroke-width="3" fill="none"/>
+    <circle cx="28" cy="10" r="3.5" fill="white"/><circle cx="28" cy="30" r="3.5" fill="white"/>
+  </svg>
+  <strong>KokoroBox <span>DNS</span></strong>
+  <small id="endpoint">本機管理</small>
+  <button id="logout" hidden>鎖定</button>
+</div></header>
+<main>
+<form id="login" autocomplete="off">
+  <small>LOCAL CONSOLE</small>
+  <h1>開啟管理介面</h1>
+  <label for="secret">輸入啟動終端顯示的管理金鑰</label>
+  <input id="secret" type="password" autocomplete="off" required maxlength="128">
+  <button class="primary">解鎖</button>
+  <p id="error" role="alert"></p>
+</form>
+<div id="workspace" hidden>
+  <nav aria-label="工作區">
+    <button data-view="filters" aria-pressed="true">廣告過濾</button>
+    <button data-view="routing" aria-pressed="false">分流與代理</button>
+    <button data-view="history" aria-pressed="false">查詢紀錄</button>
+  </nav>
+  <section id="filters">
+    <div class="row"><h1>廣告過濾</h1>
+      <label class="switch">啟用過濾<input id="enabled" type="checkbox" role="switch"></label>
+    </div>
+    <div class="columns">
+      <div>
+        <div class="row"><label for="rules">DNS 過濾規則</label>
+          <button id="upload">匯入文字清單</button>
+          <input id="file" type="file" accept=".txt,text/plain" hidden>
+        </div>
+        <textarea id="rules" rows="13" spellcheck="false" placeholder="||ads.example^"></textarea>
+        <p id="count"></p>
+      </div>
+      <aside>
+        <label for="response">封鎖回應</label>
+        <select id="response"><option value="nxdomain">NXDOMAIN · 網域不存在</option><option value="refused">REFUSED · 拒絕查詢</option></select>
+        <h2>規則格式</h2>
+        <code>||ads.example^</code><p>封鎖網域和子網域</p>
+        <code>@@||ok.ads.example^</code><p>例外優先，仍依原政策分流</p>
+        <code>0.0.0.0 tracker.example</code><p>只封鎖完整名稱，亦可直接填網域</p>
+      </aside>
+    </div>
+  </section>
+  <section id="routing" hidden>
+    <h1>分流與代理</h1>
+    <div class="columns">
+      <div>
+        <label for="local">本地網域</label><p id="localName"></p>
+        <textarea rows="5" spellcheck="false" id="local"></textarea>
+        <label for="remote">境外網域</label><p id="remoteName"></p>
+        <textarea rows="5" spellcheck="false" id="remote"></textarea>
+      </div>
+      <aside>
+        <label for="fallback">未分類網域</label>
+        <select id="fallback"><option value="remote">境外上游</option><option value="local">本地上游</option></select>
+        <label class="switch">境外經 SOCKS5<input id="proxy" type="checkbox" role="switch"></label>
+        <label for="address">本機代理位址</label>
+        <input id="address" placeholder="127.0.0.1:連接埠" spellcheck="false">
+        <p>依 CLI 實際狀態填寫。關閉代理將明確改用直連加密上游。</p>
+        <p>每行一個網域後綴，請勿加入重疊項目。</p>
+      </aside>
+    </div>
+  </section>
+  <section id="history" hidden>
+    <div class="row"><h1>查詢紀錄</h1><button id="refresh">重新整理</button></div>
+    <label class="switch">政策中啟用查詢摘要<input type="checkbox" role="switch" id="querylog"></label>
+    <p>核心輸出可能含客戶端 IP 與網域。此處只在手動讀取時顯示指定日誌末端最多 500 筆，不顯示 IP。</p>
+    <p id="hint"></p>
+    <div id="report" hidden>
+      <div id="stats"></div><p id="top"></p>
+      <input id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋網域">
+      <div class="table"><table><thead><tr><th>時間</th><th>網域</th><th>類型</th><th>結果</th></tr></thead>
+        <tbody id="rows"></tbody></table></div>
+    </div>
+  </section>
+  <footer>
+    <div><strong id="version">政策草稿</strong><p>儲存會建立新目錄，不會重載服務。</p></div>
+    <div class="row"><button id="reset">捨棄編輯</button><button id="preview">檢查政策</button><button id="save" class="primary">儲存新版本</button></div>
+  </footer>
+  <output id="notice" aria-live="polite"></output>
+</div>
+</main>
+</body></html>

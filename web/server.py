@@ -1,0 +1,243 @@
+"""Optional local policy editor. No process control or live configuration writes."""
+import argparse
+from collections import Counter
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socketserver
+import stat
+import sys
+import subprocess
+import tempfile
+import threading
+
+HERE = Path(__file__).resolve().parent
+LIMIT = 4 * 1024 * 1024
+FIELDS = {"filter", "query_log", "remote_path", "default", "local_domains", "remote_domains"}
+ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/style.css": ("style.css", "text/css")}
+
+
+def unique(items):
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("duplicate key")
+    return result
+
+
+def read_file(path, tail=False):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("regular file required")
+        if tail:
+            stream.seek(max(0, info.st_size - 512 * 1024))
+            return stream.read(512 * 1024)
+        if info.st_size > LIMIT:
+            raise ValueError("policy too large")
+        return stream.read(LIMIT)
+
+
+def summarize(raw):
+    """Parse only the two opt-in MosDNS summaries. Omit client IP and errors."""
+    blocked, rows = set(), []
+    for line in raw.splitlines():
+        parts = line.split(b"\t", 4)
+        if len(parts) != 5 or parts[1] != b"INFO" or parts[3] not in (b"kbox_query", b"kbox_block"):
+            continue
+        try:
+            msg = json.loads(parts[4])
+            key = (msg["uqid"], msg["qname"], msg["qtype"])
+            if type(key[0]) is not int or not isinstance(key[1], str) or type(key[2]) is not int:
+                continue
+            if parts[3] == b"kbox_block":
+                blocked.add(key)
+                continue
+            code = msg.get("rcode")
+            rows.append(dict(time=parts[0][:19].decode(), name=key[1][:255], kind=key[2],
+                             code=code if type(code) is int else None, blocked=key in blocked))
+            blocked.discard(key)
+        except (ValueError, TypeError, KeyError, RecursionError):
+            continue
+    rows = rows[-500:]
+    hits = Counter(row["name"] for row in rows if row["blocked"])
+    return dict(total=len(rows), blocked=sum(hits.values()), top=hits.most_common(5),
+                failed=sum(r["code"] in (None, 2) for r in rows), rows=rows[::-1])
+
+
+class Editor:
+    def __init__(self, policy, binary, workspace, log):
+        self.binary, self.workspace, self.log = binary.resolve(strict=True), workspace, log
+        self.lock = threading.Lock()
+        self.token = secrets.token_urlsafe(32)
+        self.revision = 0
+        self.policy = json.loads(read_file(policy), object_pairs_hook=unique)
+        if not isinstance(self.policy, dict):
+            raise ValueError("expected policy object")
+        self.render("check", policy.absolute())
+        if log:
+            read_file(log, tail=True)
+        workspace.mkdir(mode=0o700, exist_ok=True)
+        meta = workspace.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
+            raise ValueError("use a private workspace owned by this user (0700)")
+
+    def render(self, *args):
+        r = subprocess.run([self.binary, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=12, cwd=HERE)
+        if r.returncode:
+            raise ValueError(r.stderr.decode(errors="replace")[:240])
+
+    def request(self, action, body):
+        if action in ("/api/logs", "/api/state") and body:
+            raise ValueError("unexpected fields")
+        if action == "/api/logs":
+            if not self.log:
+                raise ValueError("未指定日誌檔案")
+            return summarize(read_file(self.log, tail=True))
+        with self.lock:
+            if action == "/api/state":
+                # No client-supplied paths and no private key paths in the response.
+                view = {k: v for k, v in self.policy.items() if k in FIELDS}
+                return dict(settings=view, revision=self.revision, logs=bool(self.log),
+                            port=self.policy["listen_port"],
+                            servers=[self.policy[k]["server_name"] for k in ("local", "remote")])
+            if action not in ("/api/save", "/api/preview") or set(body) != {"revision", "settings"}:
+                raise ValueError("invalid request")
+            if type(body["revision"]) is not int or body["revision"] != self.revision:
+                raise ValueError("版本已變更，請重新載入")
+            settings = body["settings"]
+            if not isinstance(settings, dict) or not set(settings) <= FIELDS:
+                raise ValueError("unsupported fields")
+            candidate = {**self.policy, **settings}
+            payload = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
+            if len(payload) > LIMIT:
+                raise ValueError("policy too large")
+            stage = Path(tempfile.mkdtemp(prefix="draft-", dir=self.workspace))
+            keep = False
+            try:
+                policy, config = stage / "policy.json", stage / "mosdns.json"
+                with policy.open("xb") as f:
+                    f.write(payload)
+                policy.chmod(0o600)
+                self.render("render", policy.absolute(), config.absolute())
+                self.render("check", policy.absolute(), config.absolute())
+                plugins = json.loads(config.read_bytes())["plugins"]
+                counts = {p["tag"]: len(p["args"]["exps"]) for p in plugins if p["type"] == "domain_set"}
+                if action == "/api/save":
+                    self.revision += 1
+                    self.policy = candidate
+                    keep = True
+                return dict(counts=counts, revision=self.revision, folder=stage.name if keep else None)
+            finally:
+                if not keep:
+                    shutil.rmtree(stage)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # Never log request targets, credentials, rules or query names.
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
+    def send_bytes(self, status, data, kind="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def deny(self, code=403):
+        self.send_bytes(code, b'{"error":"Request rejected"}')
+
+    def allowed(self, post=False):
+        host = f"127.0.0.1:{self.server.server_port}"
+        origins = self.headers.get_all("Origin", [])
+        return (self.headers.get_all("Host") == [host]
+                and (origins == ["http://" + host] or (not post and not origins))
+                and self.headers.get("Sec-Fetch-Site", "same-origin") in
+                (("same-origin",) if post else ("same-origin", "none")))
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.deny()
+        if self.path not in ASSETS:
+            return self.deny(404)
+        name, kind = ASSETS[self.path]
+        self.send_bytes(200, (HERE / name).read_bytes(), kind)
+
+    def do_POST(self):
+        editor = self.server.editor
+        auth = self.headers.get_all("Authorization", [])
+        if not self.allowed(True) or len(auth) != 1 or not hmac.compare_digest(
+                auth[0].encode(), ("Bearer " + editor.token).encode()):
+            return self.deny()
+        if self.headers.get_all("Content-Type") != ["application/json"] or "Transfer-Encoding" in self.headers:
+            return self.deny(400)
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 8:
+            return self.deny(400)
+        if int(lengths[0]) > LIMIT:
+            return self.deny(413)
+        try:
+            data = self.rfile.read(int(lengths[0]))
+            if len(data) != int(lengths[0]):
+                return self.deny(400)
+            body = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+            if not isinstance(body, dict):
+                return self.deny(400)
+            result = editor.request(self.path, body)
+        except (ValueError, RecursionError) as exc:
+            error = "invalid JSON" if isinstance(exc, (UnicodeError, json.JSONDecodeError)) else str(exc)
+            self.send_bytes(400, json.dumps(dict(error=error)).encode())
+        except (OSError, subprocess.SubprocessError):
+            self.deny(500)
+        else:
+            self.send_bytes(200, json.dumps(result).encode())
+
+
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer normally calls getfqdn here. A loopback-only UI needs no DNS.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+    def __init__(self, editor, port=0):
+        if port and not 1024 <= port <= 65535:
+            raise ValueError("expected a high port or 0")
+        self.editor = editor
+        super().__init__(("127.0.0.1", port), Handler)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("policy", type=Path)
+    parser.add_argument("--bin", required=True, type=Path)
+    parser.add_argument("--workspace", required=True, type=Path)
+    parser.add_argument("--log", type=Path)
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
+    if not sys.stdout.isatty():
+        parser.error("start from a private terminal to keep the session token out of logs")
+    os.umask(0o077)
+    editor = Editor(args.policy.absolute(), args.bin, args.workspace.absolute(), args.log)
+    with Server(editor, args.port) as server:
+        print(f"http://127.0.0.1:{server.server_port}/", flush=True)
+        print("Session token", editor.token, flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

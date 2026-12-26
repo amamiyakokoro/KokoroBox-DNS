@@ -1,0 +1,128 @@
+"use strict";
+const el = id => document.getElementById(id);
+let token = "", data, recent = [];
+const note = (text, error = false) => {
+  el("notice").textContent = text;
+  el("notice").classList.toggle("bad", error);
+};
+async function api(name, body = {}) {
+  const r = await fetch("/api/" + name, {
+    method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
+    headers: {"Content-Type": "application/json", Authorization: "Bearer " + token},
+    body: JSON.stringify(body)
+  });
+  const value = await r.json();
+  if (!r.ok) throw Error(value.error || "請求失敗");
+  return value;
+}
+function updateCount() {
+  el("count").textContent = el("rules").value.split("\n").filter(x => x.trim()).length + " 個非空白行";
+}
+function fill() {
+  const v = data.settings, f = v.filter || {};
+  el("endpoint").textContent = "127.0.0.1:" + data.port;
+  el("enabled").checked = f.enabled === true;
+  el("rules").value = (f.rules || []).join("\n");
+  el("response").value = f.response || "nxdomain";
+  el("fallback").value = v.default;
+  el("proxy").checked = v.remote_path !== "direct";
+  el("address").value = v.remote_path.socks5 || "";
+  el("address").disabled = !el("proxy").checked;
+  el("querylog").checked = v.query_log === true;
+  for (const [i, k] of ["local", "remote"].entries()) {
+    el(k).value = v[k + "_domains"].join("\n");
+    el(k + "Name").textContent = data.servers[i];
+  }
+  el("hint").textContent = data.logs ? "按重新整理讀取日誌。" : "未指定日誌來源。";
+  el("refresh").disabled = !data.logs;
+  el("version").textContent = data.revision ? "本次版本 " + data.revision : "初始政策";
+  updateCount();
+}
+function settings() {
+  const names = k => el(k).value.split("\n").map(x => x.trim()).filter(Boolean);
+  return {
+    filter: {enabled: el("enabled").checked, rules: el("rules").value.split("\n"), response: el("response").value},
+    default: el("fallback").value, local_domains: names("local"), remote_domains: names("remote"),
+    remote_path: el("proxy").checked ? {socks5: el("address").value.trim()} : "direct",
+    query_log: el("querylog").checked
+  };
+}
+el("login").onsubmit = async e => {
+  e.preventDefault();
+  token = el("secret").value.trim();
+  el("secret").value = "";
+  try {
+    data = await api("state");
+    fill();
+    el("login").hidden = true;
+    el("workspace").hidden = el("logout").hidden = false;
+  } catch {
+    token = "";
+    el("error").textContent = "無法開啟，請檢查金鑰和本機連線。";
+  }
+};
+el("logout").onclick = () => location.reload();
+document.querySelectorAll("nav button").forEach(button => {
+  button.onclick = () => {
+    document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+    document.querySelectorAll("section").forEach(s => { s.hidden = s.id !== button.dataset.view; });
+  };
+});
+el("proxy").onchange = () => { el("address").disabled = !el("proxy").checked; };
+el("rules").oninput = updateCount;
+el("upload").onclick = () => el("file").click();
+el("file").onchange = async () => {
+  const file = el("file").files[0];
+  if (!file) return;
+  el("file").value = "";
+  try {
+    if (file.size > 3000000) throw Error("清單超過 3 MB");
+    const text = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+    el("rules").value += (el("rules").value ? "\n" : "") + text;
+    updateCount();
+    note("清單已附加至草稿，請檢查政策。");
+  } catch (e) { note(e.message, true); }
+};
+el("reset").onclick = () => { fill(); note("已還原至最近儲存的政策。"); };
+for (const action of ["preview", "save"]) {
+  el(action).onclick = async () => {
+    const next = settings();
+    el("preview").disabled = el("save").disabled = true;
+    try {
+      const result = await api(action, {revision:data.revision, settings:next});
+      const summary = "封鎖 " + (result.counts.deny || 0) + "，例外 " + (result.counts.allow || 0);
+      if (result.folder) {
+        data.settings = next;
+        data.revision = result.revision;
+        el("version").textContent = "本次版本 " + data.revision;
+        note("已儲存至 " + result.folder + "，未套用。" + summary);
+      } else note("政策檢查通過。" + summary);
+    } catch (e) { note(e.message, true); }
+    finally { el("preview").disabled = el("save").disabled = false; }
+  };
+}
+function rows() {
+  el("rows").replaceChildren();
+  for (const r of recent.filter(x => x.name.toLowerCase().includes(el("search").value.toLowerCase()))) {
+    const tr = document.createElement("tr");
+    const status = r.blocked ? "已封鎖" : ({0:"NOERROR",2:"SERVFAIL",3:"NXDOMAIN",5:"REFUSED"})[r.code] || "其他或錯誤";
+    for (const value of [r.time, r.name, ({1:"A",28:"AAAA",12:"PTR",65:"HTTPS"})[r.kind] || r.kind, status]) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.append(td);
+    }
+    el("rows").append(tr);
+  }
+}
+el("search").oninput = rows;
+el("refresh").onclick = async () => {
+  try {
+    const info = await api("logs");
+    recent = info.rows;
+    el("stats").textContent = "查詢 " + info.total + "　封鎖 " + info.blocked + "　失敗 " + info.failed;
+    el("top").textContent = "常見封鎖　" + (info.top.map(([name,n]) => name + " × " + n).join("　") || "尚無資料");
+    rows();
+    el("hint").textContent = "";
+    el("report").hidden = false;
+  } catch (e) { note(e.message, true); }
+};

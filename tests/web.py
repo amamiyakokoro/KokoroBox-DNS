@@ -1,0 +1,162 @@
+"""Exercise the actual local HTTP server with a disposable private workspace."""
+import contextlib
+import http.client
+import io
+import json
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "web"))
+from server import Editor, Server, LIMIT, summarize
+
+BIN = ROOT / "target/debug/kokorobox-dns"
+
+
+class WebTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=ROOT / "target")
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.source = self.folder / "source.json"
+        self.original = (ROOT / "examples/policy.json").read_bytes()
+        self.source.write_bytes(self.original)
+        self.drafts = self.folder / "drafts"
+        self.log = self.folder / "dns.log"
+        self.log.touch()
+        self.editor = Editor(self.source, BIN, self.drafts, self.log)
+        server = Server(self.editor)
+        self.assertEqual(server.server_address[0], "127.0.0.1")
+        self.host, self.port = server.server_address
+        self.origin = f"http://{self.host}:{self.port}"
+        self.headers = {"Origin": self.origin, "Content-Type": "application/json",
+                        "Authorization": "Bearer " + self.editor.token}
+        thread = threading.Thread(target=server.serve_forever, args=(.02,))
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def request(self, path, body=None, method="POST", **headers):
+        client = http.client.HTTPConnection(self.host, self.port, timeout=4)
+        try:
+            headers = {k: v for k, v in {**self.headers, **headers}.items() if v is not None}
+            payload = body if isinstance(body, bytes) else json.dumps(body or {}).encode()
+            client.request(method, path, body=payload if method == "POST" else None, headers=headers)
+            r = client.getresponse()
+            self.assertIsNone(r.getheader("Access-Control-Allow-Origin"))
+            return r.status, r.headers, r.read()
+        finally:
+            client.close()
+
+    def test_only_fixed_assets_and_authenticated_json(self):
+        for path in ("/", "/app.js", "/style.css"):
+            code, headers, data = self.request(path, method="GET", Authorization=None, Origin=None)
+            self.assertEqual(code, 200)
+            self.assertNotIn(self.editor.token.encode(), data)
+            self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertNotIn(b"innerHTML", data)
+        for path in ("/api/state", "/../source.json", "/%2e%2e/source.json", "/server.py", "/?token=x"):
+            self.assertEqual(self.request(path, method="GET")[0], 404)
+        self.assertEqual(self.request("/api/state")[0], 200)
+        self.assertEqual(self.request("/api/save", method="OPTIONS")[0], 501)
+
+    def test_host_origin_token_and_content_type(self):
+        for bad in [{"Host":"dns.example"}, {"Host": "localhost:" + str(self.port)},
+                    {"Host":"127.0.0.1:1"}, {"Origin":None}, {"Origin":"null"},
+                    {"Origin":self.origin+".evil"}, {"Origin":"https://127.0.0.1"},
+                    {"Sec-Fetch-Site":"cross-site"}, {"Authorization":None},
+                    {"Authorization":"Bearer wrong"}, {"Content-Type":"text/plain"},
+                    {"Content-Type":"application/x-www-form-urlencoded"},
+                    {"Transfer-Encoding":"chunked"}, {"Content-Length":str(LIMIT+1)}]:
+            self.assertIn(self.request("/api/save", {"revision":0,"settings":{}}, **bad)[0],
+                          (400,403,413), bad)
+        self.assertEqual(list(self.drafts.iterdir()), [])
+
+    @unittest.skipUnless(shutil.which("node"), "optional JS handler test requires Node 20+")
+    def test_page_handlers_with_loopback_api(self):
+        self.log.write_bytes(b'2026-01-01T01:02:03\tINFO\tdispatch.r0\tkbox_query\t'
+                             b'{"uqid":1,"qname":"ads.example","qtype":1,"rcode":3}\n')
+        session = {"origin":self.origin,"token":self.editor.token}
+        subprocess.run(["node", ROOT / "tests/ui.mjs"], check=True, timeout=12,
+                       input=json.dumps(session).encode())
+        self.assertEqual(self.editor.revision,1)
+        self.assertEqual(self.editor.policy["remote_path"], {"socks5":"127.0.0.1:17890"})
+
+    def test_duplicate_headers(self):
+        for field in ["Host", "Origin", "Authorization", "Content-Length"]:
+            h = {"Host":self.origin[7:], **self.headers, "Content-Length":"2"}
+            headers = "".join(f"{k}: {v}\r\n" for k,v in h.items())
+            raw = f"POST /api/state HTTP/1.1\r\n{headers}{field}: {h[field]}\r\n\r\n{{}}"
+            with socket.socket() as s:
+                s.settimeout(3)
+                s.connect((self.host,self.port))
+                s.sendall(raw.encode())
+                self.assertIn(s.recv(1024).split()[1], (b"400", b"403"))
+
+    def test_no_path_or_command_injection(self):
+        for bad in [{"client_tls":{"key":"../../key"}},{"log":"../other"},
+                    {"remote_path":{"socks5":"evil:7890"}},{"local_domains":["$exec"]},
+                    {"filter":{"enabled":True,"rules":["||ads.example^$important"]}},
+                    {"rules_file":"../../x"},{"path":"../../x"},{"core":"/bin/sh"}]:
+            code,_,_ = self.request("/api/save", {"revision":0,"settings":bad})
+            self.assertEqual(code, 400, bad)
+        for data in (b'{"revision":0,"revision":1,"settings":{}}', b"not-json", b"[]", b"\xff"):
+            self.assertEqual(self.request("/api/save",data)[0],400)
+        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertEqual(self.source.read_bytes(),self.original)
+        self.assertEqual(self.request("/api/logs",{"path":"../other"})[0],400)
+
+    def test_revision_no_overwrite(self):
+        settings = {"remote_path":{"socks5":"127.0.0.1:17890"}, "query_log":True,
+                    "filter":{"enabled":True,"rules":["||ads.example^","@@||ok.ads.example^"]}}
+        body = {"revision":0,"settings":settings}
+        code,_,preview = self.request("/api/preview", body)
+        self.assertEqual(code,200)
+        self.assertEqual(json.loads(preview)["counts"]["deny"],1)
+        self.assertFalse(list(self.drafts.iterdir()))
+        code,_,saved = self.request("/api/save", body)
+        self.assertEqual(code,200)
+        folder = self.drafts / json.loads(saved)["folder"]
+        self.assertEqual(set(p.name for p in folder.iterdir()),{"policy.json","mosdns.json"})
+        self.assertIn(b"127.0.0.1:17890",(folder / "mosdns.json").read_bytes())
+        self.assertEqual((folder / "policy.json").stat().st_mode & 0o077,0)
+        self.assertEqual(self.request("/api/save",body)[0],400)
+        self.assertEqual(self.source.read_bytes(),self.original)
+        self.assertEqual(len(list(self.drafts.iterdir())),1)
+
+    def test_log_minimization_and_symlinks(self):
+        prefix = b"2026-01-01T01:02:03+0800\tINFO\tdispatch.r0\t"
+        detail = b'\t{"uqid":1,"client":"10.9.8.7","qname":"ads.example","qtype":1,"rcode":3,"error":"secret"}\n'
+        sample = prefix + b"kbox_query" + detail
+        self.log.write_bytes(b"secret\n" + prefix + b"kbox_block" + detail + sample)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code,_,raw = self.request("/api/logs")
+            self.request("/?secret",method="GET")
+        self.assertFalse(err.getvalue())
+        self.assertEqual(code,200)
+        self.assertNotIn(b"10.9.8.7",raw)
+        self.assertNotIn(b"secret",raw)
+        self.assertEqual(json.loads(raw)["blocked"],1)
+        self.assertEqual(summarize(sample*550)["total"],500)
+        self.log.unlink()
+        self.log.symlink_to(self.source)
+        self.assertEqual(self.request("/api/logs")[0],500)
+        with self.assertRaises(ValueError):
+            Server(self.editor, 53)
+        link=self.folder / "link"
+        link.symlink_to(self.drafts)
+        with self.assertRaises(ValueError):
+            Editor(self.source, BIN, link, None)
+
+
+if __name__ == "__main__":
+    unittest.main()
