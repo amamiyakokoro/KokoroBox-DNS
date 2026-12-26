@@ -75,9 +75,9 @@ assert.equal(digest("before"), digest("after"));
 get("enabled").checked = true;
 get("workspace").oninput({target:get("enabled")});
 assert.equal(get("comparison").hidden, true);
-const upload = async file => {
-  get("file").files = [file];
-  await get("file").onchange();
+const upload = async (file, input = "file") => {
+  get(input).files = [file];
+  await get(input).onchange();
   assert.equal(get("workspace").inert, false);
 };
 const importStatus = () => get("importStatus").textContent;
@@ -147,6 +147,54 @@ await upload(verified);
 assert.match(importStatus(), /SHA-256 相符，來源真偽未驗證/);
 const annotated = ["! source " + source + " sha256 " + hash, "||ads.example^", "@@||ok.ads.example^", "! end " + source];
 assert.deepEqual(get("rules").value.split("\n"), annotated);
+
+// Replacing a named source preserves surrounding text, including a similar
+// ID and anonymous imports. Neither path may inject a second pair of markers.
+const prefix = original + "\n\nmanual.example\n! source " + source + "a unverified\nother.example\n! end " + source + "a\n";
+const suffix = "\n\n@@||keep.example^\n";
+const oldBlock = "! source " + source + " unverified\nold.example\n! end " + source;
+const priorRules = prefix + oldBlock + suffix;
+const updated = prefix + annotated.join("\n") + suffix;
+const rules = get("rules");
+const refuseUpdate = async (before, id, content, expected, error, input = "updateFile") => {
+  rules.value = before;
+  get("sourceId").value = id;
+  get("expectedHash").value = expected;
+  await upload(new Blob([content]), input);
+  assert.match(importStatus(), error);
+  assert.equal(rules.value, before);
+  assert.match(get("notice").textContent, /草稿未變更/);
+};
+await refuseUpdate(priorRules, "", raw, hash, /填入/);
+await refuseUpdate(priorRules, source.toUpperCase(), raw, hash, /找不到/);
+await refuseUpdate(priorRules, source, raw, hash, /已存在/, "file");
+await refuseUpdate(priorRules, source, raw, "b".repeat(64), /不符/);
+await refuseUpdate(priorRules, source, raw, "bad", /格式錯誤/);
+await refuseUpdate(updated, source, raw, "", /提供新檔/);
+await refuseUpdate(priorRules, source, "! Title\n[Adblock Plus 2.0]\n # comment\n", "", /沒有規則/);
+for (const input of ["file", "updateFile"]) {
+  await refuseUpdate(priorRules, source, "x.example\r\n ! end " + source, "", /保留/, input);
+  await refuseUpdate(priorRules, source, "! source fake unverified\nx.example\n! end fake", "", /保留/, input);
+}
+for (const bad of [
+  oldBlock + "\n" + oldBlock, oldBlock + "\n! end extra", oldBlock + "\n! source open unverified",
+  "! source outer unverified\n" + oldBlock + "\n! end outer", oldBlock.replace("unverified", "sha256 broken"),
+  oldBlock.replace("! end", "! end wrong"), oldBlock.split("\n").slice(0, 2).join("\n")
+]) await refuseUpdate(bad, source, raw, hash, /註解不完整或重複/);
+rules.value = priorRules;
+get("expectedHash").value = "";
+await upload(file, "updateFile");
+assert.match(importStatus(), /未驗證，未提供/);
+assert.equal(rules.value, priorRules.replace("old.example", await file.text()));
+get("expectedHash").value = hash;
+await upload(verified, "updateFile");
+assert.equal(rules.value, updated);
+assert.match(get("notice").textContent, /已更新/);
+assert(get("comparison").hidden);
+await get("preview").onclick();
+assert.match(get("notice").textContent, /離線檢查通過，未儲存/);
+assert(!("filter" in await current()));
+rules.value = annotated.join("\n");
 await get("preview").onclick();
 assert.match(get("notice").textContent, /封鎖 1，例外 1.*過濾規則 \+4\/−0/);
 assert(!get("notice").textContent.includes(source));

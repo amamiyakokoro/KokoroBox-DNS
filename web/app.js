@@ -144,11 +144,64 @@ document.querySelectorAll("nav button").forEach(button => {
 el("proxy").onchange = () => { el("address").disabled = !el("proxy").checked; };
 el("rules").oninput = updateCount;
 el("upload").onclick = () => el("file").click();
-el("file").onchange = async () => {
+el("updateSource").onclick = () => el("updateFile").click();
+el("file").onchange = () => importList(el("file"), false);
+el("updateFile").onchange = () => importList(el("updateFile"), true);
+
+const sourceId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const marker = line => /^!\s+(?:source|end)(?:\s|$)/.test(line.trimStart());
+
+// Treat editable comments as delimiters only. Scan the whole draft before
+// replacing a span so a second match or a broken boundary cannot be ignored.
+function sourceBlock(lines, source) {
+  const invalid = () => Error(t("來源註解不完整或重複，請先檢查草稿。"));
+  let open, found;
+  for (const [index, line] of lines.entries()) {
+    if (!marker(line)) continue;
+    if (open) {
+      if (line !== "! end " + open.id) throw invalid();
+      if (open.id === source) {
+        if (found) throw invalid();
+        found = {...open, end:index};
+      }
+      open = undefined;
+    } else {
+      const match = /^! source (\S+) (unverified|sha256 [a-fA-F0-9]{64})$/.exec(line);
+      if (!match || !(match[1] === "-" || sourceId.test(match[1]))) throw invalid();
+      open = {id:match[1], start:index, hasDigest:match[2] !== "unverified"};
+    }
+  }
+  if (open) throw invalid();
+  return found;
+}
+
+function mergeList(rules, source, expected, text, update) {
+  const incoming = text.split("\n");
+  if (incoming.some(marker)) throw Error(t("清單包含保留的來源註解，未匯入。"));
+  const id = source || "-";
+  const check = expected ? "sha256 " + expected : "unverified";
+  const block = "! source " + id + " " + check + "\n" + text + "\n! end " + id;
+  const lines = rules.split("\n");
+  const prior = source && sourceBlock(lines, source);
+  if (!update) {
+    if (prior) throw Error(t("來源已存在，請使用「選取檔案更新來源」。"));
+    return rules ? rules + "\n" + block : block;
+  }
+  if (!prior) throw Error(t("找不到該來源，請確認代號與大小寫。"));
+  if (prior.hasDigest && !expected) throw Error(t("原區塊有摘要，請提供新檔的預期 SHA-256。"));
+  if (incoming.every(line => /^(?:$|[!#]|\[Adblock Plus 2\.0\]$)/.test(line.trim()))) {
+    throw Error(t("新清單沒有規則，未更新。"));
+  }
+  lines.splice(prior.start, prior.end - prior.start + 1, block);
+  return lines.join("\n");
+}
+
+async function importList(input, update) {
   const session = generation;
-  const file = el("file").files[0];
+  const file = input.files[0];
   if (!file) return;
-  el("file").value = "";
+  input.value = "";
+  if (!data || el("workspace").inert) return;
   const source = el("sourceId").value.trim();
   const expected = el("expectedHash").value.toLowerCase();
   const status = el("importStatus");
@@ -157,7 +210,8 @@ el("file").onchange = async () => {
   status.classList.toggle("bad", false);
   try {
     if (!file.size || file.size > 3_000_000) throw Error(t("清單需為 1 至 3,000,000 位元組，未匯入。"));
-    if (source && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(source)) {
+    if (update && !source) throw Error(t("請填入要更新的來源代號。"));
+    if (source && !sourceId.test(source)) {
       throw Error(t("來源代號須以英數字開頭，限英數字、底線和連字號，未匯入。"));
     }
     if (expected && !/^[a-f0-9]{64}$/.test(expected)) {
@@ -171,23 +225,20 @@ el("file").onchange = async () => {
       if (actual !== expected) throw Error(t("SHA-256 不符，未匯入。請重新確認清單來源。"));
     }
     // Check the original bytes before BOM removal and textarea line normalization.
-    let text = new TextDecoder("utf-8", {fatal:true}).decode(bytes).replace(/\r\n?/g, "\n");
+    const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes).replace(/\r\n?/g, "\n");
     if (session !== generation) return;
-    const label = source || "-";
-    const check = expected ? "sha256 " + expected : "unverified";
-    text = "! source " + label + " " + check + "\n" + text + "\n! end " + label;
-    el("rules").value += (el("rules").value ? "\n" : "") + text;
+    el("rules").value = mergeList(el("rules").value, source, expected, text, update);
     updateCount();
     status.textContent = expected ? t("最近匯入的原始檔 SHA-256 相符，來源真偽未驗證。")
                                   : t("最近匯入的清單未驗證，未提供預期 SHA-256。");
-    note(t("清單已附加至草稿，請檢查差異。"));
+    note(update ? t("已更新草稿中的來源，請檢查差異。") : t("清單已附加至草稿，請檢查差異。"));
   } catch (e) {
     if (session !== generation) return;
     status.textContent = e.name === "Error" ? e.message : t("無法讀取或核對 UTF-8 清單，未匯入。");
     status.classList.toggle("bad", true);
     note(t("匯入失敗，草稿未變更。"), true);
   } finally { if (session === generation) el("workspace").inert = false; }
-};
+}
 el("reset").onclick = () => { fill(); note(t("已還原至{0}。", el("version").textContent)); };
 el("workspace").oninput = e => {
   if (e.target.id !== "search" && !el("comparison").hidden) note(t("草稿已變更，請重新檢查。"));

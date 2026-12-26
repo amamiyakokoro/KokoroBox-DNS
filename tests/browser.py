@@ -212,12 +212,15 @@ def check_import(tab, tmp, editor):
     root = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
     field = tab.call("DOM.querySelector", nodeId=root, selector="#file")["nodeId"]
 
-    def upload(content, expected, marker, *, reject=False):
+    update = tab.call("DOM.querySelector", nodeId=root, selector="#updateFile")["nodeId"]
+
+    def upload(content, expected, marker, *, reject=False, replace=False):
         path.write_bytes(content)
         before = tab.js("document.getElementById('rules').value")
         tab.fill("expectedHash", expected)
-        tab.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
-        tab.wait("!document.getElementById('workspace').inert && !document.getElementById('file').value")
+        tab.call("DOM.setFileInputFiles", nodeId=update if replace else field, files=[str(path)])
+        tab.wait("!document.getElementById('workspace').inert && "
+                 "![...document.querySelectorAll('input[type=file]')].some(e => e.value)")
         assert marker in tab.text("importStatus"), marker
         if reject:
             assert tab.js("document.getElementById('rules').value") == before
@@ -235,7 +238,13 @@ def check_import(tab, tmp, editor):
         upload(content, hashlib.sha256(content).hexdigest(), "相符，來源真偽未驗證")
         assert tab.js("document.getElementById('rules').value.split('\\n')[1].length") == size
     tab.fill("rules", "")
-    upload(raw, digest.upper(), "相符，來源真偽未驗證")
+    old = b"obsolete.example"
+    upload(old, hashlib.sha256(old).hexdigest(), "相符")
+    upload(raw, digest, "已存在", reject=True)
+    upload(raw, "", "提供新檔", replace=True, reject=True)
+    upload(raw, "0" * 64, "不符", replace=True, reject=True)
+    upload(raw, digest.upper(), "相符，來源真偽未驗證", replace=True)
+    assert "已更新" in tab.text("notice")
     lines = [f"! source sample-01 sha256 {digest}", "||ads.private.example^",
              "@@||ok.ads.private.example^", "! end sample-01"]
     assert tab.js("document.getElementById('rules').value") == "\n".join(lines)
@@ -257,7 +266,7 @@ def check_import(tab, tmp, editor):
     tab.click("#preview")
     tab.wait("document.getElementById('notice').textContent.includes('沒有差異')")
     assert tab.text("before").endswith(after) and tab.text("after").endswith(after)
-    print("PASS raw SHA-256, missing / invalid / mismatch, byte limits, preview and isolated save")
+    print("PASS raw SHA-256, missing / invalid / mismatch, byte limits, source update, preview and isolated save")
 
 
 class Observed(Handler):
