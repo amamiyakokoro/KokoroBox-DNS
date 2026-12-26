@@ -83,6 +83,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - Cargo.toml Cargo.lock src/*.rs \
       "[source.offline]" "directory = \"vendor\"" > .cargo/config.toml
     cargo build --locked --offline -q
     cargo test --locked --offline -q
+    python3 -B tests/advanced.py --core "$PWD/mosdns"
     python3 -B tests/fixture_controls.py --openssl /usr/bin/openssl
     python3 -B tests/rollback.py --core "$PWD/mosdns" --openssl /usr/bin/openssl
     python3 -B tests/rollback.py --core "$PWD/mosdns" --openssl /usr/bin/openssl --trusted

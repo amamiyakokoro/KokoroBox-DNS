@@ -11,6 +11,7 @@ use std::net::IpAddr;
 pub struct Records {
     hosts: Vec<String>,
     ptr: Vec<String>,
+    ptr_from_hosts: bool,
     redirects: Vec<String>,
     pub private_domains: Vec<String>,
 }
@@ -76,12 +77,19 @@ fn rows(
     Ok(())
 }
 
+pub struct StaticHosts {
+    names: BTreeSet<String>,
+    entries: Vec<String>,
+}
+
 impl Records {
-    pub fn append_ptr(
+    // Parse each static host once. Install PTR rules before terminal refusal,
+    // retaining the forward entries for dispatch after the filter.
+    pub fn prepare_hosts(
         &self,
         plugins: &mut Vec<Value>,
         rules: &mut Vec<Value>,
-    ) -> Result<(), String> {
+    ) -> Result<StaticHosts, String> {
         let mut records = BTreeMap::new();
         rows(&self.ptr, "ptr", |f| {
             if f.len() != 2 {
@@ -92,26 +100,7 @@ impl Records {
             }
             Ok(())
         })?;
-        if !records.is_empty() {
-            let rr: Vec<_> = records
-                .iter()
-                .map(|(ip, name)| format!("{} 60 IN PTR {name}.", reverse(*ip)))
-                .collect();
-            plugins.push(json!({"tag":"static_ptr","type":"arbitrary","args":{"rules":rr}}));
-            rules.push(json!({"matches":["qtype 12"],"exec":"$static_ptr"}));
-            rules.push(json!({"matches":["qtype 12","has_resp"],"exec":"accept"}));
-        }
-        Ok(())
-    }
-
-    // The filter is applied to both the alias and its destination. After
-    // rewriting, policy routing and caching use the destination name.
-    pub fn append(
-        &self,
-        plugins: &mut Vec<Value>,
-        rules: &mut Vec<Value>,
-        filter: &[Value],
-    ) -> Result<(), String> {
+        let mut derived = BTreeMap::new();
         let mut names = BTreeSet::new();
         let mut entries = Vec::new();
         rows(&self.hosts, "hosts", |f| {
@@ -121,12 +110,42 @@ impl Records {
             }
             let mut entry = format!("full:{name}");
             for ip in &f[1..] {
+                let ip = address(ip)?;
+                if self.ptr_from_hosts && !records.contains_key(&ip) {
+                    let owner = derived.entry(ip).or_insert_with(|| name.clone());
+                    if *owner != name {
+                        return Err("shared address requires an explicit PTR");
+                    }
+                }
                 entry.push(' ');
-                entry.push_str(&address(ip)?.to_string());
+                entry.push_str(&ip.to_string());
             }
             entries.push(entry);
             Ok(())
         })?;
+        records.extend(derived);
+        if !records.is_empty() {
+            let rr: Vec<_> = records
+                .iter()
+                .map(|(ip, name)| format!("{} 60 IN PTR {name}.", reverse(*ip)))
+                .collect();
+            plugins.push(json!({"tag":"static_ptr","type":"arbitrary","args":{"rules":rr}}));
+            rules.push(json!({"matches":["qtype 12"],"exec":"$static_ptr"}));
+            rules.push(json!({"matches":["qtype 12","has_resp"],"exec":"accept"}));
+        }
+        Ok(StaticHosts { names, entries })
+    }
+
+    // The filter is applied to both the alias and its destination. After
+    // rewriting, policy routing and caching use the destination name.
+    pub fn append(
+        &self,
+        plugins: &mut Vec<Value>,
+        rules: &mut Vec<Value>,
+        filter: &[Value],
+        hosts: StaticHosts,
+    ) -> Result<(), String> {
+        let StaticHosts { names, entries } = hosts;
         let mut zones = BTreeSet::from(PRIVATE.map(String::from));
         zones.extend(self.private_domains.iter().map(|s| s.to_ascii_lowercase()));
         let protected = |name: &str| {

@@ -57,15 +57,18 @@ def check_records(port, policy):
             assert [r[0] for r in alias] == [5, kind] and alias[1][2] == addr.packed, alias
             ptr = answers(port, tcp, addr.reverse_pointer, 12)
             assert ptr == [(12, 60, b"\x03nas\x04home\x04arpa\0")], ptr
+        # Explicit owner for an address shared by multiple forward names.
+        ptr = answers(port, tcp, "6.2.0.192.in-addr.arpa", 12)
+        assert ptr == [(12, 60, b"\x07primary\x06office\x07example\0")], ptr
         assert answers(port, tcp, "printer.office.example")[0][2] == socket.inet_aton("192.0.2.6")
         for kind in [28, 65]:
             assert not answers(port, tcp, "printer.office.example", kind)
         for name, kind in [("x.nas.home.arpa", 1), ("other.office.example", 28),
-                           ("6.2.0.192.in-addr.arpa", 12), ("host.local", 1)]:
+                           ("7.2.0.192.in-addr.arpa", 12), ("host.local", 1)]:
             assert not answers(port, tcp, name, kind, 5)
         for name in ["alias.example", "blocked.example"]:
             assert not any(typ in (1, 28) for typ, _, _ in answers(port, tcp, name, 1, 3))
-    print("PASS: doctor, hosts, aliases, private zones, IPv4/IPv6 PTR, filters (UDP/TCP)")
+    print("PASS: doctor, hosts, aliases, private zones, IPv4/IPv6 PTR from hosts, explicit override, filters (UDP/TCP)")
 
 
 def synthetic(config):
@@ -146,6 +149,10 @@ def exercise(folder, core, local, remote):
     data = json.loads((ROOT / "examples/advanced.json").read_text())
     data["remote_path"] = "direct"
     data["query_log"] = True
+    # Derive both NAS addresses. Keep the shared printer IP deterministic.
+    data["records"]["ptr_from_hosts"] = True
+    data["records"]["hosts"].append("second.office.example 192.0.2.6")
+    data["records"]["ptr"] = ["192.0.2.6 primary.office.example"]
     data["records"]["redirects"].append("shortcut.example cache.example")
     data["filter"] = dict(enabled=True, rules=["blocked.example", "target.example", "host.local"])
     data["records"]["redirects"] += ["alias.example target.example", "blocked.example nas.home.arpa"]

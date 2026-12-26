@@ -76,9 +76,24 @@ bin=./target/debug/kokorobox-dns
 | `records` 欄位 | 語法與處理 |
 |---|---|
 | `hosts` | `nas.home.arpa 192.0.2.5 2001:db8::5`。精確匹配，僅接受一筆主機名配一個或多個位址。未設定的記錄類型回空答案，不轉發。 |
-| `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。未列出的 PTR 一律 REFUSED。 |
+| `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。找不到本地記錄時回 REFUSED。 |
+| `ptr_from_hosts` | 選填布林值，預設 `false`。開啟後從 `hosts` 的每個 IPv4／IPv6 位址產生靜態 PTR。明列的 `ptr` 優先，別名不參與。 |
 | `redirects` | `files.home.arpa nas.home.arpa`。單次精確改寫，回覆含 CNAME。禁止同名 hosts、串接與循環。來源或目標涉及私有區時，目標須有靜態 hosts。 |
 | `private_domains` | 額外保護的後綴，如 `office.example`。內建 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa`。區內未指定的名稱回 REFUSED。 |
+
+例如下列設定會讓 IPv6 的反查指向 `nas.home.arpa`，共用的 IPv4 則依明列記錄指向 `storage.home.arpa`。開啟此功能後，同一位址對應多個主機時必須填寫 `ptr`，否則檢查失敗。啟用前請確認允許本機客戶端反查這些名稱，包括過濾規則涵蓋的名稱。
+
+```json
+{
+  "records": {
+    "hosts": ["nas.home.arpa 192.0.2.5 2001:db8::5", "backup.home.arpa 192.0.2.5"],
+    "ptr_from_hosts": true,
+    "ptr": ["192.0.2.5 storage.home.arpa"]
+  }
+}
+```
+
+反查在產生設定時固定，不讀系統 hosts、DHCP 租約或其他 DNS 服務。更改政策後需要重新產生、檢查並明確啟動新設定。動態私有反查仍交由前端處理。
 
 先處理 PTR、localhost 與私有區保護，再檢查廣告規則。若有轉址，原名和目標都須通過過濾。其後依目標查 hosts、分流、快取及套用上游 TTL 政策。靜態記錄由管理者信任，無上游 IP 檢查。未列出的內網後綴與單標籤名稱可能走預設分流，請明列或先由前端處理。
 

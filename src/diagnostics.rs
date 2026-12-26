@@ -171,6 +171,10 @@ impl Language {
             "expected one record" => ("每行須填寫一筆記錄", "每行须填写一条记录"),
             "expected IP and hostname" => ("請填寫 IP 和主機名稱", "请填写 IP 和主机名"),
             "duplicate reverse address" => ("反查位址重複", "反查地址重复"),
+            "shared address requires an explicit PTR" => (
+                "多個主機共用位址，請在 records.ptr 明列反查名稱",
+                "多个主机共用地址，请在 records.ptr 明确指定反查名称",
+            ),
             "duplicate host" => ("主機名稱重複", "主机名重复"),
             "expected source and destination" => ("請填寫來源與目標", "请填写来源和目标"),
             "private alias requires a static destination" => {

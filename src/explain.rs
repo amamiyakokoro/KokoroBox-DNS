@@ -217,6 +217,23 @@ mod tests {
     }
 
     #[test]
+    fn derived_reverse_names_stop_locally() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["records"] = json!({"hosts":["nas.home.arpa 192.0.2.5"],"ptr_from_hosts":true});
+        let policy = serde_json::from_value(input).unwrap();
+        for (name, route) in [
+            ("5.2.0.192.in-addr.arpa", "static_ptr"),
+            ("6.2.0.192.in-addr.arpa", "refused"),
+        ] {
+            let result = predict(&policy, name, "PTR").unwrap();
+            assert_eq!(result["route"], route);
+            assert!(result.get("lookup").is_none());
+            assert!(!result.to_string().contains("nas.home.arpa"));
+        }
+    }
+
+    #[test]
     fn dispatch_order_and_alias_filtering() {
         for (query, kind, route) in [
             ("5.2.0.192.in-addr.arpa.", "PTR", "static_ptr"),

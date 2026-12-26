@@ -188,7 +188,7 @@ impl Policy {
         if self.query_log {
             rules.push(json!({"exec":"query_summary kbox_query"}));
         }
-        self.records.append_ptr(&mut plugins, &mut rules)?;
+        let hosts = self.records.prepare_hosts(&mut plugins, &mut rules)?;
         rules.push(json!({"matches":["qtype 12"],"exec":"reject 5"}));
         rules.push(json!({"matches":["qname domain:localhost"],"exec":"goto loopback_route"}));
         let mut filter_rules = Vec::new();
@@ -196,7 +196,7 @@ impl Policy {
             filter.append(&mut plugins, &mut filter_rules, self.query_log)?;
         }
         self.records
-            .append(&mut plugins, &mut rules, &filter_rules)?;
+            .append(&mut plugins, &mut rules, &filter_rules, hosts)?;
         self.resolution.prepare(&mut plugins)?;
         for (name, domains) in [
             ("local", &self.local_domains),

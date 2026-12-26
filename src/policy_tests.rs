@@ -591,3 +591,49 @@ fn reject_incomplete_resolution_policies_and_overlapping_trust_zones() {
         assert!(compile(input).is_err(), "{resolution}");
     }
 }
+
+#[test]
+fn reverse_from_hosts_is_opt_in_and_matches_explicit_records() {
+    let mut input = policy();
+    input["records"] = json!({
+        "hosts": ["NAS.home.arpa 192.0.2.5 2001:0db8::5"],
+        "redirects": ["files.home.arpa nas.home.arpa"]
+    });
+    let legacy = compile(input.clone()).unwrap();
+    input["records"]["ptr_from_hosts"] = json!(false);
+    assert_eq!(compile(input.clone()).unwrap(), legacy);
+    assert!(!legacy["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["tag"] == "static_ptr"));
+    input["records"]["ptr_from_hosts"] = json!(true);
+    let generated = compile(input.clone()).unwrap();
+    input["records"]["ptr_from_hosts"] = json!(false);
+    input["records"]["ptr"] = json!(["2001:db8::5 nas.home.arpa", "192.0.2.5 nas.home.arpa"]);
+    assert_eq!(generated, compile(input.clone()).unwrap());
+    input["records"]["ptr_from_hosts"] = json!("true");
+    assert!(compile(input).is_err());
+}
+
+#[test]
+fn reverse_conflicts_require_an_explicit_owner_without_echoing_private_values() {
+    for hosts in [
+        ["a.home.arpa 2001:db8::7", "b.home.arpa 2001:0db8::7"],
+        ["b.home.arpa 2001:0db8::7", "a.home.arpa 2001:db8::7"],
+    ] {
+        let mut input = policy();
+        input["records"] = json!({"hosts": hosts});
+        assert!(compile(input.clone()).is_ok());
+        input["records"]["ptr_from_hosts"] = json!(true);
+        assert_eq!(
+            compile(input.clone()).unwrap_err(),
+            "records.hosts[1]: shared address requires an explicit PTR"
+        );
+        input["records"]["ptr"] =
+            json!(["2001:db8::7 canonical.home.arpa", "192.0.2.9 separate.test"]);
+        let resolved = compile(input.clone()).unwrap();
+        input["records"]["ptr_from_hosts"] = json!(false);
+        assert_eq!(resolved, compile(input).unwrap());
+    }
+}
