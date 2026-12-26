@@ -78,7 +78,9 @@ class Relay:
                     sock.settimeout(4)
                 self._connect(client, upstream)
             except Exception as exc:
-                if not self._stopped.is_set():
+                # Shutdown can interrupt socket I/O, but it cannot invalidate a
+                # protocol error already sent to the client before stop().
+                if not self._stopped.is_set() or not isinstance(exc, (OSError, EOFError)):
                     self.errors.append(f"{type(exc).__name__}: {exc}")
             finally:
                 with self._lock:

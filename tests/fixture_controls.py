@@ -25,7 +25,8 @@ def connect(proxy, target):
                 assert stream.read(2) == b"\x05\x00"
                 sock.sendall(b"\x05\x01\x00\x01" + socket.inet_aton(HOST)
                              + target[1].to_bytes(2, "big"))
-                assert stream.read(10)[:4] == b"\x05\x00\x00\x01"
+                response = stream.read(10)
+                assert len(response) == 10 and response[:4] == b"\x05\x00\x00\x01", response
         return sock
     except BaseException:
         sock.close()
@@ -148,11 +149,12 @@ class Controls(unittest.TestCase):
             target.bind((HOST, 0))
             target.listen()
             with Relay(target.getsockname()) as relay:
-                with self.assertRaises(AssertionError):
+                with self.assertRaises(AssertionError) as denied:
                     connect(relay.addr, (HOST, 1))
+                self.assertEqual(denied.exception.args[0][:4], b"\x05\x02\x00\x01")
             self.assertEqual(relay.targets, [(HOST, 1)])
             self.assertFalse(relay.peers)
-            self.assertTrue(relay.errors)
+            self.assertEqual(relay.errors, ["ValueError: expected only the pinned numeric IPv4 destination"])
 
 
 if __name__ == "__main__":
