@@ -36,7 +36,8 @@ impl ClientTls {
         &self,
         plugins: &mut Vec<Value>,
         plain: u16,
-        reserved: &[SocketAddr],
+        tcp: &[SocketAddr],
+        udp: &[SocketAddr],
     ) -> Result<(), String> {
         if !self.cert.is_absolute() || !self.key.is_absolute() || self.cert == self.key {
             return Err("client_tls requires distinct absolute cert and key paths".into());
@@ -55,7 +56,8 @@ impl ClientTls {
             let Some(port) = port else { continue };
             let listen = SocketAddr::from(([127, 0, 0, 1], port));
             // QUIC uses UDP, so DoQ can share a number with a TLS/TCP listener.
-            if port < 1024 || port == plain || (tag != "doq" && reserved.contains(&listen)) {
+            let reserved = if tag == "doq" { udp } else { tcp };
+            if port < 1024 || port == plain || reserved.contains(&listen) {
                 return Err(format!(
                     "client_tls.{tag}_port: invalid or conflicting port"
                 ));

@@ -10,7 +10,7 @@ import ssl
 import subprocess
 import tempfile
 
-from advanced import ready
+from advanced import answers, ready
 from client_tls import listeners, quic_request, tls_request
 from loopback import CLI, HOST, ROOT, question, running
 
@@ -30,6 +30,41 @@ def api(session, action, **body):
         conn.close()
 
 
+def check_doq_upstream(root, core, target, env):
+    """A second managed instance is the QUIC client, even with older OpenSSL."""
+    empty = root / "no-system-trust"
+    empty.mkdir()
+    untrusted = empty / "empty.pem"
+    untrusted.write_bytes(b"")
+    for mode in ("trusted", "wrong-name", "unknown-ca"):
+        folder = root / mode
+        folder.mkdir(mode=0o700)
+        policy, config = folder/"policy.json", folder/"config.json"
+        data = json.loads((ROOT/"examples/policy.json").read_text())
+        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            tcp.bind((HOST,0))
+            udp.bind(tcp.getsockname())
+            port = tcp.getsockname()[1]
+            data.update(listen_port=port, remote_path="direct",
+                        remote=dict(transport="doq", dial_ip=HOST, port=target["doq_port"],
+                                    server_name="wrong.test" if mode=="wrong-name" else "client.test"))
+            policy.write_text(json.dumps(data))
+            subprocess.run([CLI,"render",policy,config],check=True)
+            endpoint=next(p for p in json.loads(config.read_text())["plugins"] if p["tag"]=="remote_tls")
+            assert endpoint["args"]["upstreams"][0]["addr"].startswith("quic://")
+        trust = dict(env, SSL_CERT_DIR=str(empty),
+                     SSL_CERT_FILE=str(untrusted) if mode=="unknown-ca" else target["cert"])
+        with running(core, policy, config, trust, subprocess.DEVNULL) as child:
+            ready(child,port)
+            for stream in (False,True):
+                rows=answers(port,stream,"probe.remote.example",rcode=0 if mode=="trusted" else 2)
+                if mode=="trusted":
+                    assert len(rows)==1 and rows[0][2]==socket.inet_aton("192.0.2.77")
+                else:
+                    assert not rows
+        print("PASS DoQ upstream and client listener",mode,flush=True)
+
+
 def exercise(root, core, openssl):
     assert {n for _, n in socket.if_nameindex()} == {"lo"}
     env = dict(HOME=str(root), TMPDIR=str(root), PATH=os.defpath)
@@ -45,6 +80,7 @@ def exercise(root, core, openssl):
             port = tcp.getsockname()[1]
             source = json.loads((ROOT/"examples/policy.json").read_text())
             source.update(listen_port=port, remote_path="direct",
+                          records=dict(hosts=["probe.remote.example 192.0.2.77"]),
                           client_tls=dict(cert=target["cert"],key=target["key"],dot_port=old))
             policy.write_text(json.dumps(source))
             subprocess.run([CLI,"render",policy,config],check=True)
@@ -82,12 +118,13 @@ def exercise(root, core, openssl):
                 assert err.errno == errno.EADDRINUSE
             else:
                 raise AssertionError("DoQ port not bound")
+        check_doq_upstream(root,core,target,env)
         help_text = subprocess.run([openssl,"s_client","-help"],capture_output=True)
         if b"-quic " in help_text.stdout + help_text.stderr:
             assert quic_request(openssl,target,b"\0\0"+request[2:]).endswith(address)
             print("PASS DoQ query")
         else:
-            print("PASS DoQ UDP bind only, no QUIC client available in this OpenSSL")
+            print("SKIP independent OpenSSL QUIC client, verified with MosDNS above")
 
 
 if __name__=="__main__":

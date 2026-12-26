@@ -19,6 +19,48 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn quic_is_pinned_and_direct_only() {
+    let mut p = policy();
+    p["remote"]["transport"] = json!("doq");
+    assert!(compile(p.clone()).unwrap_err().contains("direct route"));
+    p["remote_path"] = json!("direct");
+    let c = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&c, "remote_tls")["args"]["upstreams"][0],
+        json!({
+            "addr":"quic://remote-resolver.example:853","dial_addr":"198.51.100.20:853","insecure_skip_verify":false
+        })
+    );
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let result = crate::explain::predict(&model, "example.org", "AAAA").unwrap();
+    assert_eq!(result["lookup"]["upstreams"][0]["transport"], "doq");
+    for (key, value) in [("server_name", "198.51.100.20"), ("doh_path", "/dns-query")] {
+        let mut bad = p.clone();
+        bad["remote"][key] = json!(value);
+        assert!(compile(bad).is_err());
+    }
+    let mut secondary = policy();
+    secondary["remote_secondary"] = p["remote"].clone();
+    secondary["remote_secondary"]["port"] = json!(8853);
+    assert!(compile(secondary).unwrap_err().contains("direct route"));
+    let mut grouped = policy();
+    grouped["upstream_groups"] = json!([{"name":"fast","path":"remote","upstreams":[p["remote"]]}]);
+    assert!(compile(grouped.clone())
+        .unwrap_err()
+        .contains("direct route"));
+    grouped["upstream_groups"][0]["path"] = json!("direct");
+    compile(grouped.clone()).unwrap();
+    grouped["client_tls"] = json!({"cert":"/cert","key":"/key","doq_port":18853});
+    grouped["upstream_groups"][0]["upstreams"][0]["dial_ip"] = json!("127.0.0.1");
+    grouped["upstream_groups"][0]["upstreams"][0]["port"] = json!(18853);
+    assert!(compile(grouped.clone())
+        .unwrap_err()
+        .contains("conflicting port"));
+    grouped["client_tls"] = json!({"cert":"/cert","key":"/key","dot_port":18853});
+    compile(grouped).unwrap();
+}
+
+#[test]
 fn cache_markers_are_opt_in_and_separate_ddns_from_misses() {
     let mut p = policy();
     p["resolution"] = json!({"cache_entries":5,"ddns_domains":["dynamic.example"],"ddns_ttl":7});

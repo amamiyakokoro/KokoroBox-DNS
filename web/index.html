@@ -217,6 +217,7 @@
       <p>只修改草稿。DoH 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
       <label for="listen_port">回環 DNS 埠</label>
       <input id="listen_port" autocomplete="off" inputmode="numeric" placeholder="1024–65535">
+      <p>DoQ 上游使用 UDP，僅支援直連。啟用 SOCKS5 的路徑請使用 DoT 或 DoH。</p>
       <h2>本地加密入口</h2>
       <p id="tls_missing">請先在政策中配置用戶端 TLS 憑證、私鑰及至少一個入口。</p>
       <div id="tls_ports" hidden>
@@ -231,7 +232,7 @@
         <div>
           <h2>本地上游</h2>
           <label for="local_transport">傳輸協定</label>
-          <select id="local_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+          <select id="local_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
           <label for="local_server_name">TLS 伺服器名稱</label>
           <input id="local_server_name" autocomplete="off" spellcheck="false">
           <label for="local_dial_ip">固定 IP</label>
@@ -246,7 +247,7 @@
         <div>
           <h2>境外上游</h2>
           <label for="remote_transport">傳輸協定</label>
-          <select id="remote_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+          <select id="remote_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
           <label for="remote_server_name">TLS 伺服器名稱</label>
           <input id="remote_server_name" autocomplete="off" spellcheck="false">
           <label for="remote_dial_ip">固定 IP</label>
@@ -266,7 +267,7 @@
           <label class="switch">啟用同組並行查詢<input id="local_secondary_enabled" type="checkbox" role="switch" autocomplete="off"></label>
           <div id="local_secondary_fields" hidden>
             <label for="local_secondary_transport">傳輸協定</label>
-            <select id="local_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+            <select id="local_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
             <label for="local_secondary_server_name">TLS 伺服器名稱</label>
             <input id="local_secondary_server_name" autocomplete="off" spellcheck="false">
             <label for="local_secondary_dial_ip">固定 IP</label>
@@ -284,7 +285,7 @@
           <label class="switch">啟用同組並行查詢<input id="remote_secondary_enabled" type="checkbox" role="switch" autocomplete="off"></label>
           <div id="remote_secondary_fields" hidden>
             <label for="remote_secondary_transport">傳輸協定</label>
-            <select id="remote_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option></select>
+            <select id="remote_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
             <label for="remote_secondary_server_name">TLS 伺服器名稱</label>
             <input id="remote_secondary_server_name" autocomplete="off" spellcheck="false">
             <label for="remote_secondary_dial_ip">固定 IP</label>

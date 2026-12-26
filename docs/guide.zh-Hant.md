@@ -13,8 +13,8 @@
         │ 可選 DoT / DoH / DoQ，127.0.0.1 的其他埠
         ▼
   MosDNS v5
-        ├─ local  ──────────────► DoH 或 DoT
-        └─ remote ─┬─ direct ───► DoH 或 DoT
+        ├─ local  ──────────────► DoH、DoT 或 DoQ
+        └─ remote ─┬─ direct ───► DoH、DoT 或 DoQ
                    └─ SOCKS5 ───► DoH 或 DoT
 ```
 
@@ -80,11 +80,21 @@ mkdir -m 700 runtime
 | `default` | 必填，只處理未命中的名稱。可用 `"local"`、`"remote"`，開發版另可明確選 `"gray"`、`"fallback"` 或 `"group:名稱"`。若未知網域也應避免送至本地，選 `"remote"`。 |
 | `local`、`remote` | 各指定一個 TLS 上游，兩條路徑都必須提供。 |
 | `local_secondary`、`remote_secondary` | 開發版可各加一個並行端點，欄位與對應的主上游相同。省略或填 null 即停用。 |
-| `transport` | `"dot"` 或 `"doh"`。DoH 預設使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
+| `transport` | `"dot"`、`"doh"` 或開發版的直連 `"doq"`。DoH 預設使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
 | `doh_path` | 選用，僅 DoH。每個主、第二上游可獨立設定，如 `/group/dns-query`。以 `/` 開頭，最多 1024 個 ASCII 字元，限英數及 `/-._~`，不可使用空的中間路徑段、`.`、`..`、參數或片段。以明文保存在政策與產生檔，請勿填入機密。 |
 | `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。開發版 DoH 另支援與 `dial_ip` 相同的 IP。 |
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
 | `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。開發版另提供 `lan_socks5`。local 永遠不指定 SOCKS5。 |
+
+### 直連 DoQ 上游
+
+開發版支援將本地、境外、第二上游或具名群組端點設成 DNS over QUIC。Web 的傳輸協定可選 DoQ。需要可達的 UDP 埠、固定 IP 與憑證相符的主機名稱。例如以下保留位址須換成自己的受信任服務。
+
+```json
+{"transport":"doq","server_name":"resolver.example","dial_ip":"192.0.2.10","port":853}
+```
+
+編譯為 MosDNS `quic://`，不接受 `doh_path`、IP 型憑證名稱或關閉驗證。使用 SOCKS5 的分支若含 DoQ，連同備援端點都在檢查時拒絕。請在該分支選 DoT 或 DoH。上游無法連線時，只依明確設定的備援或分流處理。試算會顯示 DoQ 及直連，不能據此確認握手成功。
 
 ### 開發版的 IP DoH 與區網代理
 
@@ -339,7 +349,7 @@ mkdir -m 700 runtime/cache
 
 試算和差異預覽會檢查埠衝突，分流政策仍由所有入口共用。草稿只保留原有憑證及金鑰路徑，管理 API 不傳回路徑，也不接受路徑變更。儲存不開啟新埠。用 `check` 核對新檔案配對，透過 `status` 比對啟動埠與草稿埠。實際綁定、憑證內容及用戶端信任須另外驗證。
 
-[入口隔離測試](../tests/tls_draft.py) 可在只有回環的 Linux 測試命名空間執行 `python3 -B tests/tls_draft.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl`。測試經管理 API 建立草稿，獨立啟動新配對，檢查 DoT、DoH GET／POST、錯誤名稱及 DoQ UDP 埠。只有現有 OpenSSL 支援 QUIC 時才送出 DoQ 查詢。
+[入口隔離測試](../tests/tls_draft.py) 可在只有回環的 Linux 測試命名空間執行 `python3 -B tests/tls_draft.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl`。測試經管理 API 建立草稿，獨立啟動新配對，檢查 DoT、DoH GET／POST、錯誤名稱及 DoQ UDP 埠。另一個隔離的受管實例會以 DoQ 存取上述入口，驗證正確名稱、名稱不符及未知 CA。若 OpenSSL 支援 QUIC，另以獨立用戶端查詢。
 
 | 客戶端入口 | 連線目的地 | 協定及核心插件 |
 |---|---|---|
@@ -351,7 +361,7 @@ mkdir -m 700 runtime/cache
 - 共用一組 PEM 伺服器憑證鏈及對應私鑰。兩個檔案都要是可讀、非空、非符號連結的絕對路徑。憑證不可由群組或其他使用者寫入，私鑰只允許檔案擁有者存取，建議 0600。使用私有目錄，勿將私鑰加入 Git。設定只保存路徑。離線檢查不解析 PEM、不比對金鑰或檢查到期日。核心載入憑證後仍需用客戶端驗證。
 - 例如憑證 SAN 為 `dns.example`，客戶端應指定連線 IP `127.0.0.1`，保留驗證主機名與 SNI `dns.example`，DoH URL 使用 `https://dns.example:18443/dns-query`。只在客戶端指定可信 CA，勿停用憑證驗證。避免讓此主機名依賴同一解析服務做 bootstrap。
 - 所有入口共用同一政策。依 [RFC 6761 §6.3](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.3)，`localhost` 和其子網域保留給本地解析，A 回應 `127.0.0.1`，AAAA 回應 `::1`，不送往上游。政策清單不接受覆蓋這個後綴。
-- 直接連入這些入口會繞過 AdGuard Home 的過濾和客戶端統計。需要這些功能時，仍由 AGH 接收用戶端查詢。加密入口不會改變 `local`、`remote`、`remote_path` 的上游選擇。沒有用戶端憑證認證、憑證申請或自動續期。DoQ 只支援客戶端入口，上游仍限 DoH／DoT。
+- 直接連入這些入口會繞過 AdGuard Home 的過濾和客戶端統計。需要這些功能時，仍由 AGH 接收用戶端查詢。加密入口不會改變 `local`、`remote`、`remote_path` 的上游選擇。沒有用戶端憑證認證、憑證申請或自動續期。DoQ 上游須獨立配置，僅支援直連。
 
 ## KokoroBox CLI 快捷代理
 
@@ -448,7 +458,7 @@ cat drafts/session.json
 - 鎖定或離開頁面時，同步清除當頁金鑰、編輯內容、查詢結果、搜尋和差異摘要，未儲存的變更會遺失。重新解鎖後只載入伺服器保留的政策或草稿。鎖定不影響其他分頁、不撤銷伺服器金鑰，也無法撤回已送出的儲存請求。停止並重新啟動管理程式才會輪換金鑰。
 - 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。「本地紀錄」和「解析策略」可編輯上述 `records` 和 `resolution` 全部欄位。灰名單與 IP 每行一項。可在「本地紀錄」開啟「從 Hosts 產生 PTR」。預覽會標示此開關的變更，保留手動填寫的反查記錄。關閉與未設定在差異摘要中視為相同。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。
 - 「檢查差異」以管理程式啟動時讀入的政策或最近儲存的草稿為基準，列出變更欄位、清單增減筆數與純排序變動。重複項逐筆計數。預覽不保留檔案，「儲存草稿」會重新檢查，版本過期時拒絕寫入。比較結果不包含清單內容。服務目前使用的設定可能不同。
-- 「分流與代理」底部可展開「DNS 監聽埠與加密上游」，編輯草稿中的回環 DNS 埠與兩個上游的 DoT／DoH、TLS 名稱、固定 IP 和埠。頂端保留啟動時的 DNS 埠，不隨草稿變動。用戶端 TLS 金鑰路徑不開放編輯。
+- 「分流與代理」底部可展開「DNS 監聽埠與加密上游」，編輯草稿中的回環 DNS 埠與兩個上游的 DoT／DoH／直連 DoQ、TLS 名稱、固定 IP 和埠。頂端保留啟動時的 DNS 埠，不隨草稿變動。用戶端 TLS 金鑰路徑不開放編輯。
 - 點開 SHA-256 可看完整摘要。範圍僅含可編輯欄位，填入預設值後略去過濾規則空白行，保留註解及清單順序。以鍵排序、無額外空白的 UTF-8 JSON 計算，細節見 [projection 及 fingerprint](../web/server.py)。新版表單包含 DNS 監聽埠及上游，舊 API 請求省略這三個欄位時保留舊摘要範圍。不涵蓋 TLS 檔案及實際核心設定，不能據此驗證完整政策或來源可信度。
 - 只有啟動時指定 `--web-log /absolute/path/to/private.log` 才能手動讀取查詢。需提供已存在的可信一般檔案，管理頁不會自動擷取核心輸出。讀取最多尾端 512 KiB，顯示最近 500 筆，不傳出原始錯誤或獨立客戶端 IP 欄位。網域及時間本身仍屬敏感資料。Web 不提供任意檔案瀏覽、日誌路徑修改、私鑰讀取或服務命令。
 - HTTP 僅適用同機受信任環境，不要轉發至 LAN、公開網路或共用反向代理。靜態頁面不包含政策，所有資料及儲存 API 只接受同源 JSON POST、精確 Host 與 Origin、當次 Bearer 金鑰，不允許 CORS。即使在回環，其他本機程序仍可連線，非瀏覽器客戶端可以偽造標頭。此設計仰賴金鑰保密，不防同帳戶惡意程式、終端側錄、惡意瀏覽器外掛或資源耗盡。無多人權限控管或自動逾時。[Python http.server](https://docs.python.org/3/library/http.server.html) 適合此處的本機測試，不應作公開管理伺服器。

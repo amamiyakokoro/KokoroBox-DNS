@@ -56,6 +56,7 @@ struct Upstream {
 enum Transport {
     Doh,
     Dot,
+    Doq,
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
@@ -186,6 +187,10 @@ impl Upstream {
         let addr = match self.transport {
             Transport::Doh => format!("https://{host}:{port}{path}"),
             Transport::Dot => format!("tls://{host}:{port}"),
+            Transport::Doq if proxy.is_some() => {
+                return Err(format!("{tag}: DoQ requires a direct route"))
+            }
+            Transport::Doq => format!("quic://{host}:{port}"),
         };
         let mut upstream = json!({
             "addr": addr, "dial_addr": dial.to_string(), "insecure_skip_verify": false
@@ -337,7 +342,7 @@ impl Policy {
         let names = groups::validate(&self.upstream_groups)?;
         let default =
             groups::target(&self.default, &names).ok_or("invalid default route or group")?;
-        let mut reserved: Vec<_> = [
+        let endpoints = [
             Some(&self.local),
             Some(&self.remote),
             self.local_secondary.as_ref(),
@@ -345,9 +350,15 @@ impl Policy {
         ]
         .into_iter()
         .flatten()
-        .chain(self.upstream_groups.iter().flat_map(|g| &g.upstreams))
-        .map(Upstream::socket)
-        .collect();
+        .chain(self.upstream_groups.iter().flat_map(|g| &g.upstreams));
+        let (mut reserved, mut quic) = (Vec::new(), Vec::new());
+        for endpoint in endpoints {
+            if matches!(endpoint.transport, Transport::Doq) {
+                quic.push(endpoint.socket());
+            } else {
+                reserved.push(endpoint.socket());
+            }
+        }
         let proxy = match self.remote_path {
             RemotePath::Direct => None,
             RemotePath::Socks5(addr) | RemotePath::LanSocks5(addr) => {
@@ -357,7 +368,12 @@ impl Policy {
                 } else {
                     addr.ip().is_loopback()
                 };
-                if !allowed || addr.port() < 1024 || addr == listen || reserved.contains(&addr) {
+                if !allowed
+                    || addr.port() < 1024
+                    || addr == listen
+                    || reserved.contains(&addr)
+                    || quic.contains(&addr)
+                {
                     return Err(if lan {
                         "lan_socks5 requires a distinct RFC1918 IPv4 endpoint on port >= 1024"
                     } else {
@@ -449,7 +465,7 @@ impl Policy {
         }
         if let Some(tls) = &self.client_tls {
             reserved.extend(proxy);
-            tls.append(&mut plugins, self.listen_port, &reserved)?;
+            tls.append(&mut plugins, self.listen_port, &reserved, &quic)?;
         }
         Ok(json!({"plugins":plugins}))
     }

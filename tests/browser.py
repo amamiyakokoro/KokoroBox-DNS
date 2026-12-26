@@ -207,7 +207,7 @@ def check_languages(tab, editor, tmp):
         assert "nas.home.arpa" not in tab.text("test_result")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
-        tab.fill("local_transport", "dot")
+        tab.fill("local_transport", "doq")
         tab.fill("remote_dial_ip", "192.0.2.123")
         tab.fill("local_port", "8853")
         tab.fill("local_server_name", "alt.example")
@@ -766,6 +766,10 @@ def exercise(tab, tmp):
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
         assert all(k in tab.text("test_result") for k in ["group:media", "第 2 批", "280", "DoT", "DoH"]), tab.text("test_result")
+        group_field("transport","doq")
+        tab.click("#explain")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert "DoQ" in tab.text("test_result")
         tab.click("#save")
         tab.wait("!document.getElementById('workspace').inert")
         assert native.revision == 3 and "上游群組" in tab.text("notice")
@@ -773,7 +777,7 @@ def exercise(tab, tmp):
         assert not tab.js("document.getElementById('group_list').children.length")
         login(tab, native)
         assert tab.js("document.getElementById('fallback').value") == "group:media"
-        assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "dot"
+        assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
         tab.click('[data-action="delete"]')
         tab.click("#save")
         tab.wait("!document.getElementById('workspace').inert")

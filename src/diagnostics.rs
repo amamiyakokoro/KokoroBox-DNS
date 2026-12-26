@@ -161,6 +161,7 @@ impl Language {
                 "同組上游不可重複使用相同 IP 與埠",
                 "同组上游不可重复使用相同 IP 和端口",
             ),
+            "DoQ requires a direct route" => ("DoQ 上游僅支援直連，不能使用 SOCKS5","DoQ 上游仅支持直连，不能使用 SOCKS5"),
             "invalid or conflicting dial address" => ("連線位址無效或衝突", "连接地址无效或冲突"),
             "expected a nonempty regular file with safe permissions" => (
                 "請提供權限安全且非空的一般檔案",

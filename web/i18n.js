@@ -2,6 +2,7 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["DoQ 上游使用 UDP，僅支援直連。啟用 SOCKS5 的路徑請使用 DoT 或 DoH。",["DoQ upstreams require direct UDP. Use DoT or DoH for routes with SOCKS5.","DoQ 上游使用 UDP，仅支持直连。启用 SOCKS5 的路径请使用 DoT 或 DoH。"]],
   ["本地加密入口",["Encrypted client listeners","本地加密入口"]],
   ["請先在政策中配置用戶端 TLS 憑證、私鑰及至少一個入口。",["Configure the TLS certificate, private key and at least one listener in the policy first.","请先在策略中配置客户端 TLS 证书、私钥及至少一个入口。"]],
   ["沿用原有憑證。留白可停用個別入口，至少保留一個。DoT 和 DoH 使用不同的 TCP 埠，DoQ 使用 UDP。",["The configured certificate is reused. Clear a port to disable that listener. Keep at least one. DoT and DoH use separate TCP ports. DoQ uses UDP.","沿用原有证书。留空可停用单个入口，至少保留一个。DoT 和 DoH 使用不同的 TCP 端口，DoQ 使用 UDP。"]],

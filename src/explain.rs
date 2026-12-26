@@ -57,6 +57,7 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
     let describe = |server: &Value| -> Option<Value> {
         let transport = match server["addr"].as_str()?.split_once(':')?.0 {
             "tls" => "dot",
+            "quic" => "doq",
             "https" => "doh",
             _ => return None,
         };

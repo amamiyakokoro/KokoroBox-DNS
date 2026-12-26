@@ -102,7 +102,7 @@ function addEndpoint(list, server = {}) {
   const fields = document.createElement("div");
   fields.className = "group-fields";
   const transport = groupControl(fields, "transport", "傳輸協定", server.transport || "doh",
-    [["doh", "DoH"], ["dot", "DoT"]]);
+    [["doh", "DoH"], ["dot", "DoT"], ["doq","DoQ"]]);
   groupControl(fields, "server_name", "TLS 伺服器名稱", server.server_name);
   groupControl(fields, "dial_ip", "固定 IP", server.dial_ip);
   groupControl(fields, "port", "上游埠", server.port ?? 443).inputMode = "numeric";
@@ -654,7 +654,7 @@ function describeRoute(result) {
   const lookup = result.lookup;
   if (lookup) {
     if (lookup.cache_log) lines.push(t(lookup.cache_log === "bypass" ? "動態 DNS 略過快取" : "將記錄快取判定"));
-    const endpoint = s => ({doh:"DoH", dot:"DoT"}[s.transport] + " / " + (s.path === "socks5" ? "SOCKS5" : t("直連")));
+    const endpoint = s => ({doh:"DoH", dot:"DoT", doq:"DoQ"}[s.transport] + " / " + (s.path === "socks5" ? "SOCKS5" : t("直連")));
     const when = {cache_miss:"快取未命中", always_standby:"同步查詢境外備援",
       primary_failed_or_threshold:"本地失敗或超過門檻", local_answer_rejected:"本地答案未通過"};
     for (const step of lookup.upstreams) {
