@@ -2,7 +2,7 @@
 
 面向 Linux 無頭環境的獨立 DNS 服務。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。各階段的完成條件與缺口見 [開發路線圖](ROADMAP.md)。
 
-**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。[隔離 Linux arm64 測試](#隔離-linux-上游驗證) 已通過受信任 DoT／DoH 的直連和 SOCKS5 轉發、憑證錯誤與中斷案例。請先在隔離環境驗證，不要直接取代現有 DNS。
+**驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。[隔離 Linux arm64 測試](#隔離-linux-上游驗證) 已通過受信任 DoT／DoH 的直連和 SOCKS5 轉發、憑證錯誤與中斷案例。另以[測試用 AdGuard Home 前端](#隔離-agh-串接驗證)確認過濾、重寫與故障行為。尚未驗證現用主機的政策，請勿直接取代現有 DNS。
 
 ## 元件邊界
 
@@ -287,7 +287,21 @@ Linux arm64 官方 v5.3.4 的 [整合測試](tests/trusted.py) 通過 14 組路�
 
 `--expiry` 另對兩種協定的 SOCKS5 路徑各等候約 31 秒，隔離腳本已啟用。測試上游的 SOA TTL 和 MINIMUM 同為 2 秒，第一次負回應後立即把上游改成正向答案。第 3 秒 NODATA 已恢復，NXDOMAIN 仍命中負快取。第 31 秒 NXDOMAIN 才在本次探測中取得新答案。這與 [MosDNS v5.3.4 的 NXDOMAIN 固定 30 秒規則](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/utils.go#L173-L185) 一致。需快速恢復的動態名稱請規劃 `ddns_domains`，並另行確認前端快取行為。
 
-測試比對各端的實際連線及名稱，並在成對查詢前後核對 Linux `/proc/net/snmp` 的 UDP 送出計數，預期只有回環客戶端的一問一答。這份證據限於受控路徑與測試期間，無完整封包擷取，也無法證明其他網路環境不會洩漏。上游 DoH 實際使用 HTTP/1.1 GET。控制測試另涵蓋 POST。尚未驗證 MosDNS 上游 POST、HTTP/2、公共上游、真實 Mihomo／TUN、兩台 Linux 主機或 AGH 遷移。TLS 與政策測試無法證實上游答案必然正確。
+測試比對各端的實際連線及名稱，並在成對查詢前後核對 Linux `/proc/net/snmp` 的 UDP 送出計數，預期只有回環客戶端的一問一答。這份證據限於受控路徑與測試期間，無完整封包擷取，也無法證明其他網路環境不會洩漏。上游 DoH 實際使用 HTTP/1.1 GET。控制測試另涵蓋 POST。尚未驗證 MosDNS 上游 POST、HTTP/2、公共上游、真實 Mihomo／TUN、兩台 Linux 主機或現有 AGH 設定的遷移。TLS 與政策測試無法證實上游答案必然正確。
+
+### 隔離 AGH 串接驗證
+
+可選用 [AdGuard Home v1.0.3 官方 Linux arm64 發行檔](https://github.com/AdguardTeam/AdGuardHome/releases/expanded_assets/v1.0.3)。沿用上述 Linux 測試條件，第三個參數為已核驗的原始壓縮檔。省略時跳過 AGH。腳本比對發行檔 SHA-256 `87ccc0d235f4d6b1746ca173d4df9e6badda0a03ff91c499c4bf6d2df78cee45`，只取指定執行檔，再檢查二進位摘要及顯示版本。摘要可確認檔案與指定發行檔相符，未獨立驗證簽署者。
+
+```sh
+bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-bookworm /absolute/path/to/AdGuardHome_linux_arm64.tar.gz
+```
+
+[串接測試](tests/agh.py) 在同一個無外網容器內建立臨時 AGH 政策，先執行 `--check-config`，再以前景方式啟動。檢查 UDP、TCP 與管理 HTTP 僅監聽 `127.0.0.1` 的臨時埠。唯一上游與 bootstrap 都指向同一數字回環位址的 MosDNS，未配置備援。AGH 快取、訂閱更新、私有反查、查詢日誌、統計與 DHCP 均關閉。此測試沒有管理帳號，請勿將設定用於其他環境。
+
+- UDP 與 TCP 用戶端均驗證前端廣告封鎖、例外、重寫，以及後端封鎖、私有 hosts、本地 DoT、經 SOCKS5 測試代理的境外 DoH 和 A／AAAA 回覆。用後端臨時查詢摘要、兩端上游收到的名稱及連線核對各層處理位置。
+- 關閉代理後，新境外查詢回 SERVFAIL，受控上游未收到直連，本地 DoT 繼續運作。停止後端但保留前端時，新查詢回 SERVFAIL，前端封鎖與重寫仍生效。每次轉送失敗時 Linux UDP `NoPorts` 增加兩次，符合 [dnsproxy 遇到連線錯誤重試一次](https://github.com/AdguardTeam/dnsproxy/blob/v0.87.1/upstream/plain.go#L127-L142) 的行為。
+- 計數只描述隔離命名空間內的觀測結果，未逐包擷取。仍需另驗現用 AGH 的快取、客戶端例外、過濾清單、私有反查、日誌與統計，以及正式代理和實際網路出口。
 
 ## 授權
 

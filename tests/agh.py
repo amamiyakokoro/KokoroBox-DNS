@@ -1,0 +1,166 @@
+"""Optional real AdGuard Home -> KokoroBox DNS test inside a private Linux network."""
+import argparse
+from collections import Counter
+from contextlib import ExitStack, contextmanager
+from ipaddress import ip_address
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+
+from advanced import answers
+from loopback import HOST, ROOT, managed
+from socks_fixture import Relay
+from tls_upstream import Upstream, make_identity
+from trusted import check_connections, require_isolated, start, udp_counter, udp_sent
+
+
+def listeners():
+    """Only the listener set in this disposable network namespace is in scope."""
+    result = set()
+    for proto in ("tcp", "tcp6", "udp", "udp6"):
+        for row in (Path("/proc/net") / proto).read_text().splitlines()[1:]:
+            fields = row.split()
+            if fields[3] == ("0A" if proto.startswith("tcp") else "07"):
+                addr, port = fields[1].split(":")
+                result.add((proto, addr, int(port, 16)))
+    return result
+
+
+@contextmanager
+def frontend(root, binary, backend):
+    work = root / "agh"
+    work.mkdir(mode=0o700)
+    config = work / "AdGuardHome.yaml"
+    with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, \
+            socket.socket() as http:
+        tcp.bind((HOST, 0))
+        udp.bind(tcp.getsockname())
+        http.bind((HOST, 0))
+        port, ui = tcp.getsockname()[1], http.getsockname()[1]
+        endpoint = f"{HOST}:{backend}"
+        # JSON is a subset of YAML. Explicit bootstrap avoids the public defaults.
+        data = dict(
+            schema_version=35, http=dict(address=f"{HOST}:{ui}"), users=[],
+            dns=dict(bind_hosts=[HOST], port=port, upstream_dns=[endpoint],
+                     bootstrap_dns=[endpoint], fallback_dns=[], use_private_ptr_resolvers=False,
+                     local_ptr_upstreams=[], cache_enabled=False, hostsfile_enabled=False,
+                     ratelimit=0, enable_dnssec=False),
+            filtering=dict(protection_enabled=True, filtering_enabled=True,
+                           safebrowsing_enabled=False, parental_enabled=False,
+                           filters_update_interval=0, blocking_mode="nxdomain",
+                           rewrites_enabled=True, rewrites=[
+                               dict(domain="rewrite.example", answer="192.0.2.81", enabled=True)]),
+            filters=[], whitelist_filters=[],
+            user_rules=["||ads.remote.example^", "@@||allow.ads.remote.example^"],
+            clients=dict(runtime_sources=dict(whois=False, arp=False, rdns=False, dhcp=False, hosts=False)),
+            querylog=dict(enabled=False, file_enabled=False), statistics=dict(enabled=False),
+            dhcp=dict(enabled=False), tls=dict(enabled=False), log=dict(enabled=False))
+        config.write_text(json.dumps(data))
+    cmd = [binary, "-c", config, "-w", work, "--web-addr", f"{HOST}:{ui}", "--no-check-update"]
+    env = dict(HOME=str(work), TMPDIR=str(work), PATH=os.defpath)
+    baseline = listeners()
+    with (work / "console.log").open("wb") as log:
+        try:
+            subprocess.run([*cmd, "--check-config"], cwd=work, env=env, stdout=log,
+                           stderr=subprocess.STDOUT, timeout=8, check=True)
+            with managed(cmd, work, env, log) as proc:
+                for _ in range(150):
+                    assert proc.poll() is None, "AdGuard Home exited during startup"
+                    current = listeners() - baseline
+                    expected = {("tcp", "0100007F", ui), ("tcp", "0100007F", port),
+                                ("udp", "0100007F", port)}
+                    if current == expected:
+                        break
+                    time.sleep(.04)
+                else:
+                    raise AssertionError(("unexpected AGH listeners", current, expected))
+                yield port
+                assert listeners() - baseline == expected
+                assert proc.poll() is None
+        except Exception:
+            print((work / "console.log").read_text(errors="replace")[-1200:])
+            raise
+
+
+def exercise(root, core, agh, openssl):
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay, ExitStack() as clients:
+        v6 = "2001:db8:2::9"
+        remote.records["allow.ads.remote.example", 28] = (0, 60, [v6])
+        with start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                   front_test=True) as backend:
+            port = clients.enter_context(frontend(root, agh, backend))
+
+            def expect(tcp, name, ip=None, kind=1, rcode=0, *, offline=False):
+                sent, missed = udp_sent(), udp_counter("NoPorts")
+                rows = answers(port, tcp, name, kind, rcode)
+                # The client UDP round trip contributes two packets. A frontend
+                # decision stops there. Otherwise AGH uses UDP to the backend.
+                front_only = name in ("ads.remote.example", "rewrite.example")
+                want = (0 if tcp else 2) + (0 if front_only else 2)
+                assert udp_sent() - sent == want, (name, tcp, "unexpected UDP traffic")
+                # dnsproxy v0.87.1 retries once on connection refused. Both
+                # sends hit an unbound local port instead of receiving an answer.
+                failed = udp_counter("NoPorts") - missed
+                assert failed == (2 if offline else 0), (name, tcp, failed)
+                if ip:
+                    assert len(rows) == 1 and rows[0][0] == kind and rows[0][2] == ip_address(ip).packed, rows
+                else:
+                    assert not rows, (name, rows)
+
+            for tcp in (False, True):
+                expect(tcp, "ads.remote.example", rcode=3)
+                expect(tcp, "rewrite.example", "192.0.2.81")
+                expect(tcp, "blocked.remote.example", rcode=3)
+                expect(tcp, "private.home.arpa", "192.0.2.82")
+                expect(tcp, "ok.local.example", local.ip)
+                expect(tcp, "allow.ads.remote.example", remote.ip)
+                expect(tcp, "allow.ads.remote.example", v6, 28)
+            assert len(remote.questions) == 4
+            relay.stop()
+            before = len(remote.peers)
+            for tcp in (False, True):
+                expect(tcp, "fresh.remote.example", rcode=2)
+                expect(tcp, "healthy.local.example", local.ip)
+            assert len(remote.peers) == before
+        # The same AGH process is still alive after the verified backend exits.
+        # New names must fail. Frontend-only filtering and rewrites still work.
+        for tcp in (False, True):
+            expect(tcp, "new.remote.example", rcode=2, offline=True)
+            expect(tcp, "ads.remote.example", rcode=3)
+            expect(tcp, "rewrite.example", "192.0.2.81")
+    check_connections(local, remote, relay, True)
+    assert local.questions == [("ok.local.example", 1)] * 2 + [("healthy.local.example", 1)] * 2
+    assert remote.questions == [("allow.ads.remote.example", k) for k in (1, 28)] * 2
+    # Query summaries at the second hop distinguish frontend-only answers
+    # from an unintended backend lookup that happened to return the same code.
+    seen = Counter()
+    for line in (root / "core.log").read_bytes().splitlines():
+        parts = line.split(b"\t", 4)
+        if len(parts) == 5 and parts[3] == b"kbox_query":
+            seen[json.loads(parts[4])["qname"].rstrip(".")] += 1
+    assert seen == Counter({"localhost": 1, "blocked.remote.example": 2, "private.home.arpa": 2,
+                            "ok.local.example": 2, "allow.ads.remote.example": 4,
+                            "fresh.remote.example": 2, "healthy.local.example": 2}), seen
+    print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ("core", "agh", "openssl"):
+        parser.add_argument("--" + option, type=Path, required=True)
+    args = parser.parse_args()
+    if not __debug__ or not all(p.is_absolute() and p.is_file() for p in vars(args).values()):
+        parser.error("enable assertions and supply absolute paths to trusted binaries")
+    require_isolated(parser)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        exercise(Path(tmp), args.core, args.agh, args.openssl)

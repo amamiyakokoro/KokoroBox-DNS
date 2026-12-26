@@ -17,11 +17,15 @@ from socks_fixture import Relay
 from tls_upstream import Upstream, make_identity
 
 
-def udp_sent():
+def udp_counter(field):
     """In this private network namespace only the client and server use UDP."""
     rows = Path("/proc/net/snmp").read_text().splitlines()
     keys, stats = [row.split() for row in rows if row.startswith("Udp:")]
-    return int(stats[keys.index("OutDatagrams")])
+    return int(stats[keys.index(field)])
+
+
+def udp_sent():
+    return udp_counter("OutDatagrams")
 
 
 def check_pair(port, suffix, ip=None):
@@ -41,11 +45,16 @@ def check_pair(port, suffix, ip=None):
 
 
 @contextmanager
-def start(folder, core, trusted, local, remote, relay, proxied, expected_name, resolution=None):
+def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
+          resolution=None, *, front_test=False):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
     data["default"] = "local"
+    if front_test:
+        data["query_log"] = True
+        data["filter"] = dict(enabled=True, rules=["blocked.remote.example"])
+        data["records"] = dict(hosts=["private.home.arpa 192.0.2.82"])
     if resolution:
         data["resolution"] = resolution
     endpoint = f"{HOST}:{relay.addr[1]}"
