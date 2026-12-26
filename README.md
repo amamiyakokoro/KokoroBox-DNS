@@ -369,6 +369,8 @@ bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-boo
 **重用已核驗的官方壓縮檔**
 
 ```sh
+# 離線測試缺失、符號連結、長度錯誤與等長錯檔。AGH 測項需有 MosDNS 壓縮檔
+python3 -B tests/release_cache.py -v
 # 只驗證兩份壓縮檔與執行檔，不需要 Docker，不啟動核心
 bash tests/linux_arm64.sh --cached --verify-only --cached
 # 僅 MosDNS
