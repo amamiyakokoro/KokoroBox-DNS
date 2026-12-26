@@ -1,0 +1,73 @@
+# Rocky Linux 8.10 x86_64 preflight
+
+Run only after the archive, commit and separate core have been approved. The package contains the static musl CLI, build metadata, a synthetic policy, license and checksums. It excludes MosDNS, AdGuard Home, proxy software and the Python Web console. The CLI needs no Cargo or Rust toolchain. DNS queries require a trusted MosDNS v5.3.4 executable. The test uses Bash, tar/gzip, coreutils, ss, dig and a private executable directory. Stop if a prerequisite is missing. Do not change SELinux, mounts, firewall or system settings to make this work.
+
+## Verify before execution
+
+In a fresh private directory containing only the two approved release assets, compare the archive SHA-256 with the digest from the trusted build run for the reviewed commit. A matching checksum alone cannot authenticate the source. Review the archive listing before extracting. Use an unprivileged account.
+
+```bash
+set -eu
+umask 077
+test "$(uname -sm)" = "Linux x86_64"
+test "$(id -u)" != 0
+name=kokorobox-dns-v0.1.0-linux-x86_64-musl
+: "${EXPECTED_SHA256:?set the independently checked archive SHA-256}"
+: "${EXPECTED_COMMIT:?set the reviewed full commit SHA}"
+[[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+printf '%s  %s\n' "$EXPECTED_SHA256" "$name.tar.gz" | sha256sum --check --strict -
+[[ "$(cat SHA256SUMS)" == "$EXPECTED_SHA256  $name.tar.gz" ]] || exit 1
+tar -tzf "$name.tar.gz"
+```
+
+Expect only the six files below under the versioned directory. Do not proceed on errors, unexpected files or links.
+
+```bash
+test ! -e "$name"
+tar -xzf "$name.tar.gz" --no-same-owner
+cd "$name"
+sha256sum --check --strict SHA256SUMS
+cat BUILDINFO
+grep -Fx "commit=$EXPECTED_COMMIT" BUILDINFO
+grep -Fx "tag=v0.1.0" BUILDINFO
+grep -Fx "target=x86_64-unknown-linux-musl" BUILDINFO
+test "$(./kokorobox-dns --version)" = "kokorobox-dns 0.1.0"
+```
+
+Files are `kokorobox-dns`, `BUILDINFO`, `LICENSE`, `rocky-smoke.json`, `ROCKY.md` and `SHA256SUMS`. The matching source is the reviewed commit of [KokoroBox-DNS](https://github.com/amamiyakokoro/KokoroBox-DNS).
+
+## Isolated test after separate host approval
+
+Leave the existing services on 53 and 2053 alone. Confirm the path, provenance, version and permissions of the installed core before running it. Never use the running service's configuration or working directory. Check UDP and TCP on all interfaces. Any existing binding, ambiguous result or startup error means stop. Choose other unused high ports in a fresh **copy** of the policy if necessary and adjust the test commands. A free-port check cannot reserve a port.
+
+```bash
+: "${CORE:?set the verified absolute MosDNS v5.3.4 path}"
+[[ "$CORE" == /* && -f "$CORE" && -x "$CORE" ]] || exit 1
+ports=$(ss -H -aunt '( sport = :31553 or sport = :31554 or sport = :31555 )')
+test -z "$ports"
+mkdir -m 700 probe
+cp rocky-smoke.json probe/policy.json
+cd probe
+../kokorobox-dns render policy.json mosdns.json
+../kokorobox-dns check policy.json mosdns.json
+../kokorobox-dns run policy.json mosdns.json "$CORE"
+```
+
+Keep this process in the foreground. The CLI replaces itself with a separate MosDNS process. If it exits, do not send queries. From a second terminal in that same `probe` directory, verify the new process owns both loopback listeners at 127.0.0.1:31553 using `ss -lnutp`. The unused DoH and DoT endpoints point at loopback ports 31554 and 31555. No real upstream or proxy should be running there. Query only the cases below.
+
+```bash
+../kokorobox-dns doctor policy.json --wait 8
+for item in 'probe.home.arpa A' 'probe.home.arpa AAAA' '17.2.0.192.in-addr.arpa PTR' 'ads.example A' 'missing.home.arpa A'
+do
+  read -r owner type <<< "$item"
+  ../kokorobox-dns explain policy.json "$owner" "$type"
+  for transport in +notcp +tcp
+  do
+    dig -r @127.0.0.1 -p 31553 "$owner." "$type" "$transport" +ignore +nosearch +tries=1 +time=2 +noall +comments +answer
+  done
+done
+```
+
+Compare the offline prediction with **both** replies. Expect A `192.0.2.17`, AAAA `2001:db8::17`, PTR `probe.home.arpa.`, then NXDOMAIN and REFUSED respectively. Check for truncation, errors or timeouts. This tests local policy only. It does not test the existing services, production routing, upstream TLS, proxy behavior or cache lifetime.
+
+Stop only the test foreground process with Ctrl-C. Confirm both test listeners are gone with `ss -lnutp`. Inspect the private directory, remove only the two generated files `probe/policy.json` and `probe/mosdns.json` and remove the empty `probe` directory. Keep the core, original policies and existing services untouched.

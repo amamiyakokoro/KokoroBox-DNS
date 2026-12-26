@@ -1,4 +1,5 @@
 /target/
+/dist/
 /runtime/
 __pycache__/
 /drafts/

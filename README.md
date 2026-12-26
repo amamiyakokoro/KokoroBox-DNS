@@ -19,7 +19,9 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 
 ## Get started
 
-Build with Rust 1.85 or later. You can check the [example policy](examples/policy.json) and inspect a query route offline.
+For the Linux x86_64 release candidate, see the [Rocky 8 verification guide](docs/ROCKY.md). MosDNS is supplied separately.
+
+Build from source with Rust 1.85 or later. You can check the [example policy](examples/policy.json) and inspect a query route offline.
 
 ```sh
 cargo build --locked

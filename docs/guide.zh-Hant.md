@@ -22,6 +22,19 @@
 - Mihomo 或其他 SOCKS5 服務只提供可選的本機出口。這裡不接管 TUN、路由、訂閱、節點、系統 DNS 或任何服務管理器。代理節點的 bootstrap 不可依賴此 DNS 鏈。
 - 僅監聽 IPv4 回環高埠。相同網路命名空間的其他程序也能查詢。容器的 loopback 可能與主機不同。未開啟 MosDNS 管理 API，無公開監聽或自動安裝功能。
 
+## Linux x86_64 發行準備
+
+[Actions 工作流程](../.github/workflows/release.yml) 只接受手動觸發。版本來自 Cargo，初次候選為 `0.1.0`，標籤 `v0.1.0`。不會因推送分支或標籤發行。以下為待批准流程，尚未實跑。
+
+1. 審查並核准將完整候選提交推到預設分支 `main` 後，在該分支手動執行工作流程。`expected_commit` 必須是該次 main 的完整 40 位 SHA。預設 `create_draft=false`，僅建立保留 14 天的 Actions artifact，不建立標籤或 Release。
+2. 僅在授權執行時，GitHub 的 Ubuntu 24.04 runner 需取得固定版本的 Actions、Rust 1.98.1 與 musl target、Cargo.lock 指定的 crates 及固定摘要的 [Rocky 8 amd64 映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/rockylinux/remote/8.md)。使用 runner 的 gcc、binutils、Python 3、Ruby、Bash、Docker 等工具，無需在部署主機安裝 Rust。未驗證遠端依賴可用性及儲存庫 Actions 權限。
+3. 測試並編譯 `x86_64-unknown-linux-musl` 基線 CPU，避免依賴建置機的動態 glibc。[封裝程式](../packaging/release.py) 以 readelf 檢查 64 位元 x86 ELF，拒絕 INTERP、NEEDED 或 GLIBC 版本依賴。封裝後在無外網、非 root、唯讀 Rocky 容器核對 OS 版本、CLI 版本及 render、check、explain。容器共用 runner 核心，無法代替現場驗收。
+4. 預期檔案為 `kokorobox-dns-v0.1.0-linux-x86_64-musl.tar.gz` 及 `SHA256SUMS`。從該次可信執行摘要獨立取得壓縮檔 SHA-256。包內另有執行檔等各檔摘要、BUILDINFO、授權、合成政策和說明。不含外部核心、Web 或主機資料。摘要比對無法認證發布者。不同執行的壓縮檔摘要可能不同，須核對最終那一次。
+5. 如另獲建立標籤及 Release 草稿的授權，先核對既有標籤或由維護者另建標籤指向同一提交，再於 main 以同一 SHA 及 `create_draft=true` 執行。獨立的寫入工作只驗證重建包和遠端標籤，執行 [gh release create](https://cli.github.com/manual/gh_release_create) 的 `--verify-tag --draft --prerelease`。不修改標籤或覆寫舊資產。公開前另行確認最終 SHA、校驗值、標籤及對應完整原始碼並人工審核。未公開草稿的存取受限。
+6. 按 [Rocky 核驗手冊](ROCKY.md) 使用獨立目錄與已核驗的現有 MosDNS v5.3.4。先核實空閒回環埠，只查詢新程序。保留原 AGH 53 和 MosDNS 2053。這輪不切換服務、不接入線上流量。真實上游、代理與正式政策需另行驗收。
+
+本機離線測試 `python3 -B tests/release.py -v` 使用 Python、Ruby YAML、Bash 和 sha256sum，需先有 `target/` 工作目錄。只使用合成資料，不會執行 GitHub CLI、拉取映像或啟動服務。
+
 ## 離線建置及檢查
 
 使用已備妥的 Rust 1.85+、Cargo 及鎖定版本的本機依賴快取。以下命令從倉庫根目錄執行。缺少快取時 Cargo 會失敗，不會下載依賴。

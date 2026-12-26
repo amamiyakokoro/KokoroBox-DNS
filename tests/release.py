@@ -1,0 +1,133 @@
+"""Offline packaging and workflow tests. No network, Docker or release credentials."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "packaging"))
+import release
+
+HEADERS = """  Class: ELF64
+  Machine: Advanced Micro Devices X86-64
+  LOAD 0x000000 0x0000000000000000
+  DYNAMIC 0x000030 0x0000000000000030
+"""
+
+
+def workflow():
+    path = ROOT / ".github/workflows/release.yml"
+    script = "puts JSON.generate(YAML.safe_load_file(ARGV.fetch(0)))"
+    return json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", script, path]))
+
+
+class Release(unittest.TestCase):
+    def test_elf_gate(self):
+        release.check_elf(HEADERS)
+        for bad in ("", HEADERS.replace("ELF64", "ELF32"), HEADERS.replace("LOAD", "NOTE"),
+                    HEADERS.replace("Advanced Micro Devices X86-64", "AArch64"),
+                    HEADERS + " INTERP 0x000001", HEADERS + " (NEEDED) libc.so",
+                    HEADERS + " Name: GLIBC_2.34"):
+            with self.assertRaises(ValueError):
+                release.check_elf(bad)
+
+    def test_package_allowlist_hashes_and_metadata(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            base = Path(tmp)
+            binary = base / "mock"
+            binary.write_bytes(b"synthetic test payload")
+            out = base / "dist"
+            for tag, commit in [("../bad", "a"*40), ("0.1.0", "abc")]:
+                with self.assertRaises(ValueError):
+                    release.package(binary, out, tag, commit, "fixture")
+            digest = release.package(binary, out, "0.1.0", "a"*40, "fixture")
+            name = "kokorobox-dns-v0.1.0-linux-x86_64-musl"
+            archive = out / (name + ".tar.gz")
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
+            self.assertEqual((out / "SHA256SUMS").read_text(), f"{digest}  {archive.name}\n")
+            with tarfile.open(archive) as tar:
+                names = ["kokorobox-dns", "BUILDINFO", "LICENSE", "rocky-smoke.json", "ROCKY.md"]
+                self.assertEqual(tar.getnames(), [name + "/" + k for k in [*names, "SHA256SUMS"]])
+                self.assertTrue(all(m.isfile() and m.uid == m.gid == 0 for m in tar))
+                self.assertEqual(tar.getmember(name + "/kokorobox-dns").mode, 0o755)
+                def read(key):
+                    return tar.extractfile(name + "/" + key).read()
+                self.assertEqual(read("kokorobox-dns"), binary.read_bytes())
+                self.assertIn(b"commit=" + b"a"*40, read("BUILDINFO"))
+                self.assertIn(b"mosdns=external-v5.3.4", read("BUILDINFO"))
+                self.assertEqual(read("SHA256SUMS").decode(), "".join(
+                    f"{hashlib.sha256(read(k)).hexdigest()}  {k}\n" for k in names))
+
+    def test_workflow_boundaries(self):
+        doc = workflow()
+        self.assertEqual(set(doc["on"]), {"workflow_dispatch"})
+        inputs = doc["on"]["workflow_dispatch"]["inputs"]
+        self.assertIs(inputs["create_draft"]["default"], False)
+        self.assertIs(inputs["expected_commit"]["required"], True)
+        self.assertEqual(doc["permissions"], {"contents":"read"})
+        jobs = doc["jobs"]
+        self.assertEqual(set(jobs), {"build", "draft"})
+        self.assertNotIn("permissions", jobs["build"])
+        self.assertEqual(jobs["build"]["env"]["TARGET"], release.TARGET)
+        self.assertEqual(jobs["draft"]["needs"], "build")
+        self.assertIn("inputs.create_draft", jobs["draft"]["if"])
+        for job in jobs.values():
+            for step in job["steps"]:
+                if "uses" in step:
+                    self.assertRegex(step["uses"], r"^actions/[\w-]+@[0-9a-f]{40}$")
+                if "run" in step:
+                    subprocess.run(["bash", "-n"], text=True, input=step["run"], check=True)
+        draft = jobs["draft"]["steps"][-1]["run"]
+        self.assertIn("--draft --prerelease --verify-tag", draft)
+        self.assertIn('[[ "$ref" == "$GITHUB_SHA" ]]', draft)
+        self.assertNotIn("git push", draft)
+
+    def test_dispatch_and_draft_guards_without_github(self):
+        # The mock function handles every gh invocation. No CLI, token or remote.
+        jobs = workflow()["jobs"]
+        guard = jobs["build"]["steps"][0]["run"]
+        draft = jobs["draft"]["steps"][-1]["run"]
+        mock = """
+gh() {
+  case "$1 $2" in
+    "api repos/test/repo/git/ref/tags/v0.1.0") echo "$REF" ;;
+    "api repos/test/repo/git/tags/$REF") echo "$PEELED" ;;
+    "release create") echo DRAFT ;;
+    *) return 1 ;;
+  esac
+}
+"""
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            directory = Path(tmp) / "dist"
+            directory.mkdir()
+            archive = directory / "kokorobox-dns-v0.1.0-linux-x86_64-musl.tar.gz"
+            archive.write_bytes(b"fixture")
+            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+            (directory / "SHA256SUMS").write_text(f"{checksum}  {archive.name}\n")
+            sha = "a" * 40
+            env = dict(PATH="/usr/bin:/bin:/sbin", GITHUB_REF="refs/heads/main", GITHUB_SHA=sha,
+                       EXPECTED=sha, TAG="v0.1.0", DIGEST=checksum, GITHUB_REPOSITORY="test/repo",
+                       REF=sha, PEELED="b"*40)
+            def run(script, ok, **overrides):
+                result = subprocess.run(["/bin/bash", "--noprofile", "--norc"], input=mock + script,
+                                        text=True, capture_output=True, cwd=tmp, env={**env, **overrides})
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual("DRAFT" in result.stdout, script == draft and ok)
+            run(guard, True)
+            run(guard, False, EXPECTED="b"*40)
+            run(guard, False, GITHUB_REF="refs/heads/other")
+            run(draft, True)
+            run(draft, True, REF="c"*40, PEELED=sha)
+            run(draft, False, REF="c"*40)
+            run(draft, False, TAG="v0.1.0/../x")
+            run(draft, False, DIGEST="0"*64)
+            archive.write_bytes(b"changed")
+            run(draft, False)
+
+
+if __name__ == "__main__":
+    unittest.main()
