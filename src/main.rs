@@ -24,7 +24,7 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "kokorobox-dns --help [en|zh-Hant|zh-Hans]
 kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
-kokorobox-dns doctor POLICY.json
+kokorobox-dns doctor POLICY.json [--wait SECONDS]
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns";
@@ -34,6 +34,7 @@ fn help(lang: Language) -> String {
         Language::En => {
             "check validates a policy offline and optionally compares a generated configuration.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
+--wait retries startup connection refusals and timeouts for 1 to 60 seconds.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run checks both files, then replaces this process with MosDNS v5.
 
@@ -44,6 +45,7 @@ Use the same override when rendering, checking and running."
         Language::Hant => {
             "check 離線檢查政策，可同時比對已產生的設定。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
+--wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，以指定的 MosDNS v5 取代目前程序。
 
@@ -54,6 +56,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
         Language::Hans => {
             "check 离线检查策略，可同时比对已生成的配置。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
+--wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，以指定的 MosDNS v5 替换当前进程。
 
@@ -151,10 +154,24 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
                 .unwrap_or(lang);
             println!("{}", help(selected));
         }
-        [cmd, policy] if cmd == "doctor" && via.is_none() => {
+        [cmd, policy, rest @ ..] if cmd == "doctor" => {
+            let wait = match rest {
+                [] => None,
+                [flag, seconds] if flag == "--wait" => {
+                    let seconds = seconds
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|n| {
+                            (1..=60).contains(n) && seconds.bytes().all(|c| c.is_ascii_digit())
+                        })
+                        .ok_or("--wait expects 1..60 seconds")?;
+                    Some(std::time::Duration::from_secs(seconds))
+                }
+                _ => return Err(help(lang)),
+            };
             let policy = load_policy(policy, None)?;
             policy.compile()?;
-            println!("{}", doctor::probe(policy.listen_port)?);
+            println!("{}", doctor::probe(policy.listen_port, wait)?);
         }
         [cmd, policy, name, kind] if cmd == "explain" => {
             let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;

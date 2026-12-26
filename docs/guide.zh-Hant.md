@@ -238,6 +238,7 @@ bin=./target/debug/kokorobox-dns
 - `check` 單參數時只檢查政策，雙參數時重新編譯並逐位元組比對設定，手動改動空白也會失敗。拒絕符號連結、非常規設定檔與群組或其他人可寫的設定檔。未檢查埠占用、連線、憑證、核心相容性或上游可信度。
 - `run` 先執行相同比對，再以 Unix exec 執行 [mosdns start -c CONFIG.json](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/run.go#L110-L158)。原程序被替換，終端訊號和退出狀態直接交由核心處理。用 Ctrl+C 結束前景測試。核心會再次開啟該路徑，檢查與開檔間不能允許其他程序置換檔案。
 - 在另一個終端對已啟動的測試實例執行 `./target/debug/kokorobox-dns doctor runtime/policy.json`。檢查政策結構後，只向政策的 `127.0.0.1:listen_port` 查詢 localhost，驗證 UDP／TCP 各自的 A 和 AAAA、交易 ID、狀態與記錄內容。四項都成功時輸出 JSON，失敗結束碼非零。它不驗證執行中核心身分、實際載入的設定、金鑰檔、加密入口、代理或上游。
+- 啟動後可用 `./target/debug/kokorobox-dns doctor runtime/policy.json --wait 8` 等候服務就緒。不指定 `--wait` 時只檢查一輪。秒數為 1 至 60 的十進位整數。讀取並檢查政策後，所有查詢與重試共用同一時限。連線被拒或逾時才重試，每次間隔約 100 毫秒，重新檢查四項。收到錯誤答案會立即失敗。成功只輸出一份與原本相同的 JSON，失敗時結束碼非零。政策讀取和程序排程時間不在網路時限保證內。
 - 驗證時將測試查詢明確送往選定的回環埠，分別測 UDP 和 TCP，不要改動系統解析器。例如已有 dig 且有受控測試區域時，可執行 `dig @127.0.0.1 -p 15353 a.lab.test A` 及相同命令加 `+tcp`。請換成自己測試環境的名稱與埠。
 
 ### 隔離回退演練
@@ -326,6 +327,7 @@ cargo test --locked --offline
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo build --locked --offline
 python3 -B tests/loopback.py
+python3 -B tests/readiness.py -v
 python3 -B tests/web.py -v
 ```
 

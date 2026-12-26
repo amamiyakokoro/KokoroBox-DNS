@@ -23,6 +23,7 @@ fn localized_help_keeps_the_same_syntax() {
         for word in [
             marker,
             "--proxy",
+            "--wait",
             "kokorobox status --json",
             "localhost",
             "TLS",
@@ -146,4 +147,23 @@ fn language_changes_messages_only() {
         .unwrap();
     assert!(!bad.status.success() && !path.join("bad.json").exists());
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn invalid_readiness_windows_are_localized_before_loading_the_policy() {
+    for (locale, marker) in [("zh-Hant", "須為"), ("zh-Hans", "须为"), ("en", "expects")] {
+        let output = cli()
+            .args([
+                "--lang",
+                locale,
+                "doctor",
+                "nonexistent-policy.json",
+                "--wait",
+                "0",
+            ])
+            .output()
+            .unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(String::from_utf8(output.stderr).unwrap().contains(marker));
+    }
 }

@@ -77,6 +77,11 @@ impl Language {
             "expected an unprivileged DNS port" => {
                 ("DNS 連接埠須為 1024..65535", "DNS 端口须为 1024..65535")
             }
+            "--wait expects 1..60 seconds" => (
+                "--wait 須為 1 至 60 秒的整數",
+                "--wait 须为 1 至 60 秒的整数",
+            ),
+            "DNS readiness timeout" => ("等候 DNS 就緒逾時", "等待 DNS 就绪超时"),
             "invalid reply" => ("回覆無效", "响应无效"),
             "CLI status too large" => ("CLI 狀態資料過大", "CLI 状态数据过大"),
             "expected ordinary-user kokorobox status --json on stdin" => (

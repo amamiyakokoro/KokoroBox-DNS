@@ -43,27 +43,39 @@ fn valid_reply(query: &[u8], packet: &[u8], expected: &[u8]) -> bool {
         && &fields[10..] == expected
 }
 
-fn exchange(addr: SocketAddr, tcp: bool, query: &[u8]) -> io::Result<Vec<u8>> {
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(left)
+}
+
+fn exchange(
+    addr: SocketAddr,
+    tcp: bool,
+    query: &[u8],
+    until: Option<Instant>,
+) -> io::Result<Vec<u8>> {
+    // A wait budget spans all attempts, transports and record types.
+    let end = Instant::now() + TIMEOUT;
+    let deadline = until.map_or(end, |limit| end.min(limit));
     if !tcp {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
         socket.connect(addr)?;
-        socket.set_read_timeout(Some(TIMEOUT))?;
-        socket.set_write_timeout(Some(TIMEOUT))?;
+        socket.set_write_timeout(Some(remaining(deadline)?))?;
         socket.send(query)?;
         let mut buf = [0; 513]; // one extra byte ensures oversized datagrams fail validation
+        socket.set_read_timeout(Some(remaining(deadline)?))?;
         let n = socket.recv(&mut buf)?;
         return Ok(buf[..n].to_vec());
     }
-    let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT)?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
+    let mut stream = TcpStream::connect_timeout(&addr, remaining(deadline)?)?;
+    stream.set_write_timeout(Some(remaining(deadline)?))?;
     stream.write_all(&[&(query.len() as u16).to_be_bytes()[..], query].concat())?;
-    let deadline = Instant::now() + TIMEOUT;
     let mut read = |mut buf: &mut [u8]| -> io::Result<()> {
         while !buf.is_empty() {
-            let left = deadline
-                .checked_duration_since(Instant::now())
-                .ok_or(io::ErrorKind::TimedOut)?;
-            stream.set_read_timeout(Some(left))?;
+            stream.set_read_timeout(Some(remaining(deadline)?))?;
             let n = stream.read(buf)?;
             if n == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
@@ -83,11 +95,37 @@ fn exchange(addr: SocketAddr, tcp: bool, query: &[u8]) -> io::Result<Vec<u8>> {
     Ok(packet)
 }
 
-pub fn probe(port: u16) -> Result<Value, String> {
+pub fn probe(port: u16, wait: Option<Duration>) -> Result<Value, String> {
     if port < 1024 {
         return Err("expected an unprivileged DNS port".into());
     }
     let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let until = wait.map(|budget| Instant::now() + budget);
+    loop {
+        match check_all(listen, until) {
+            Ok(result) if until.is_none_or(|end| Instant::now() < end) => return Ok(result),
+            Err(Failure::Invalid(message)) => return Err(message),
+            Err(Failure::Transient(message)) if until.is_none() => return Err(message),
+            _ => (),
+        }
+        let left = until
+            .and_then(|end| remaining(end).ok())
+            .ok_or("DNS readiness timeout")?;
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+        if until.is_some_and(|end| Instant::now() >= end) {
+            return Err("DNS readiness timeout".into());
+        }
+    }
+}
+
+enum Failure {
+    Invalid(String),
+    Transient(String),
+}
+
+// Retry only transient transport failures. A listener returning the wrong
+// DNS response must never become ready by waiting for a different answer.
+fn check_all(listen: SocketAddr, until: Option<Instant>) -> Result<Value, Failure> {
     let mut checks = Vec::new();
     let ids = RandomState::new();
     let v4 = Ipv4Addr::LOCALHOST.octets();
@@ -98,12 +136,24 @@ pub fn probe(port: u16) -> Result<Value, String> {
             (28, "AAAA", v6.as_slice(), IpAddr::V6(Ipv6Addr::LOCALHOST)),
         ] {
             let query = question(ids.hash_one((transport, kind)) as u16, kind);
-            let response = exchange(listen, transport == "tcp", &query)
-                .map_err(|e| format!("{listen} {transport} localhost {qtype}: {e}"))?;
+            let response = exchange(listen, transport == "tcp", &query, until).map_err(|e| {
+                let retry = matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionRefused
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                );
+                let msg = format!("{listen} {transport} localhost {qtype}: {e}");
+                if retry {
+                    Failure::Transient(msg)
+                } else {
+                    Failure::Invalid(msg)
+                }
+            })?;
             if !valid_reply(&query, &response, expected) {
-                return Err(format!(
+                return Err(Failure::Invalid(format!(
                     "{listen} {transport} localhost {qtype}: invalid reply"
-                ));
+                )));
             }
             checks.push(json!({"transport":transport,"qtype":qtype,"answer":answer}));
         }
@@ -167,6 +217,6 @@ mod tests {
                 assert!(!valid_reply(&q, &extra, ip));
             }
         }
-        assert!(probe(53).is_err());
+        assert!(probe(53, None).is_err());
     }
 }
