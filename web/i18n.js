@@ -2,6 +2,20 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["記錄上游轉送",["Log upstream attempts","记录上游转发"]],
+  ["需啟用查詢摘要。每次轉送多記兩行，可能含網域及客戶端 IP。並行轉送只統計整批結果。",["Requires query summaries. Each forward adds two log lines that may contain names and client IPs. Parallel results cover the whole batch.","需启用查询摘要。每次转发多记两行，可能包含域名和客户端 IP。并行转发只统计整批结果。"]],
+  ["上游轉送",["Upstream attempts","上游转发"]],
+  ["單節點",["Single endpoint","单节点"]],
+  ["並行 × {0}",["Batch of {0}","并行 × {0}"]],
+  ["次數",["Attempts","次数"]],
+  ["成功率",["Success rate","成功率"]],
+  ["平均耗時",["Mean","平均耗时"]],
+  ["失敗",["Failures","失败"]],
+  ["轉送錯誤",["Forward errors","转发错误"]],
+  ["其他回覆碼",["Other codes","其他响应码"]],
+  ["最近最多 500 次。NOERROR 和 NXDOMAIN 算成功，耗時含失敗。未配對或無效紀錄 {0}。",["Up to 500 recent attempts. NOERROR and NXDOMAIN count as success. Timing includes failures. Unpaired or invalid records: {0}.","最近最多 500 次。NOERROR 和 NXDOMAIN 算成功，耗时含失败。未配对或无效记录 {0}。"]],
+  ["可能已截斷",["Window may be truncated","可能已截断"]],
+  ["轉送統計 {0}",["Forward stats {0}","转发统计 {0}"]],
   ["準備變更",["Prepare changes","准备变更"]],
   ["先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。",["Compare the startup policy with the last saved version. Exporting both pairs leaves DNS running and excludes unsaved edits.","先核对启动策略与最后保存的版本。另存候选与回退文件不会重载 DNS，也不包含尚未保存的编辑。"]],
   ["比較已儲存的變更",["Compare saved changes","比较已保存的变更"]],

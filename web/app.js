@@ -30,7 +30,7 @@ const lists = {
   resolution: ["ddns_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const numbers = ["cache_entries", "ddns_ttl", "fallback_threshold_ms"];
-const resolutionFlags = {fallback_always_standby:true, fallback_require_all:false, cache_log:false};
+const resolutionFlags = {fallback_always_standby:true, fallback_require_all:false, cache_log:false, upstream_log:false};
 const upstreamFields = ["transport", "server_name", "dial_ip", "port"];
 const secondary = ["local_secondary", "remote_secondary"];
 for (const k of secondary) {
@@ -425,6 +425,7 @@ function lock() {
   groupList.replaceChildren();
   refreshGroups("remote");
   el("rows").replaceChildren();
+  forwardStats();
   for (const field of document.querySelectorAll("input,textarea")) {
     if (field.type === "checkbox") field.checked = false;
     else field.value = "";
@@ -666,6 +667,7 @@ function describeRoute(result) {
       const paths = (step.parallel || [step]).map(endpoint).join(" + ");
       const label = step.batch ? t("第 {0} 批", step.batch) : t(routes[step.route]);
       lines.push(label + " · " + paths + (trigger ? " · " + t(trigger) : ""));
+      if (step.observation) lines.push(t("轉送統計 {0}", step.observation));
     }
     if (lookup.threshold_ms) lines.push(t("回退門檻（毫秒）") + " " + lookup.threshold_ms);
     if (lookup.fallback) {
@@ -722,7 +724,7 @@ const labels = {
   enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
   ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
-  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數", cache_log:"記錄快取分支"
+  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_ttl:"動態 DNS TTL", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };
 function clearPlan() {
   el("prepare").disabled = true;
@@ -797,6 +799,24 @@ for (const action of ["preview", "save"]) {
     finally { if (session === generation) el("workspace").inert = false; }
   };
 }
+function forwardStats(info) {
+  const body = el("forward_rows");
+  body.replaceChildren();
+  el("forwards").hidden = !info || !(info.rows.length || info.incomplete);
+  el("forward_info").textContent = info ? t("最近最多 500 次。NOERROR 和 NXDOMAIN 算成功，耗時含失敗。未配對或無效紀錄 {0}。", info.incomplete)
+    + (info.window_full ? " " + t("可能已截斷") : "") : "";
+  const ms = us => (us / 1000).toFixed(2) + " ms";
+  for (const r of info?.rows || []) {
+    const tr = document.createElement("tr");
+    for (const v of [r.id, r.width === 1 ? t("單節點") : t("並行 × {0}",r.width), r.attempts,
+      r.success_pct + "%", ms(r.mean_us), ms(r.p95_us), r.failed, r.servfail, r.refused, r.errors, r.other_rcode]) {
+      const td = document.createElement("td");
+      td.textContent = v;
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+}
 function rows() {
   el("rows").replaceChildren();
   for (const r of recent.filter(x => x.name.toLowerCase().includes(el("search").value.toLowerCase()))) {
@@ -818,6 +838,7 @@ el("refresh").onclick = async () => {
     const info = await api("logs");
     if (session !== generation) return;
     recent = info.rows;
+    forwardStats(info.upstreams);
     el("stats").textContent = t("查詢 {0}　封鎖 {1}　失敗 {2}", info.total, info.blocked, info.failed);
     const c = info.cache;
     if (c) el("stats").textContent += "　" + t("快取命中 {0}　未命中 {1}　略過 {2}　未記錄 {3}",c.hit,c.miss,c.bypass,c.unknown);

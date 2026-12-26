@@ -19,6 +19,27 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn observations_are_opt_in_and_identify_a_changed_forward() {
+    let mut p = policy();
+    let before = compile(p.clone()).unwrap();
+    p["resolution"] = json!({"upstream_log":false});
+    assert_eq!(before, compile(p.clone()).unwrap());
+    p["resolution"]["upstream_log"] = json!(true);
+    assert!(compile(p.clone()).unwrap_err().contains("query_log"));
+    p["query_log"] = json!(true);
+    let enabled = compile(p.clone()).unwrap();
+    assert!(enabled.get("api").is_none());
+    assert_eq!(
+        plugin(&enabled, "local_tls_wire")["args"],
+        plugin(&before, "local_tls")["args"]
+    );
+    p["local"]["port"] = json!(15263);
+    let after = compile(p).unwrap();
+    assert_ne!(plugin(&enabled, "local_tls"), plugin(&after, "local_tls"));
+    assert_eq!(plugin(&enabled, "remote_tls"), plugin(&after, "remote_tls"));
+}
+
+#[test]
 fn no_core_management_listener_for_caches() {
     let mut p = policy();
     p["resolution"] = json!({"cache_entries":128,"cache_log":true});

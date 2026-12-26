@@ -40,6 +40,7 @@ impl Group {
         listen: SocketAddr,
         proxy: Option<SocketAddr>,
         deny: bool,
+        observed_group: Option<usize>,
     ) -> Result<(), String> {
         let width = self.concurrent.unwrap_or(1);
         let threshold = self.threshold_ms.unwrap_or(500);
@@ -73,8 +74,13 @@ impl Group {
             } else {
                 format!("{id}_next")
             };
-            plugins.push(json!({"tag":format!("{id}_tls"),"type":"forward",
-                "args":{"concurrent":batch.len(),"upstreams":batch}}));
+            let slot = observed_group.map(|g| format!("g{g}b{}", i + 1));
+            crate::upstream_stats::append(
+                plugins,
+                json!({"tag":format!("{id}_tls"),"type":"forward",
+                "args":{"concurrent":batch.len(),"upstreams":batch}}),
+                slot.as_deref(),
+            );
             let mut steps = vec![json!({"exec":format!("${id}_tls")})];
             if i + 1 == count {
                 plugins.push(json!({"tag":tag,"type":"sequence","args":steps}));

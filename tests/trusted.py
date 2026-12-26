@@ -58,7 +58,7 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         data["records"] = dict(hosts=["private.home.arpa 192.0.2.82"])
     if resolution:
         data["resolution"] = resolution
-        if resolution.get("cache_log"):
+        if resolution.get("cache_log") or resolution.get("upstream_log"):
             data["query_log"] = True
     endpoint = f"{HOST}:{relay.addr[1]}"
     data["remote_path"] = "direct" if proxied else {"socks5": endpoint}
@@ -99,7 +99,7 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         subprocess.run([CLI, "render", policy, config, *flags], input=status, check=True)
         subprocess.run([CLI, "check", policy, config, *flags], input=status,
                        check=True, stdout=subprocess.DEVNULL)
-        forwards = {p["tag"]: p["args"] for p in json.loads(config.read_text())["plugins"]
+        forwards = {p["tag"].removesuffix("_wire"): p["args"] for p in json.loads(config.read_text())["plugins"]
                     if p["type"] == "forward"}
         assert {k for k in forwards if not k.startswith("group_")} == {"local_tls", "remote_tls"}
         for tag, server in [("local", local), ("remote", remote)]:
@@ -117,7 +117,7 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
     env = dict(SSL_CERT_FILE=str(trusted), SSL_CERT_DIR=str(empty), HOME=str(folder),
                TMPDIR=str(folder), PATH=os.defpath)
     with (folder / "core.log").open("wb") as log:
-        if resolution and resolution.get("cache_log"):
+        if resolution and (resolution.get("cache_log") or resolution.get("upstream_log")):
             flags=("--web-log", folder / "core.log", *flags)
         with running(core, policy, config, env, log, flags, status) as proc:
             ready(proc, port)
@@ -181,7 +181,7 @@ def policy_checks(folder, core, trusted, contexts, transport):
     # replace the forward plugins, and the core sees only its test CA bundle.
     opts = dict(gray_domains=["gray.example"], local_ips=["192.0.2.0/24"],
                 deny_ips=["203.0.113.0/24"], cache_entries=128,
-                ddns_domains=["dynamic.example"], ddns_ttl=7, cache_log=True)
+                ddns_domains=["dynamic.example"], ddns_ttl=7, cache_log=True, upstream_log=True)
     with Upstream(contexts[0], transport, "192.0.2.17") as local, \
             Upstream(contexts[1], transport, "198.51.100.29") as remote, \
             Relay(remote.addr) as relay:
@@ -222,6 +222,13 @@ def policy_checks(folder, core, trusted, contexts, transport):
             check_pair(port, "lost.local.example")
             check_pair(port, "lost.gray.example")
             lookup("healthy.remote.example", remote.ip)
+            report = json.loads(subprocess.check_output([CLI,"metrics",session]))["upstreams"]
+            rows = {r["id"].split("-")[0]:r for r in report["rows"]}
+            assert rows["local"]["attempts"] == 8 and rows["local"]["errors"] == 4, rows
+            assert rows["remote"]["attempts"] == rows["remote"]["success"] == 4, rows
+            assert rows["remote"]["id"] == predicted["lookup"]["upstreams"][0]["observation"]
+            assert report["incomplete"] == 0 and all(r["mean_us"] > 0 for r in rows.values())
+            print("PASS observed", transport, "4/8 local, 4/4 proxy, no duplicate on cache hit",flush=True)
 
     check_connections(local, remote, relay, True)
     assert [name for _, name, _ in local.requests] == [
@@ -529,7 +536,7 @@ def group_checks(core, trusted, root, contexts):
             # The relay will refuse the first destination. Neither may be dialed directly.
             dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))) ]
         settings = dict(cache_entries=100, deny_ips=imported("ip_set", "203.0.113.9\n"),
-                        ddns_domains=["dyn.group.test"], ddns_ttl=4)
+                        ddns_domains=["dyn.group.test"], ddns_ttl=4, upstream_log=True)
         with start(Path(tmp), core, trusted, first, remote, relay, True,
                    "resolver.test", settings, ordered=ordered, groups=groups) as port:
             def check(name, server, tcp=False):
@@ -590,6 +597,14 @@ def group_checks(core, trusted, root, contexts):
             check("fail.group.test", third)
             third.stop()
             check("dead.group.test", None, True)
+            session = Path(tmp) / "policy.web" / "session.json"
+            stats = json.loads(subprocess.check_output([CLI,"metrics",session]))["upstreams"]
+            rows = {r["id"].split("-")[0]:r for r in stats["rows"]}
+            assert rows["g1b1"]["nxdomain"] == 1 and rows["g1b1"]["servfail"] == 2, rows
+            assert rows["g1b1"]["refused"] == 1 and rows["g1b3"]["errors"] >= 1, rows
+            assert rows["g2b1"]["width"] == 2 and rows["g2b1"]["attempts"] == 1, rows
+            assert "g2b2" not in rows and rows["g3b1"]["errors"] >= 1, rows
+            print("PASS per-batch observations, RCODEs and SOCKS5 faults",flush=True)
         print(f"PASS groups: priority, batches, delayed {elapsed:.3f}s, SOCKS5 isolation, cache, DDNS, RCODE and outages", flush=True)
 
 

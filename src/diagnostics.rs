@@ -37,6 +37,8 @@ impl Language {
                 "请指定 en、zh-Hant 或 zh-Hans",
             ),
             "cache" => ("快取持久化失敗", "缓存持久化失败"),
+            "upstream_log requires query_log" => ("記錄上游轉送需先啟用查詢摘要","记录上游转发需要先启用查询摘要"),
+            "log window exceeds 512 KiB" => ("日誌超過 512 KiB","日志超过 512 KiB"),
             "cache_log requires query_log and cache_entries > 0" => ("請先啟用查詢摘要，並設定正數的快取筆數","请先启用查询摘要，并设置正数的缓存条数"),
             "--cold-start requires --cache-dir" => ("--cold-start 需要 --cache-dir","--cold-start 需要 --cache-dir"),
             "invalid change manifest or directory" => ("候選與回退檔目錄或清單無效","候选与回退文件目录或清单无效"),

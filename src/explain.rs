@@ -53,7 +53,9 @@ fn matches_name(p: &Plugins, name: &str, expr: &str) -> Option<bool> {
 
 fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
     let key = format!("{route}_tls");
-    let servers = p.get(key.as_str())?["upstreams"].as_array()?;
+    let call = p.get(key.as_str())?;
+    let wire = p.get(format!("{key}_wire").as_str());
+    let servers = wire.unwrap_or(call)["upstreams"].as_array()?;
     let describe = |server: &Value| -> Option<Value> {
         let transport = match server["addr"].as_str()?.split_once(':')?.0 {
             "tls" => "dot",
@@ -69,6 +71,11 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
         Some(json!({"transport":transport,"path":path}))
     };
     let mut step = json!({"route":route, "when":when});
+    if wire.is_some() {
+        step["observation"] = json!(call[1]["exec"]
+            .as_str()?
+            .strip_prefix("query_summary kbox_end_")?);
+    }
     if servers.len() == 1 {
         step.as_object_mut()?
             .extend(describe(&servers[0])?.as_object()?.clone());

@@ -446,6 +446,22 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。Web 以查詢 ID、類型和結果合併同一核心的標記，將轉址後的命中計入原始名稱，顯示最近查詢、封鎖數、錯誤數和常見封鎖網域。這是有限視窗的近似統計，切檔、截斷或混用多個進程可能漏算。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
 3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意記錄重寫、上游 CNAME 過濾、清單訂閱更新、每客戶端政策、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
 
+### 上游轉送統計
+
+在「查詢紀錄」開啟查詢摘要及「記錄上游轉送」，對應 `"query_log": true` 與 `"resolution": {"upstream_log": true}`。預設關閉，儲存草稿不影響運行中的 DNS。另行使用新設定啟動後，每次實際轉送多寫兩行摘要，可能含客戶端 IP 和轉址後的網域。請使用單一核心的私有日誌並限制保留時間。沒有額外查詢、常駐探測或核心管理 HTTP。
+
+用 `--web-log` 指定日誌後，在 Web 手動重新整理，或讀取 `metrics` 的 `upstreams` 欄位。也可將單一日誌末端交給同版本的 CLI 離線分析。
+
+```sh
+kokorobox-dns metrics runtime/policy.web/session.json
+tail -c 524288 /path/to/private.log | kokorobox-dns upstream-stats
+```
+
+- `local`、`remote`、`g2b1` 分別代表本地、境外、第 2 個具名群組第 1 批。後接批次寬度及轉送設定的短摘要。用運行政策試算的 `observation` 核對代號，避免混用不同端點或代理設定。摘要僅供識別。
+- 每次呼叫 [forward](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L222-L300) 算一次。寬度 1 可歸屬單一節點。並行時只量整批，無法判定勝出者、各成員的成功率或延遲。備援、灰名單重查分開計算，快取命中不增加轉送次數。
+- `success_pct` 為 NOERROR（含空答案）與 NXDOMAIN 佔完整樣本的百分比。另列 SERVFAIL、REFUSED、其他回覆碼及核心轉送錯誤。後續 IP 拒絕和最終客戶端結果可能不同。成功不表示答案可信。
+- 使用 [query_summary](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/query_summary/query_summary.go) 在轉送前後配對查詢編號、名稱、類型和批次。以兩次累計耗時差計算平均與最近秩 P95（微秒），包含失敗與記錄開銷，不含先前批次等待。最多取末端 512 KiB 內最近 500 次完整轉送，與 500 筆查詢分開計算。`incomplete` 標示未配對或無效樣本，`window_full` 表示可能截斷。切檔、跨程序、缺行及日誌格式變更可能影響結果。
+
 ### 觀察快取命中
 
 開發版可在「解析策略」設定正數的快取筆數，並在「查詢紀錄」同時開啟「政策中啟用查詢摘要」與「記錄快取分支」。對應的 JSON 為 `"query_log": true` 及 `"resolution": {"cache_entries": 128, "cache_log": true}`。預設不增加標記。儲存後仍須另行使用新的設定配對啟動。每次經過快取分支會多寫一筆摘要，可能含轉址後的名稱及客戶端資料。

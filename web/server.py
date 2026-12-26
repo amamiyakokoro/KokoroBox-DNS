@@ -27,7 +27,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
     "records": {"hosts": [], "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
-    "resolution": {"cache_entries": 0, "cache_log": None, "ddns_ttl": None, "ddns_domains": [],
+    "resolution": {"cache_entries": 0, "cache_log": None, "upstream_log": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
                    "fallback_require_all": None},
@@ -146,7 +146,7 @@ def projection(policy, network=False):
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
         view[group] = {k: values.get(k, default) for k, default in defaults.items()}
-    for key in ("fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log"):
+    for key in ("fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
         if view["resolution"][key] is None:
             del view["resolution"][key]
     # Keep pre-existing fingerprints stable when automatic PTR is disabled.
@@ -247,9 +247,11 @@ class Editor:
         if action in ("/api/logs", "/api/metrics"):
             if not self.log:
                 raise ValueError("未指定日誌檔案")
-            summary = summarize(read_file(self.log, tail=True))
+            raw = read_file(self.log, tail=True)
+            summary = summarize(raw)
+            summary["upstreams"] = json.loads(self.render("upstream-stats", content=raw))
             if action == "/api/metrics":
-                return {k:summary[k] for k in ("total","blocked","failed","cache")}
+                return {k:summary[k] for k in ("total","blocked","failed","cache","upstreams")}
             return summary
         with self.lock:
             if action == "/api/state":
@@ -294,7 +296,7 @@ class Editor:
                     candidate[group].pop("doh_path", None)
                 if group == "resolution":
                     for key in ("ddns_ttl", "cache_entries", "fallback_threshold_ms",
-                                "fallback_always_standby", "fallback_require_all", "cache_log"):
+                                "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)
             check_form(candidate)

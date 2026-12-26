@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 pub struct Resolution {
     cache_entries: u32,
     cache_log: bool,
+    pub upstream_log: bool,
     fallback_threshold_ms: Option<u16>,
     fallback_always_standby: Option<bool>,
     fallback_require_all: bool,
@@ -45,6 +46,9 @@ impl Resolution {
             .is_some_and(|ms| !(1..=5000).contains(&ms))
         {
             return Err("fallback_threshold_ms must be in 1..5000".into());
+        }
+        if self.upstream_log && !query_log {
+            return Err("upstream_log requires query_log".into());
         }
         if self.cache_log && (!query_log || self.cache_entries == 0) {
             return Err("cache_log requires query_log and cache_entries > 0".into());

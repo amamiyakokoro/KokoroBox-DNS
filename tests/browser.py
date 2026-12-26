@@ -222,7 +222,9 @@ def check_languages(tab, editor, tmp):
         tab.click("#refresh")
         tab.wait("!!document.getElementById('rows').children.length")
         assert stats in tab.text("stats")
+        assert all(s in tab.text("forward_rows") for s in ("local-1-", "100%", "3.00 ms"))
         tab.click("#logout")
+        assert not tab.text("forward_rows") and not tab.text("forward_info")
         assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"
                       " && !document.getElementById('rules').value && !document.getElementById('after').textContent")
     assert editor.revision == 0 and not list(editor.workspace.glob("draft-*"))
@@ -639,6 +641,12 @@ def exercise(tab, tmp):
     log = tmp / "example.log"
     log.write_bytes(b'2026-01-01T01:02:03\tINFO\tdispatch.r0\tkbox_query\t'
                     b'{"uqid":1,"qname":"query.private.example","qtype":1,"rcode":3}\n')
+    with log.open("ab") as stream:
+        for phase, elapsed in [("begin","1ms"),("end","4ms")]:
+            row = dict(uqid=7,qname="example.test.",qtype=1,elapsed=elapsed)
+            if phase == "end":
+                row["rcode"] = 0
+            stream.write((f"T\tINFO\tseq\tkbox_{phase}_local-1-0123456789abcdef\t"+json.dumps(row)+"\n").encode())
     editor = Editor(policy, BIN, tmp / "drafts", log)
     server, peer = Server(editor), Server(None)
     server.RequestHandlerClass, peer.RequestHandlerClass = Observed, Peer
@@ -660,6 +668,7 @@ def exercise(tab, tmp):
     root = tmp / "native"
     root.mkdir(mode=0o700)
     native = Fixture(root)
+    native.log.write_bytes(log.read_bytes())
     peer = Server(None)
     peer.RequestHandlerClass, peer.events = Peer, []
     with native.running("--web-log", native.log), serving(peer) as peer_url:
@@ -700,6 +709,7 @@ def exercise(tab, tmp):
         tab.click("[data-view=history]")
         tab.click("#querylog")
         tab.click("#cache_log")
+        tab.click("#upstream_log")
         tab.click("[data-view=resolution]")
         tab.fill("cache_entries","256")
         tab.click("[data-view=routing]")
@@ -707,7 +717,7 @@ def exercise(tab, tmp):
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
         route = tab.text("test_result")
-        for value in ("將記錄快取判定", "計時回退", "第 6 行", "250 ms", "本地失敗或超過門檻", "SOCKS5", "DoH", "DoT"):
+        for value in ("將記錄快取判定", "轉送統計 remote-2-", "計時回退", "第 6 行", "250 ms", "本地失敗或超過門檻", "SOCKS5", "DoH", "DoT"):
             assert value in route, route
         assert "stream.example" not in route and "group/two" not in route
         assert native.revision == 1

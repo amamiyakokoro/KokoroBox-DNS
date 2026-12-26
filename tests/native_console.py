@@ -261,6 +261,39 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.request("/api/query",{**req,**field})[0],400)
             self.assertEqual(f.request("/api/query",req,Origin="http://example.org")[0],403)
 
+    def test_forward_window_matches_cli_and_does_not_export_log_values(self):
+        f = self.f
+        label = "local-1-0123456789abcdef"
+        def event(start, t, label=label, **extra):
+            kind = "begin" if start else "end"
+            msg = dict(uqid=3,qtype=1,qname="private.test.",elapsed=t,**extra)
+            return ("T\tINFO\tseq\tkbox_"+kind+"_"+label+"\t"+json.dumps(msg)+"\n").encode()
+        first = event(True,"500µs")
+        last = event(False,"2.5ms",rcode=0)
+        other = "g1b2-2-0011223344556677"
+        raw = (first + event(True,"0s",other) + last + event(False,"1.2s",other,rcode=3)
+               + first + event(False,"800µs",error="private.test refused",rcode=0)
+               + first + event(False,"5ms",rcode=2) + first + event(False,"1ms",rcode=5)
+               + last + first + first + last + first + event(False,"1ns",rcode=0)
+               + event(True,"1s","bad.private.test") + event(False,"2s","bad.private.test",rcode=0))
+        def offline(data):
+            return json.loads(subprocess.check_output([f.cli,"upstream-stats"],input=data))
+        stats = offline(raw)
+        self.assertEqual(stats["incomplete"],3)
+        batch, single = stats["rows"]
+        self.assertEqual((batch["width"],batch["nxdomain"],batch["success_pct"],batch["mean_us"]),(2,1,100,1200000))
+        self.assertEqual((single["attempts"],single["failed"],single["success_pct"],single["p95_us"]),(4,3,25,4500))
+        self.assertEqual([single[k] for k in ("errors","refused","servfail")],[1,1,1])
+        self.assertNotIn("private",json.dumps(stats))
+        self.assertEqual(offline((first+last)*501)["rows"][0]["attempts"],500)
+        self.assertTrue(offline(b" "*(512*1024))["window_full"])
+        self.assertNotEqual(subprocess.run([f.cli,"upstream-stats"],input=b" "*(512*1024+1),capture_output=True).returncode,0)
+        f.log.write_bytes(raw)
+        with f.running("--web-log",f.log):
+            self.assertEqual(stats,f.api("metrics")["upstreams"])
+            self.assertEqual(stats,f.api("logs")["upstreams"])
+            self.assertEqual(0,f.api("metrics")["total"])
+
     def test_cache_stats_exclude_query_details_and_unpaired_markers(self):
         f = self.f
         entry = f.log.read_bytes()
@@ -598,13 +631,13 @@ class Native(unittest.TestCase):
                 {"upstream_groups":[],"default":"remote","ordered_rules":[]},
                 {"filter":{"enabled": True,"rules":["private.test","! 備註","private.test",""]},
                  "records":{"hosts":["nas.home.arpa 192.0.2.4"],"ptr_from_hosts":True},
-                 "query_log":True,"resolution":{"cache_entries":100,"cache_log":True}},
+                 "query_log":True,"resolution":{"cache_entries":100,"cache_log":True,"upstream_log":True}},
                 {"local":{"doh_path":"/profile/resolver"},"ordered_rules":["gray keyword:cdn","fallback domain:cn"],
                  "resolution":{"fallback_threshold_ms":250,"fallback_always_standby":False,
                                "fallback_require_all":True,"local_ips":["192.0.2.0/24"]}},
                 {"listen_port":21553,"local":{"transport":"dot","port":8853,"doh_path":None},
                  "remote":{"dial_ip":"192.0.2.123","server_name":"alt.example"},
-                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None,"cache_log":None,"fallback_threshold_ms":None,
+                 "records":{"ptr_from_hosts":False},"resolution":{"cache_entries":None,"cache_log":None,"upstream_log":None,"fallback_threshold_ms":None,
                  "fallback_always_standby":None,"fallback_require_all":None},
                  "filter":{"enabled":True,"rules":["! 備註","private.test"]}},
             ]):

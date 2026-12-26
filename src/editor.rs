@@ -234,6 +234,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 "resolution" => &[
                     "cache_entries",
                     "cache_log",
+                    "upstream_log",
                     "ddns_ttl",
                     "ddns_domains",
                     "deny_ips",
@@ -475,7 +476,7 @@ impl Editor {
                 let summary = logs(self.log.as_deref().ok_or("未指定日誌檔案")?)
                     .map_err(|_| LOG_UNAVAILABLE.to_string())?;
                 return Ok(
-                    json!({"total":summary["total"],"failed":summary["failed"],"blocked":summary["blocked"],"cache":summary["cache"]}),
+                    json!({"total":summary["total"],"failed":summary["failed"],"blocked":summary["blocked"],"cache":summary["cache"],"upstreams":summary["upstreams"]}),
                 );
             }
             if action == "/api/logs" {
@@ -528,6 +529,7 @@ impl Editor {
                                 "ddns_ttl"
                                     | "cache_entries"
                                     | "cache_log"
+                                    | "upstream_log"
                                     | "fallback_threshold_ms"
                                     | "fallback_always_standby"
                                     | "fallback_require_all"
@@ -764,6 +766,6 @@ fn logs(path: &Path) -> Result<Value, String> {
         cache[mark] = json!(cache[mark].as_u64().unwrap() + 1);
     }
     Ok(
-        json!({"total":rows.len(),"cache":cache,"blocked":blocked,"failed":failed,"top":top,"rows":rows}),
+        json!({"total":rows.len(),"cache":cache,"blocked":blocked,"failed":failed,"top":top,"rows":rows,"upstreams":crate::upstream_stats::summarize(&raw)}),
     )
 }

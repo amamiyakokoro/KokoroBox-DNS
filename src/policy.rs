@@ -390,16 +390,26 @@ impl Policy {
             &self.resolution.gray_domains,
             &self.records.private_domains,
         )?;
-        let mut plugins = vec![
+        let mut plugins = Vec::new();
+        let observe = self.resolution.upstream_log;
+        crate::upstream_stats::append(
+            &mut plugins,
             self.local
                 .plugin(self.local_secondary.as_ref(), "local_tls", listen, None)?,
+            observe.then_some("local"),
+        );
+        crate::upstream_stats::append(
+            &mut plugins,
             self.remote
                 .plugin(self.remote_secondary.as_ref(), "remote_tls", listen, proxy)?,
+            observe.then_some("remote"),
+        );
+        plugins.extend([
             // RFC 6761 §6.3: localhost and its children never leave the host.
             json!({"tag":"loopback_hosts","type":"hosts",
                 "args":{"entries":["domain:localhost 127.0.0.1 ::1"]}}),
             json!({"tag":"loopback_route","type":"sequence","args":[{"exec":"$loopback_hosts"}]}),
-        ];
+        ]);
         // goto replaces the current chain. Even an empty answer cannot fall
         // through into the next route or a different trust boundary.
         let mut rules = Vec::new();
@@ -450,7 +460,13 @@ impl Policy {
         }
         for (i, group) in self.upstream_groups.iter().enumerate() {
             group
-                .append(&mut plugins, listen, proxy, self.resolution.has_deny_ips())
+                .append(
+                    &mut plugins,
+                    listen,
+                    proxy,
+                    self.resolution.has_deny_ips(),
+                    observe.then_some(i + 1),
+                )
                 .map_err(|e| format!("upstream_groups[{i}]: {e}"))?;
             self.resolution
                 .route(&format!("group_{}", group.name), &mut plugins);

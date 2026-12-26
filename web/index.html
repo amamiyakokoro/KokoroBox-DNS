@@ -381,10 +381,17 @@
     <label class="switch">政策中啟用查詢摘要<input autocomplete="off" type="checkbox" role="switch" id="querylog"></label>
     <label class="switch">記錄快取分支<input autocomplete="off" type="checkbox" role="switch" id="cache_log"></label>
     <p>需啟用查詢摘要並設定快取筆數。每次經過快取的查詢會多記一行，可能含轉址後的名稱。</p>
+    <label class="switch">記錄上游轉送<input autocomplete="off" type="checkbox" role="switch" id="upstream_log"></label>
+    <p>需啟用查詢摘要。每次轉送多記兩行，可能含網域及客戶端 IP。並行轉送只統計整批結果。</p>
     <p>核心輸出可能含客戶端 IP 與網域。此處只在手動讀取時顯示指定日誌末端最多 500 筆，不顯示 IP。</p>
     <p id="hint"></p>
     <div id="report" hidden>
       <div id="stats"></div><p id="top"></p>
+      <div id="forwards" hidden>
+        <h2>上游轉送</h2><p id="forward_info"></p>
+        <div class="table"><table><thead><tr><th>ID</th><th>上游轉送</th><th>次數</th><th>成功率</th><th>平均耗時</th><th>P95</th><th>失敗</th><th>SERVFAIL</th><th>REFUSED</th><th>轉送錯誤</th><th>其他回覆碼</th></tr></thead>
+          <tbody id="forward_rows"></tbody></table></div>
+      </div>
       <input autocomplete="off" id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋網域">
       <div class="table"><table><thead><tr><th>時間</th><th>網域</th><th>類型</th><th>結果</th><th>快取</th></tr></thead>
         <tbody id="rows"></tbody></table></div>

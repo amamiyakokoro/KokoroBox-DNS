@@ -16,6 +16,7 @@ mod query;
 mod records;
 mod resolution;
 mod sets;
+mod upstream_stats;
 
 use diagnostics::Language;
 use policy::{Policy, RemotePath};
@@ -36,6 +37,7 @@ kokorobox-dns check-change DIR [NAME QTYPE]
 kokorobox-dns plan SESSION.json
 kokorobox-dns prepare SESSION.json REVISION
 kokorobox-dns metrics SESSION.json
+kokorobox-dns upstream-stats < LOG_WINDOW
 kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns explain POLICY.json NAME QTYPE
@@ -51,7 +53,7 @@ fn help(lang: Language) -> String {
 cache-next controls the next snapshot on shutdown. --cold-start skips restore on this run.
 check-change verifies both pairs offline and optionally predicts the same query on each.
 plan compares startup and saved policy. prepare writes candidate and rollback files without applying them.
-metrics aggregates recent queries and cache decisions from --web-log.
+metrics summarizes queries, cache and forwards from --web-log. upstream-stats reads up to 512 KiB on stdin.
 query sends one real lookup to the managed DNS listener. It may contact upstreams.
 status shows the managed child and saved draft, or predicts a route using the startup policy.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
@@ -71,7 +73,7 @@ Use the same override when rendering, checking and running."
 cache-next 指定停止時是否保留快照。--cold-start 讓本次啟動略過舊快照。
 check-change 離線核對兩組檔案，可同時試算兩份政策的分流。
 plan 比較啟動政策與已儲存草稿。prepare 只產生候選和回退檔，不套用。
-metrics 彙整 --web-log 中的近期查詢與快取分支。
+metrics 彙整 --web-log 中的查詢、快取與轉送。upstream-stats 從標準輸入讀取最多 512 KiB。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
 status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
 doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
@@ -90,7 +92,7 @@ on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
 cache-next 指定停止时是否保留快照。--cold-start 让本次启动跳过旧快照。
 check-change 离线核对两组文件，可同时试算两份策略的分流。
 plan 比较启动策略与已保存草稿。prepare 只生成候选和回退文件，不应用。
-metrics 汇总 --web-log 中的近期查询与缓存分支。
+metrics 汇总 --web-log 中的查询、缓存和转发。upstream-stats 从标准输入读取最多 512 KiB。
 query 对受管 DNS 执行一次实际查询，可能连接上游。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
@@ -225,6 +227,18 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
                 .parse::<u64>()
                 .map_err(|_| "invalid draft revision")?;
             management::print(file, "prepare", serde_json::json!({"revision":revision}))?
+        }
+        [cmd] if cmd == "upstream-stats" => {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(upstream_stats::LIMIT as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() > upstream_stats::LIMIT {
+                return Err("log window exceeds 512 KiB".into());
+            }
+            println!("{}", upstream_stats::summarize(&bytes));
         }
         [cmd, file] if cmd == "metrics" => {
             management::print(file, "metrics", serde_json::json!({}))?
