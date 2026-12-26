@@ -607,6 +607,7 @@ def live_lookup(tab, root):
             assert "DoQ 埠" in tab.text("change_result")
             tab.click("#prepare")
             tab.wait("document.getElementById('change_result').textContent.includes('change-')")
+            assert "已重讀核對" in tab.text("change_result")
             assert len(list(fixture.workspace.glob("change-*/manifest.json")))==1
             tab.click("#skip_snapshot")
             tab.wait("document.getElementById('cache_state').textContent.includes('不儲存快照')")

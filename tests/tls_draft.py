@@ -91,7 +91,8 @@ def exercise(root, core, openssl):
             ready(proc,port)
             assert api(session,"state")["settings"]["client_tls"] == dict(dot_port=old)
             patch = {k:v for k,v in target.items() if k.endswith("_port")}
-            draft = api(session,"save",revision=0,settings=dict(client_tls=patch))
+            draft = api(session,"save",revision=0,settings=dict(client_tls=patch,
+                        records=dict(hosts=["probe.remote.example 192.0.2.77","extra.home.arpa 192.0.2.45"])))
             assert api(session,"status")["active"]["dot_port"] == old
             assert tls_request(ctx,old,"dot",request).endswith(address)
             plan = api(session,"plan")
@@ -103,11 +104,15 @@ def exercise(root, core, openssl):
             assert (folder/"mosdns.json").read_bytes()==(workspace/draft["folder"]/"mosdns.json").read_bytes()
             assert tls_request(ctx,old,"dot",request).endswith(address)
     assert json.loads(policy.read_text()) == source
+    check = json.loads(subprocess.check_output([CLI,"check-change",folder.parent,"extra.home.arpa","A"]))
+    assert check["candidate"]["prediction"]["route"]=="static"
+    assert check["rollback"]["prediction"]["route"]=="refused"
     policy, config = folder/"policy.json", folder/"mosdns.json"
     assert json.loads(policy.read_text())["client_tls"] == target
     subprocess.run([CLI,"check",policy,config],check=True)
     with running(core, policy, config, env, subprocess.DEVNULL) as proc:
         ready(proc,port)
+        assert answers(port,False,"extra.home.arpa")[0][2] == socket.inet_aton("192.0.2.45")
         for protocol in ("dot","POST","GET"):
             endpoint = target["dot_port" if protocol=="dot" else "doh_port"]
             assert tls_request(ctx,endpoint,protocol,request).endswith(address)
@@ -139,6 +144,7 @@ def exercise(root, core, openssl):
     with running(core,policy,config,env,subprocess.DEVNULL) as proc:
         ready(proc,port)
         assert tls_request(ctx,old,"dot",request).endswith(address)
+        assert not answers(port,True,"extra.home.arpa",rcode=5)
         active=api(policy.with_suffix(".web")/"session.json","status")["active"]
         assert active["config_sha256"]==plan["active_sha256"] and active["doh_port"] is None
     print("PASS packaged startup -> candidate -> rollback on disposable instances")

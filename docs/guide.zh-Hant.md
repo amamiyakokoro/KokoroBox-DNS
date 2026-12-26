@@ -241,7 +241,20 @@ kokorobox-dns prepare "$session" 3
 - `plan` 唯讀列出差異欄位、清單變動筆數及摘要。清單內容相同但順序改變會顯示新增與移除均為零。編譯結果相同時 `pending` 為 false，不會產生變更目錄。
 - `prepare` 拒絕過時版本，重新編譯記憶體中的兩份政策，核對啟動與已儲存的設定摘要。成功才在工作階段目錄新增 `change-*/`。其中 `candidate/` 是最後儲存的草稿，`rollback/` 是實例啟動時的有效政策，含啟動時的代理覆寫。兩份各有 `policy.json` 和 `mosdns.json`。不從舊草稿重新讀取，不更改版本或原檔。
 - `manifest.json` 包含版本及各檔原始位元組的 SHA-256。摘要用於比對，無法驗證來源。請保護整個目錄，檔案可能含內部網域、代理位址和憑證路徑。沒有複製金鑰、憑證、核心、快取或服務參數。
-- 另以 `check POLICY.json CONFIG.json` 核對兩份配對。若為同一埠，只能在隔離環境依序驗收。準備動作不啟動、重載、套用或切換服務。尚無自動回退，憑證、上游或代理改變也不會隨設定回復。
+- 匯出前會重讀兩組檔案核對。若為同一埠，只能在隔離環境依序驗收。準備動作不啟動、重載、套用或切換服務。尚無自動回退，憑證、上游或代理改變也不會隨設定回復。
+
+### 核對變更目錄
+
+即使原本的 `run` 已結束，仍可用當時的工具離線重驗。下列路徑請換成 `prepare` 回傳的目錄。
+
+```sh
+kokorobox-dns check-change runtime/policy.web/change-EXAMPLE
+kokorobox-dns check-change runtime/policy.web/change-EXAMPLE www.example.org AAAA
+```
+
+工具檢查兩份政策與兩份核心設定的原始檔 SHA-256，重新編譯並逐位元組比對設定，也會檢查引用的 TLS 檔案是否符合檔案條件。缺檔、檔案為符號連結、摘要不符或重新編譯結果不符都會失敗。僅用於自己的可信變更目錄，若有人連同清單一起替換檔案，內部一致不能證明真偽。
+
+加上名稱與記錄類型時，JSON 的 `candidate.prediction` 與 `rollback.prediction` 分別列出同一查詢的預測路徑。不透過網路查詢，不確認實際回覆或快取狀態，也不會切換服務。Web 匯出採用相同的重讀驗證，沒有提供任意路徑讀取功能。
 
 ### 實際 DNS 查詢
 
@@ -327,6 +340,8 @@ bin=./target/debug/kokorobox-dns
 ### 即時清除快取的限制
 
 **尚未支援即時清除。** MosDNS v5.3.4 [快取外掛](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/cache/cache.go#L299-L318)提供 `GET /plugins/<tag>/flush`，同時註冊匯出和匯入。該動作只清一個外掛實例，無法原子清除所有路由或防止進行中的請求重新填入。它使用[共用 HTTP 服務](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/mosdns.go#L60-L80)及[管理路由](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/coremain/mosdns.go#L153-L180)，沒有只限監督程序使用的認證或私有通道。只綁回環仍可從其他本機程序直接存取，KokoroBox 的管理金鑰不能保護另一個 HTTP 服務。因此產生的設定不啟用核心 API，也沒有即時清除按鈕。冷啟動和略過快照都不會改變運行中的快取。
+
+在 Rocky 8.10 的一次性無外網命名空間中，單獨啟動 v5.3.4 測試核心並明確開啟其 HTTP 服務。只放入合成 localhost 記錄，無金鑰的清除請求讓快取筆數從 1 變成 0，下一次查詢又回到 1。此驗證僅限獨立測試核心，未接觸正式執行個體。
 
 ### 開發版的快取持久化
 

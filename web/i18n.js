@@ -6,7 +6,7 @@ const messages = new Map([
   ["先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。",["Compare the startup policy with the last saved version. Exporting both pairs leaves DNS running and excludes unsaved edits.","先核对启动策略与最后保存的版本。另存候选与回退文件不会重载 DNS，也不包含尚未保存的编辑。"]],
   ["比較已儲存的變更",["Compare saved changes","比较已保存的变更"]],
   ["另存候選與回退檔",["Export candidate and rollback","另存候选与回退文件"]],
-  ["已另存至 {0}，未套用。",["Exported to {0}. No changes applied.","已另存至 {0}，未应用。"]],
+  ["已重讀核對，另存至 {0}，未套用。",["Files read back and verified in {0}. No changes applied.","已重新读取并核对，另存至 {0}，未应用。"]],
   ["無法建立候選和回退檔，請檢查憑證及目錄",["Cannot export both pairs. Check certificates and directory permissions.","无法建立候选和回退文件，请检查证书及目录"]],
   ["DoQ 上游使用 UDP，僅支援直連。啟用 SOCKS5 的路徑請使用 DoT 或 DoH。",["DoQ upstreams require direct UDP. Use DoT or DoH for routes with SOCKS5.","DoQ 上游使用 UDP，仅支持直连。启用 SOCKS5 的路径请使用 DoT 或 DoH。"]],
   ["本地加密入口",["Encrypted client listeners","本地加密入口"]],

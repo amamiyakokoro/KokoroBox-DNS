@@ -185,6 +185,50 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("status")["active"]["pid"],f.pid)
             self.assertEqual(f.api("plan"),plan)
 
+    def test_offline_change_validation_and_predictions(self):
+        import hashlib
+        f=self.f
+        with f.running():
+            f.api("save",dict(revision=0,settings=dict(ordered_rules=["local domain:private.test"])))
+            folder=f.workspace/f.api("prepare",dict(revision=1))["folder"]
+        # This works after the supervisor has exited, without a session or any DNS.
+        cmd=[f.cli,"check-change",folder]
+        self.assertTrue(json.loads(subprocess.check_output(cmd))["verified"])
+        result=json.loads(subprocess.check_output([*cmd,"news.private.test","AAAA"]))
+        self.assertEqual(result["rollback"]["prediction"]["route"],"remote")
+        self.assertEqual(result["candidate"]["prediction"]["route"],"local")
+        self.assertNotIn("private.test",json.dumps(result))
+        def reject():
+            result=subprocess.run(cmd,capture_output=True,timeout=5)
+            self.assertNotEqual(result.returncode,0)
+            self.assertFalse(result.stdout)
+            self.assertNotIn(b"private.test",result.stderr)
+        manifest=folder/"manifest.json"
+        original=manifest.read_bytes()
+        for role in ("candidate","rollback"):
+            for name in ("policy.json","mosdns.json"):
+                file=folder/role/name
+                good=file.read_bytes()
+                file.write_bytes(good+b" ")
+                reject()
+                file.write_bytes(good)
+        # A self-consistent digest for a mismatched config still fails recompilation.
+        config=folder/"candidate"/"mosdns.json"
+        good=config.read_bytes()
+        config.write_bytes((folder/"rollback"/"mosdns.json").read_bytes()+b" ")
+        changed=json.loads(original)
+        changed["candidate"]["config_sha256"]=hashlib.sha256(config.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(changed))
+        reject()
+        config.write_bytes(good)
+        manifest.write_bytes(original.replace(b'"format": 1',b'"format": 2'))
+        reject()
+        manifest.write_bytes(original)
+        moved=folder/"ignored"
+        config.rename(moved)
+        config.symlink_to(moved)
+        reject()
+
     def test_prepare_revalidates_certificates_without_partial_output(self):
         f=self.f
         policy=json.loads(f.source.read_bytes())

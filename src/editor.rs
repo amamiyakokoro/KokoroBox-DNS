@@ -630,7 +630,10 @@ impl Editor {
                 });
             }
             let bytes = serde_json::to_vec_pretty(&manifest)?;
-            private_file(&stage.join("manifest.json"), &bytes)
+            private_file(&stage.join("manifest.json"), &bytes)?;
+            crate::change::verify(stage, Some(&bytes), None)
+                .map_err(|_| std::io::ErrorKind::InvalidData)?;
+            Ok(())
         })
     }
 

@@ -39,6 +39,8 @@ impl Language {
             "cache" => ("快取持久化失敗", "缓存持久化失败"),
             "cache_log requires query_log and cache_entries > 0" => ("請先啟用查詢摘要，並設定正數的快取筆數","请先启用查询摘要，并设置正数的缓存条数"),
             "--cold-start requires --cache-dir" => ("--cold-start 需要 --cache-dir","--cold-start 需要 --cache-dir"),
+            "invalid change manifest or directory" => ("候選與回退檔目錄或清單無效","候选与回退文件目录或清单无效"),
+            "change files differ from manifest or policy" => ("候選或回退檔與摘要或政策不符，請檢查檔案及憑證","候选或回退文件与摘要或策略不符，请检查文件及证书"),
             "invalid draft revision" => ("草稿版本號無效","草稿版本号无效"),
             "no pending config" => ("草稿與啟動設定相同。","草稿与启动配置相同。"),
             "cannot prepare pair" => ("無法建立候選和回退檔，請檢查憑證及目錄","无法建立候选和回退文件，请检查证书及目录"),

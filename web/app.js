@@ -742,7 +742,7 @@ for (const action of ["plan","prepare"]) {
         t("草稿 {0}", result.revision) + " · " + (changes.join(t("、")) || t("沒有差異")),
         "rollback · " + result.active_sha256,
         "candidate · " + result.saved_sha256,
-        result.folder ? t("已另存至 {0}，未套用。",result.folder) : ""
+        result.folder ? t("已重讀核對，另存至 {0}，未套用。",result.folder) : ""
       ].join("\n");
       el("prepare").disabled = !result.pending || !!result.folder;
     } catch (e) {
