@@ -139,6 +139,49 @@ fn ordered_lists_are_bounded_and_cannot_inject_mosdns_actions() {
 }
 
 #[test]
+fn fallback_only_applies_to_unclassified_names_and_keeps_gray_strict() {
+    let mut p = policy();
+    p["default"] = json!("fallback");
+    assert!(compile(p.clone()).is_err());
+    p["resolution"] = json!({"gray_domains":["gray.test"], "local_ips":["192.0.2.0/24"],
+        "remote_ips":["192.0.2.7"],"deny_ips":["192.0.2.9"],"cache_entries":100});
+    let c = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&c, "standby")["args"],
+        json!({
+        "primary":"fallback_primary","secondary":"fallback_secondary",
+        "threshold":500,"always_standby":true})
+    );
+    assert_eq!(
+        plugin(&c, "fallback_primary")["args"][1]["matches"][0],
+        "!resp_ip $fallback_local"
+    );
+    assert_eq!(
+        plugin(&c, "fallback_primary")["args"][2]["matches"][0],
+        "resp_ip $prefer_remote"
+    );
+    assert_eq!(
+        plugin(&c, "fallback_primary")["args"][3]["matches"][0],
+        "resp_ip $unsafe_ips"
+    );
+    assert_eq!(
+        plugin(&c, "fallback_lookup")["args"][0]["exec"],
+        "$fallback_cache"
+    );
+    let m = serde_json::from_value(p).unwrap();
+    for (n, r) in [
+        ("unknown.test", "fallback"),
+        ("test.cn", "local"),
+        ("x.remote.example", "remote"),
+        ("gray.test", "gray"),
+    ] {
+        let v = crate::explain::predict(&m, n, "TXT").unwrap();
+        assert_eq!(v["route"], r);
+        assert_eq!(v["lookup"]["fallback"].is_object(), r == "fallback");
+    }
+}
+
+#[test]
 fn explicit_gray_default_requires_ip_policy_and_only_sends_unknown_addresses_local_first() {
     let mut p = policy();
     p["default"] = json!("gray");
