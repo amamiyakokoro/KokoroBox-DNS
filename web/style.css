@@ -29,6 +29,7 @@ footer{border-top:1px solid var(--line);padding:20px 0 12px;justify-content:spac
 #comparison{margin-top:10px;overflow-wrap:anywhere}summary{cursor:pointer;color:var(--blue);font-size:14px}
 #comparison code{margin-top:6px;font-size:13px}
 footer p{margin:0}.row{flex-wrap:wrap}output{display:block;overflow-wrap:anywhere;color:var(--blue)}#error,.bad{color:#a72e34}
+#language{width:auto;margin:0;font-size:14px}
 #login{max-width:390px;margin:11vh auto 0}#login h1{margin:12px 0 26px}#login button{width:100%}
 #stats{font-weight:640;font-size:18px;margin-top:26px}.table{overflow:auto;max-height:44vh}table{border-collapse:collapse;width:100%;white-space:nowrap}
 th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}th{color:var(--muted)}#top{overflow-wrap:anywhere}

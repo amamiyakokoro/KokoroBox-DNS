@@ -36,7 +36,7 @@ mkdir -m 700 runtime
 "$bin" check examples/policy.json runtime/example.json
 ```
 
-`--help` 和 `-h` 可指定英文 `en`（預設）、繁體中文 `zh-Hant`、簡體中文 `zh-Hans`，例如 `kokorobox-dns -h zh-Hant`。在命令前加上 `--lang zh-Hant` 或 `--lang zh-Hans` 可切換當次的說明、check 結果及應用程式診斷，例如 `kokorobox-dns --lang zh-Hant check examples/policy.json`。預設英文，保留 `--help 語言` 語法。系統與外部核心的原始錯誤可能仍為英文。語言不改變設定內容、JSON 輸出、代理選擇或系統偏好。Web 介面仍為繁體中文。
+`--help` 和 `-h` 可指定英文 `en`（預設）、繁體中文 `zh-Hant`、簡體中文 `zh-Hans`，例如 `kokorobox-dns -h zh-Hant`。在命令前加上 `--lang zh-Hant` 或 `--lang zh-Hans` 可切換當次的說明、check 結果及應用程式診斷，例如 `kokorobox-dns --lang zh-Hant check examples/policy.json`。預設英文，保留 `--help 語言` 語法。系統與外部核心的原始錯誤可能仍為英文。語言不改變設定內容、JSON 輸出、代理選擇或系統偏好。Web 解鎖頁另有語言選單。
 
 [政策範例](../examples/policy.json) 使用保留的示例網域和文件用 IP，僅供產生及檢查設定。沒有指定真實解析供應商。不要直接拿範例連線。先在私有目錄準備自己的 `runtime/policy.json`。
 
@@ -189,6 +189,7 @@ python3 -B tests/query_metrics.py -v
 python3 -B web/server.py examples/policy.json --bin "$PWD/target/debug/kokorobox-dns" --workspace "$PWD/drafts"
 ```
 
+- 解鎖前可選繁體中文（預設）、English 或简体中文。鎖定後可重新選擇。選擇只保留在當前頁面，不寫入瀏覽器儲存空間、網址、政策或草稿。預覽與儲存依當次請求的語言顯示規則驗證錯誤，原始日誌資料、DNS 回應碼與部分底層錯誤保留原文。
 - 只綁定 `127.0.0.1`，預設隨機埠，可用 `--port 18080` 指定高埠。用終端顯示的完整 IP 網址開啟，將當次管理金鑰填入解鎖頁。金鑰不放網址、Cookie 或瀏覽器儲存空間。不要分享終端輸出。
 - 鎖定或離開頁面時，同步清除當頁金鑰、編輯內容、查詢結果、搜尋和差異摘要，未儲存的變更會遺失。重新解鎖後只載入伺服器保留的政策或草稿。鎖定不影響其他分頁、不撤銷伺服器金鑰，也無法撤回已送出的儲存請求。停止並重新啟動管理程式才會輪換金鑰。
 - 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。「本地紀錄」和「解析策略」可編輯上述 `records` 和 `resolution` 全部欄位。灰名單與 IP 每行一項。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。

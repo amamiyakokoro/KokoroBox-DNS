@@ -37,6 +37,16 @@ The examples use reserved addresses. Before starting DNS, create a private `runt
 
 `run` checks the generated configuration and starts MosDNS in the foreground. It leaves system DNS settings unchanged. TLS protects the connection to the resolver. The resolver can still return incorrect answers.
 
+## Web console
+
+Run the editor from a private terminal with Python 3.10 or later.
+
+```sh
+python3 -B web/server.py examples/policy.json --bin "$bin" --workspace "$PWD/drafts"
+```
+
+Open the loopback URL and enter the key shown in the terminal. Choose English, Traditional Chinese or Simplified Chinese before unlocking.
+
 ## Development
 
 ```sh
@@ -45,4 +55,4 @@ python3 -B tests/loopback.py
 python3 -B tests/web.py
 ```
 
-The web console and Python tests require Python 3.10 or later. See the [guide](docs/guide.zh-Hant.md) for proxy setup, local administration and isolated integration tests.
+Use `--lang en`, `--lang zh-Hant` or `--lang zh-Hans` before a CLI command to change its messages.

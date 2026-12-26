@@ -29,6 +29,7 @@ DEFAULTS = {
 }
 FIELDS = {"query_log", "remote_path", "default", "local_domains", "remote_domains", *DEFAULTS}
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/i18n.js": ("i18n.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
@@ -157,8 +158,9 @@ class Editor:
         if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
             raise ValueError("use a private workspace owned by this user (0700)")
 
-    def render(self, *args):
-        r = subprocess.run([self.binary, *args], stdin=subprocess.DEVNULL, capture_output=True,
+    def render(self, *args, language="en"):
+        flags = ["--lang", language] if language in ("zh-Hant", "zh-Hans") else []
+        r = subprocess.run([self.binary, *flags, *args], stdin=subprocess.DEVNULL, capture_output=True,
                            timeout=12, cwd=HERE)
         if r.returncode:
             # Serde errors may quote submitted values, and overlapping suffixes
@@ -170,7 +172,7 @@ class Editor:
                 raise ValueError("網域後綴重疊，請檢查分流與私有網域")
             raise ValueError(message)
 
-    def request(self, action, body):
+    def request(self, action, body, language="en"):
         if action in ("/api/logs", "/api/state") and body:
             raise ValueError("unexpected fields")
         if action == "/api/logs":
@@ -215,8 +217,8 @@ class Editor:
                 with policy.open("xb") as f:
                     f.write(payload)
                 policy.chmod(0o600)
-                self.render("render", policy.absolute(), config.absolute())
-                self.render("check", policy.absolute(), config.absolute())
+                self.render("render", policy.absolute(), config.absolute(), language=language)
+                self.render("check", policy.absolute(), config.absolute(), language=language)
                 plugins = json.loads(config.read_bytes())["plugins"]
                 counts = {p["tag"]: len(p["args"]["exps"]) for p in plugins if p["type"] == "domain_set"}
                 diff = policy_diff(self.policy, candidate)
@@ -295,7 +297,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
             if not isinstance(body, dict):
                 return self.deny(400)
-            result = editor.request(self.path, body)
+            # Language is scoped to this request and never enters the policy.
+            languages = self.headers.get_all("X-KokoroBox-Language", ["en"])
+            if len(languages) != 1 or languages[0] not in ("zh-Hant", "zh-Hans", "en"):
+                return self.deny(400)
+            result = editor.request(self.path, body, languages[0])
         except (ValueError, RecursionError) as exc:
             error = "invalid JSON" if isinstance(exc, (UnicodeError, json.JSONDecodeError)) else str(exc)
             self.send_bytes(400, json.dumps(dict(error=error)).encode())

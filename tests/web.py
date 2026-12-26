@@ -56,8 +56,39 @@ class WebTest(unittest.TestCase):
         finally:
             client.close()
 
+    def test_language_is_scoped_and_never_part_of_a_draft(self):
+        for language, marker in [("en", "filter line 1"), ("zh-Hant", "過濾規則 #1"), ("zh-Hans", "过滤规则 #1")]:
+            kwargs = {"X-KokoroBox-Language": language}
+            for settings in [{"local_domains": ["private.example", "example"]},
+                             {"default": "private.example"},
+                             {"filter": {"enabled": True, "response": "refused", "rules": ["||private.example"]}}]:
+                code, _, raw = self.request("/api/preview", {"revision": 0, "settings": settings}, **kwargs)
+                self.assertEqual(code, 400)
+                self.assertNotIn(b"private.example", raw)
+                if "filter" in settings:
+                    self.assertIn(marker, json.loads(raw)["error"])
+            code, _, raw = self.request("/api/preview", {"revision": 0, "settings": {}}, **kwargs)
+            self.assertEqual(code, 200)
+            diff = json.loads(raw)["diff"]
+            self.assertEqual(diff["before_sha256"], diff["after_sha256"])
+        for lang in ["--proxy", "../en", "zh-Hant, en", ""]:
+            self.assertEqual(self.request("/api/save", {"revision": 0, "settings": {}},
+                                          **{"X-KokoroBox-Language": lang})[0], 400)
+        self.assertFalse(list(self.drafts.iterdir()))
+        self.assertEqual(self.editor.revision, 0)
+        for revision, language in enumerate(["en", "zh-Hans", "zh-Hant"]):
+            code, _, raw = self.request("/api/save", {"revision": revision, "settings": {}},
+                                        **{"X-KokoroBox-Language": language})
+            self.assertEqual(code, 200)
+            folder = self.drafts / json.loads(raw)["folder"]
+            self.assertEqual(json.loads((folder / "policy.json").read_bytes()), json.loads(self.original))
+            config = (folder / "mosdns.json").read_bytes()
+            if revision == 0:
+                first = config
+            self.assertEqual(config, first)
+
     def test_only_fixed_assets_and_authenticated_json(self):
-        for path in ("/", "/app.js", "/style.css"):
+        for path in ("/", "/app.js", "/i18n.js", "/style.css"):
             code, headers, data = self.request(path, method="GET", Authorization=None, Origin=None)
             self.assertEqual(code, 200)
             self.assertNotIn(self.editor.token.encode(), data)

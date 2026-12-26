@@ -149,6 +149,51 @@ def check_layout(tab):
     print("PASS icon decoded and no page overflow at 360 / 1100 CSS pixels")
 
 
+def check_languages(tab, editor, tmp):
+    # Switch only on the lock screen. Never persist a token or language.
+    digest = None
+    path = tmp / "locale.txt"
+    path.write_bytes(b"||ads.example^")
+    for lang, title, submit, hash_error, rule_error, preview, stats in [
+        ("en", "Local admin", "Save draft", "SHA-256 mismatch", "filter line 1", "Offline check", "Queries"),
+        ("zh-Hans", "本地管理", "保存草稿", "SHA-256 不符", "过滤规则 #1", "离线检查", "查询"),
+        ("zh-Hant", "本機管理", "儲存草稿", "SHA-256 不符", "過濾規則 #1", "離線檢查", "查詢"),
+    ]:
+        tab.fill("language", lang)
+        tab.js("document.getElementById('language').dispatchEvent(new Event('change'))")
+        assert tab.js("document.documentElement.lang") == lang
+        assert tab.js("document.title").endswith(title) and tab.text("save") == submit
+        login(tab, editor)
+        check_layout(tab)
+        tab.fill("expectedHash", "a" * 64)
+        root = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
+        field = tab.call("DOM.querySelector", nodeId=root, selector="#file")["nodeId"]
+        tab.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
+        tab.wait("!!document.getElementById('importStatus').textContent && !document.getElementById('workspace').inert")
+        assert hash_error in tab.text("importStatus") and tab.js("!document.getElementById('rules').value")
+        tab.click("#enabled")
+        tab.fill("rules", "||private.example")
+        tab.click("#preview")
+        tab.wait("!document.getElementById('workspace').inert")
+        assert rule_error in tab.text("notice") and "private" not in tab.text("notice")
+        tab.fill("rules", "! 本機管理\n||ads.example^")
+        tab.click("#preview")
+        tab.wait("!document.getElementById('comparison').hidden")
+        assert preview in tab.text("notice")
+        candidate = tab.text("after").split()[-1]
+        assert len(candidate) == 64 and digest in (None, candidate)
+        digest = candidate
+        tab.click("[data-view=history]")
+        tab.click("#refresh")
+        tab.wait("!!document.getElementById('rows').children.length")
+        assert stats in tab.text("stats")
+        tab.click("#logout")
+        assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"
+                      " && !document.getElementById('rules').value && !document.getElementById('after').textContent")
+    assert editor.revision == 0 and not list(editor.workspace.iterdir())
+    print("PASS three languages, digest mismatch, rule errors, identical draft hashes, logs and lock")
+
+
 def check_import(tab, tmp, editor):
     path = tmp / "rules.txt"
     raw = b"\xef\xbb\xbf||ads.private.example^\r\n@@||ok.ads.private.example^"
@@ -382,6 +427,7 @@ def exercise(tab, tmp):
     server.events, peer.events = [], []
     with serving(server) as origin, serving(peer) as peer_url:
         tab.go(origin + "/")
+        check_languages(tab, editor, tmp)
         login(tab, editor)
         check_import(tab, tmp, editor)
         check_csp(tab, peer, peer_url)

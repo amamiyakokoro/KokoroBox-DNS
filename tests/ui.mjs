@@ -8,6 +8,7 @@ import {createHash, webcrypto} from "node:crypto";
 const {origin, token} = JSON.parse(readFileSync(0, "utf8"));
 assert.match(origin, /^http:\/\/127\.0\.0\.1:[0-9]+$/);
 const html = await (await fetch(origin + "/")).text();
+const translations = await (await fetch(origin + "/i18n.js")).text();
 const script = await (await fetch(origin + "/app.js")).text();
 const element = () => ({
   value: "", children: [], dataset: {}, classList: {toggle() {}},
@@ -30,8 +31,10 @@ const current = async () => {
   return (await response.json()).settings;
 };
 const document = {
+  documentElement: {}, createTreeWalker: () => ({nextNode: () => false}),
   getElementById:get, createElement:element,
   querySelectorAll(selector) {
+    if (selector === "[placeholder],[aria-label]") return [];
     if (selector === "nav button") return tabs;
     if (selector === "section") return tabs.map(t => get(t.dataset.view));
     if (selector === "input,textarea") return Array.from(html.matchAll(/<(?:input|textarea) [^>]+>/g), ([tag]) => {
@@ -45,7 +48,7 @@ const document = {
   }
 };
 const context = {
-  document, TextDecoder, crypto:webcrypto,
+  document, NodeFilter:{SHOW_TEXT:4}, TextDecoder, crypto:webcrypto,
   window: {addEventListener(name, handler) { this[name] = handler; }},
   fetch(path, opts) {
     assert.match(path, /^\/api\/[a-z]+$/);
@@ -53,7 +56,7 @@ const context = {
     return fetch(origin + path, opts);
   }
 };
-vm.runInNewContext(script, context);
+vm.runInNewContext(translations + "\n" + script, context);
 const login = async value => {
   get("secret").value = value;
   await get("login").onsubmit({preventDefault() {}});
@@ -165,7 +168,7 @@ assert.equal(digest("after"), saved);
 assert.match(get("notice").textContent, /「草稿 1」相比沒有差異/);
 get("rules").value = "||unsupported.example^$client=x";
 await get("preview").onclick();
-assert.match(get("notice").textContent, /filter line 1/);
+assert.match(get("notice").textContent, /過濾規則 #1/);
 assert.equal(get("comparison").hidden, true);
 assert.equal(get("workspace").inert, false);
 get("reset").onclick();
