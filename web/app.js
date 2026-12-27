@@ -2,6 +2,7 @@
 const el = id => document.getElementById(id);
 let token = "", data, recent = [], generation = 0;
 const note = (text, error = false) => {
+  trackEdits();
   el("comparison").hidden = true;
   el("test_result").textContent = "";
   el("batch_result").textContent = "";
@@ -234,6 +235,7 @@ function fill() {
   el("refresh").disabled = !data.logs;
   el("version").textContent = data.revision ? t("草稿 {0}", data.revision) : t("初始政策");
   updateCount();
+  rememberForm();
 }
 function settings() {
   const names = k => el(k).value.split("\n").map(x => x.trim()).filter(Boolean);
@@ -297,6 +299,114 @@ function settings() {
   }
   return next;
 }
+// Compare raw controls, including invalid edits and dynamically added endpoints.
+// Diagnostic, import-preview and search fields are not part of a saved draft.
+let baseline = [], metricsSequence = 0;
+function draftValues() {
+  const fields = document.querySelectorAll("#pages input,#pages textarea,#pages select");
+  return Array.from(fields)
+    .filter(f => f.type !== "file" && !f.closest("#live_panel,#route_test,#set_import,#saved_drafts")
+      && !["sourceId","expectedHash","search"].includes(f.id))
+    .map(f => f.type === "checkbox" ? f.checked : f.value);
+}
+function trackEdits() {
+  if (!data) return;
+  const values = draftValues();
+  const dirty = values.length !== baseline.length || values.some((value, i) => value !== baseline[i]);
+  el("edit_state").textContent = dirty ? t("有未儲存編輯") : "";
+  el("edit_state").classList.toggle("warn", dirty);
+}
+function rememberForm() {
+  baseline = draftValues();
+  el("edit_state").textContent = "";
+  el("edit_state").classList.toggle("warn", false);
+  const v = data.settings;
+  el("loaded_policy").textContent = el("version").textContent;
+  el("policy_detail").textContent = t("預設 {0} · {1} 個群組 · {2} 條優先規則",
+    v.default, v.upstream_groups?.length || 0, v.ordered_rules?.length || 0);
+  for (const key of ["local","remote"]) {
+    el("summary_" + key).textContent = v[key].server_name;
+    const transport = {"dot":"DoT","doh":"DoH","doq":"DoQ"}[v[key].transport];
+    const path = key === "remote" && v.remote_path !== "direct" ? "SOCKS5" : t("直連");
+    el(key + "_link").textContent = transport + " · " + v[key].port + " · " + path;
+  }
+}
+// A saved revision invalidates the previous comparison until status returns.
+function markStatusPending() {
+  for (const id of ["policy_state", "saved_state", "process_status"]) {
+    el(id).textContent = t("讀取中…");
+  }
+}
+function showService(state) {
+  const active = state?.active, stale = active && state.revision !== data.revision;
+  el("overview_title").classList.toggle("online", !!active);
+  el("core_dot").classList.toggle("online", !!active);
+  el("runtime_info").hidden = !active;
+  el("overview_title").textContent = active ? t("MosDNS 運行中") : state ? t("獨立編輯器") : t("狀態無法讀取");
+  el("overview_hint").textContent = active ? t("PID {0} · 尚未驗證解析就緒", active.pid)
+    : state ? t("僅編輯政策，沒有受管 DNS 程序。") : t("請重新讀取服務狀態。");
+  el("endpoint").textContent = active ? "127.0.0.1:" + active.listen_port : t("本機管理");
+  el("active_endpoint").textContent = active ? el("endpoint").textContent : "";
+  el("persistence").textContent = active ? t(active.cache_persistence ? "已啟用" : "未啟用") : "";
+  if (active) {
+    const s = active.uptime_seconds;
+    el("uptime").textContent = t("{0} 時 {1} 分 {2} 秒", Math.floor(s/3600), Math.floor(s/60)%60, s%60);
+  } else el("uptime").textContent = "";
+  const label = stale ? t("版本已變更，請重新載入") : !state ? t("服務狀態未知") :
+    !active ? t("僅供編輯") : state.pending ? t("已儲存，尚未套用") : t("與啟動設定一致");
+  for (const id of ["policy_state","saved_state"]) {
+    el(id).textContent = label;
+    el(id).classList.toggle("warn", !!stale || !state || !!state.pending);
+  }
+}
+function resetMetrics() {
+  el("metrics_panel").hidden = el("overview_upstreams").hidden = true;
+  el("overview_rows").replaceChildren();
+  for (const key of ["total","blocked","failed","hits"]) el("metric_" + key).textContent = "";
+  el("hit_detail").textContent = "";
+  el("summary_load").disabled = !data?.logs;
+  el("summary_hint").textContent = !data ? "" : data.logs ?
+    t("手動讀取最近最多 500 筆查詢，不載入網域明細。") : t("未指定日誌來源。");
+}
+function clearOverview() {
+  baseline = [];
+  ++metricsSequence;
+  resetMetrics();
+  for (const id of ["overview_title","overview_hint","active_endpoint","persistence","uptime",
+    "edit_state","policy_state","saved_state","loaded_policy","policy_detail","summary_local",
+    "summary_remote","local_link","remote_link"]) el(id).textContent = "";
+  el("runtime_info").hidden = true;
+  el("overview_title").classList.toggle("online", false);
+  el("core_dot").classList.toggle("online", false);
+}
+el("summary_load").onclick = async () => {
+  if (!data?.logs) return;
+  const session = generation, request = ++metricsSequence;
+  resetMetrics();
+  el("summary_load").disabled = true;
+  el("summary_hint").textContent = t("讀取中…");
+  try {
+    const info = await api("metrics");
+    if (generation !== session || request !== metricsSequence) return;
+    const c = info.cache;
+    const count = c ? c.hit + c.miss : 0;
+    const hits = count ? (100 * c.hit / count).toFixed(1) + "%" : "—";
+    for (const key of ["total","blocked","failed"]) el("metric_" + key).textContent = info[key];
+    el("metric_hits").textContent = hits;
+    el("hit_detail").textContent = count ? t("命中 {0} / {1} · 不含略過及未記錄的查詢", c.hit, count) : t("沒有可計算命中率的快取記錄。");
+    el("summary_hint").textContent = info.total ? t("最近最多 500 筆 · 讀取於 {0}", new Date().toLocaleTimeString(language.value)) : t("尚無資料");
+    el("metrics_panel").hidden = !info.total;
+    const rows = info.upstreams?.rows || [];
+    for (const row of rows) addForwardRow("overview_rows", row, true);
+    el("overview_upstreams").hidden = !rows.length;
+  } catch (e) {
+    if (generation !== session || request !== metricsSequence) return;
+    resetMetrics();
+    el("summary_hint").textContent = e.message;
+  } finally {
+    if (generation === session && request === metricsSequence) el("summary_load").disabled = false;
+  }
+};
 let statusSequence = 0;
 function describeConfig(label, c) {
   const ports = ["UDP/TCP " + c.listen_port];
@@ -315,7 +425,7 @@ async function loadStatus() {
     const state = await api("status");
     if (session !== generation || id !== statusSequence) return;
     const active = state.active;
-    el("core_dot").classList.toggle("online", !!active);
+    showService(state);
     el("archive_check").hidden = !active;
     el("live_panel").hidden = el("explain_active").hidden = el("verify_active").hidden = !active;
     el("change_panel").hidden = !active;
@@ -340,7 +450,6 @@ async function loadStatus() {
       out.textContent = t("獨立編輯器，沒有受管核心。");
       return;
     }
-    el("endpoint").textContent = "127.0.0.1:" + active.listen_port;
     out.textContent = [
       t("MosDNS · PID {0} · 已運行 {1} 秒", active.pid, active.uptime_seconds),
       t(active.cache_persistence ? "已啟用快取持久化" : "未啟用快取持久化"),
@@ -349,10 +458,15 @@ async function loadStatus() {
       describeConfig(t("草稿 {0}",state.revision),state.saved)
     ].join("\n");
   } catch (e) {
-    if (session === generation && id === statusSequence) out.textContent = e.message;
+    if (session !== generation || id !== statusSequence) return;
+    out.textContent = e.message;
+    showService(null);
+    el("cache_plan").hidden = el("live_panel").hidden = el("change_panel").hidden = true;
+    el("archive_check").hidden = el("explain_active").hidden = el("verify_active").hidden = true;
+    clearPlan();
   }
 }
-el("refresh_status").onclick = loadStatus;
+el("reload_overview").onclick = el("refresh_status").onclick = loadStatus;
 async function cacheNext(mode) {
   const session = generation;
   el("workspace").inert = true;
@@ -428,6 +542,7 @@ el("login").onsubmit = async e => {
     const state = await api("state");
     if (session !== generation) return;
     data = state;
+    resetMetrics();
     el("error").textContent = "";
     fill();
     await loadStatus();
@@ -446,6 +561,7 @@ function lock() {
   token = "";
   forgetImport();
   data = undefined;
+  clearOverview();
   recent = [];
   workspaceVisible(false);
   el("workspace").inert = false;
@@ -526,9 +642,13 @@ function openView(button, refresh = true) {
   el("pages").scrollTop = 0;
   drawer(false);
   if (!shell.hidden) el("page_title").focus();
-  if (refresh && view === "runtime") loadStatus();
+  el("reload_overview").hidden = view !== "overview";
+  if (refresh && (view === "runtime" || view === "overview")) loadStatus();
 }
 for (const tab of tabs) tab.onclick = () => openView(tab);
+for (const target of ["routing","runtime","history"]) {
+  el("go_" + target).onclick = () => openView(Array.from(tabs).find(b => b.dataset.view === target));
+}
 function workspaceVisible(show) {
   shell.hidden = el("workspace").hidden = el("logout").hidden = !show;
   el("login").hidden = show;
@@ -950,6 +1070,7 @@ async function explain(active, batch = false) {
   }
 };
 el("workspace").oninput = e => {
+  trackEdits();
   if (e.target.id === "route_cases") {
     el("batch_result").textContent = el("batch_active").textContent = "";
     return;
@@ -1029,6 +1150,7 @@ async function savedDraft(action) {
     data = fresh;
     clearPlan();
     fill();
+    markStatusPending();
     out.textContent = t("已儲存草稿至 {0}，未套用。", result.folder);
     note(out.textContent);
     await loadStatus();
@@ -1110,8 +1232,10 @@ for (const action of ["preview", "save"]) {
         clearPlan();
         resetReview();
         data.revision = result.revision;
-        loadStatus();
         el("version").textContent = t("草稿 {0}", data.revision);
+        rememberForm();
+        markStatusPending();
+        loadStatus();
       }
       showDiff(result, base);
     } catch (e) { if (session === generation) note(e.message, true); }
@@ -1132,17 +1256,20 @@ function forwardStats(info) {
   }
   el("forward_info").textContent = info ? t("最近最多 500 次。NOERROR 和 NXDOMAIN 算成功，耗時含失敗。未配對或無效紀錄 {0}。", info.incomplete)
     + (info.window_full ? " " + t("可能已截斷") : "") : "";
+  for (const row of info?.rows || []) addForwardRow("forward_rows", row, false);
+}
+function addForwardRow(target, r, compact) {
   const ms = us => (us / 1000).toFixed(2) + " ms";
-  for (const r of info?.rows || []) {
-    const tr = document.createElement("tr");
-    for (const v of [r.id, r.width === 1 ? t("單節點") : t("並行 × {0}",r.width), r.attempts,
-      r.success_pct + "%", ms(r.mean_us), ms(r.p95_us), r.failed, r.servfail, r.refused, r.errors, r.other_rcode]) {
-      const td = document.createElement("td");
-      td.textContent = v;
-      tr.append(td);
-    }
-    body.append(tr);
+  const cells = [r.id, r.width === 1 ? t("單節點") : t("並行 × {0}",r.width), r.attempts,
+    r.success_pct + "%", ms(r.mean_us), ms(r.p95_us)];
+  if (!compact) cells.push(r.failed, r.servfail, r.refused, r.errors, r.other_rcode);
+  const tr = document.createElement("tr");
+  for (const value of cells) {
+    const td = document.createElement("td");
+    td.textContent = value;
+    tr.append(td);
   }
+  el(target).append(tr);
 }
 function rows() {
   el("rows").replaceChildren();

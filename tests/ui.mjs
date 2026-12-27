@@ -12,6 +12,7 @@ const translations = await (await fetch(origin + "/i18n.js")).text();
 const script = await (await fetch(origin + "/app.js")).text();
 const element = () => ({
   value: "", children: [], dataset: {}, focus() {}, getAttribute(key) { return this[key]; }, classList: {toggle() {}},
+  closest() { return null; },
   append(node) { this.children.push(node); },
   replaceChildren() { this.children = []; },
   setAttribute(key, value) { this[key] = value; }
@@ -35,6 +36,8 @@ const document = {
   getElementById:get, createElement:element,
   querySelectorAll(selector) {
     if (selector === "[placeholder],[aria-label]") return [];
+    if (selector === "#pages input,#pages textarea,#pages select")
+      return ["enabled", "rules", "hosts", "address", "fallback"].map(get);
     if (selector === "nav button") return tabs;
     if (selector === "section") return tabs.map(t => get(t.dataset.view));
     if (selector === "input,textarea") return Array.from(html.matchAll(/<(?:input|textarea) [^>]+>/g), ([tag]) => {
@@ -66,6 +69,9 @@ await login("wrong");
 assert(get("error").textContent);
 await login(token);
 assert.equal(get("workspace").hidden, false);
+assert.equal(get("overview").hidden, false);
+assert.equal(get("metrics_panel").hidden, true);
+assert.equal(get("edit_state").textContent, "");
 await get("preview").onclick();
 assert.match(get("notice").textContent, /離線檢查通過，未儲存.*「初始政策」相比沒有差異/);
 assert.equal(get("comparison").hidden, false);

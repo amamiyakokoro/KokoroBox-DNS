@@ -180,3 +180,68 @@ th{position:sticky;top:0;color:var(--muted);font-size:12px;background:var(--soft
 }
 @keyframes slide-in{from{transform:translateX(-14px);opacity:.6}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* Keep the summary separate from editable fields and the manual log viewer. */
+#page_title{flex:1}
+#reload_overview{font-size:12px;padding:7px 10px}
+#reload_overview svg,#summary_load svg{width:15px;height:15px}
+#logout{margin-left:0}
+#overview{max-width:1160px;padding-top:28px}
+#overview h2{padding:0;margin:0;border:0}
+.overview-top,.identity,.section-head,.policy-line,dt,.version-line{display:flex;align-items:center;gap:10px}
+.overview-top,.section-head,.policy-line{justify-content:space-between}
+.identity{gap:14px}
+.core-symbol{background:var(--tint);color:var(--blue);padding:13px;border-radius:15px;flex:none}
+.core-symbol svg{width:26px;height:26px}
+#overview_title{font-size:21px;letter-spacing:-.35px}
+#overview_title:after{content:"";display:inline-block;background:var(--muted);width:9px;height:9px;border-radius:50%;vertical-align:middle;margin-left:10px}
+#overview_title.online:after{background:var(--green)}
+#overview_hint,.policy-line p{margin:3px 0 0}
+#go_runtime,#go_routing,#go_history{border:0;color:var(--blue);gap:4px;padding:6px;flex:none}
+#overview button svg{width:15px;height:15px}
+.section-head{margin:24px 0 9px;min-height:34px}
+.summary-line,.query-numbers,.policy-paths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:18px 0 0;padding:16px 0;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.summary-line>div,.query-numbers>div,.policy-paths>div{padding:0 20px}
+.summary-line>div+div,.query-numbers>div+div,.policy-paths>div+div{border-left:1px solid var(--line)}
+dt,.policy-paths span{color:var(--muted);font-size:13px;gap:7px}
+dt svg{width:16px;height:16px}
+dd{font-size:16px;font-weight:560;margin:6px 0 0;font-variant-numeric:tabular-nums}
+.policy-panel{border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+.policy-line{padding:13px 20px;background:color-mix(in srgb,var(--soft) 64%,var(--surface));border-bottom:1px solid var(--line);flex-wrap:wrap}
+.policy-line strong{font-size:15px}
+#policy_state,.version-line span{font-size:12px;color:var(--muted);font-weight:500}
+#policy_state.warn,.version-line span.warn{color:var(--warning)}
+.policy-paths{grid-template-columns:repeat(2,minmax(0,1fr));box-shadow:none;margin:0;border:0}
+.policy-paths strong{display:block;margin:5px 0 3px;font-size:15px;font-weight:550}
+.query-numbers{grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0 0}
+.query-numbers dd{font-size:24px;font-weight:600;line-height:1.25}
+.query-numbers svg{color:var(--blue)}
+.query-numbers>div:nth-child(2) svg{color:var(--green)}
+.query-numbers>div:nth-child(3) svg{color:var(--red)}
+#summary_hint{margin:0}
+#hit_detail:empty{display:none}
+.version-line{flex-wrap:wrap;gap:4px 10px}
+.version-line span:not(:empty):before{content:"·";margin-right:8px;color:var(--muted)}
+@media(max-width:940px){
+  .summary-line>div,.query-numbers>div,.policy-paths>div{padding-inline:12px}
+  .policy-line{padding-inline:12px}
+}
+@media(max-width:620px){
+  #overview{padding-top:18px}
+  #overview_title{font-size:17px}
+  .core-symbol{padding:9px}
+  .core-symbol svg{width:22px;height:22px}
+  .identity{gap:9px}
+  #overview_hint{font-size:12px}
+  .summary-line,.policy-paths{grid-template-columns:1fr;padding:4px 13px}
+  .summary-line>div+div,.policy-paths>div+div{border-left:0;border-top:1px solid var(--line)}
+  .summary-line>div{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:10px 0}
+  .summary-line dd{font-size:14px;margin:0;text-align:right}
+  .policy-paths>div{padding:10px 0}
+  .query-numbers{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:15px}
+  .query-numbers>div:nth-child(3){border-left:0}
+  .section-head{margin-top:16px}
+  #reload_overview span{display:none}
+  #reload_overview{padding:9px;border:0}
+  .version-line{font-size:12px}
+}

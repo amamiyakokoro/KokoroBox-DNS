@@ -10,6 +10,12 @@
 | 4 · AGH 並存與遷移 | [Web 介面](web/index.html) 編輯過濾、分流、紀錄和解析政策，提供選用的短期查詢統計。[隔離 AGH 串接驗證](docs/guide.zh-Hant.md#隔離-agh-串接驗證) 已通過。 | P0 隔離前端快取、DDNS 及中斷測試已通過。雙層快取已用合成資料驗證。仍需另驗兩台 Linux 的實際政策及代理出口。保留 AGH 的每客戶端規則、動態反查、完整過濾語法與長期統計。 |
 | 5 · 後續管理 | [命令入口](src/main.rs) 提供 check、render、run、doctor 與 [explain 離線政策解釋](docs/guide.zh-Hant.md#離線解釋查詢政策)。提供[離線查詢指標](docs/guide.zh-Hant.md#離線查詢指標)，只輸出固定分類的計數及讀取狀態。 [CLI 測試](tests/cli.rs) 涵蓋英文、繁中和簡中說明與離線代理覆寫。 | P2 [CLI 診斷](src/diagnostics.rs) 和 [Web 管理](web/i18n.js) 已支援英文、繁中和簡中。系統和外部核心的原始錯誤可能仍為英文。已提供 [systemd 範本](packaging/systemd/kokorobox-dns@.service) 及[版本切換說明](docs/guide.zh-Hant.md#linux-服務託管範本)。仍需驗證實際託管和規劃高可用性。 |
 
+## Web 管理介面重構
+
+- 第一階段已完成解鎖頁、Desktop 風格導覽與外觀切換，保留三語及原有六個操作頁。
+- 第二階段已加入[概覽與草稿狀態](docs/guide.zh-Hant.md#本機-web-管理)。只用既有管理 API，服務狀態與手動查詢摘要分開讀取。[瀏覽器測試](tests/browser.py) 覆蓋兩個編輯器、受管程序、過期版本、鎖定及窄螢幕。
+- 下一步逐頁整理分流、群組及長表單，在改動前保留現有驗證、差異預覽與復原流程作回歸基準。
+
 ## MosDNS 管理範圍
 
 目前由 KokoroBox 編譯政策、監督自己的核心程序，並在 Web 編輯和[試算未儲存的分流](docs/guide.zh-Hant.md#試算草稿分流)。試算共用 CLI 的離線規則判斷，涵蓋轉址、例外、命中順序和可能的上游。管理頁可預覽和儲存草稿，未提供自動套用。既有 MosDNS YAML、任意外掛和外部核心程序尚無法直接接管。

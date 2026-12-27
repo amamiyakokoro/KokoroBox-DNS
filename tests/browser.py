@@ -154,7 +154,7 @@ def check_layout(tab):
     for width in (360, 1100):
         tab.call("Emulation.setDeviceMetricsOverride", width=width, height=800,
                  deviceScaleFactor=1, mobile=False)
-        for view in ("routing", "records", "resolution", "history", "filters"):
+        for view in ("overview", "runtime", "routing", "records", "resolution", "history", "filters"):
             if width == 360:
                 tab.wait("document.getElementById('rail').inert")
                 tab.click("#toggle_nav")
@@ -166,9 +166,44 @@ def check_layout(tab):
             assert tab.js("!document.getElementById('stage').inert")
             assert tab.text("page_title")
             assert tab.js(f"!document.getElementById('{view}').hidden")
-            overflow = tab.js("document.documentElement.scrollWidth - innerWidth")
+            overflow = tab.js("Math.max(document.documentElement.scrollWidth - innerWidth,"
+                              "el('pages').scrollWidth - el('pages').clientWidth)")
             assert overflow == 0, (view, width, overflow)
     print("PASS icon decoded and no page overflow at 360 / 1100 CSS pixels")
+
+
+def check_overview(tab, lang, managed):
+    assert tab.text("page_title") == {"en":"Overview", "zh-Hans":"概览", "zh-Hant":"概覽"}[lang]
+    assert tab.js("!el('overview').hidden && el('metrics_panel').hidden && !el('metric_total').textContent")
+    assert tab.js("!el('runtime_info').hidden") == managed
+    assert tab.text("summary_local") == "local-resolver.example"
+    assert tab.text("summary_remote") == "remote-resolver.example"
+    assert tab.js("!performance.getEntriesByType('resource').some(r => "
+                  "r.name.endsWith('/api/logs') || r.name.endsWith('/api/metrics'))")
+    tab.click("#summary_load")
+    tab.wait("!el('summary_load').disabled")
+    assert tab.text("metric_total") == "1" and tab.text("metric_hits") == "—", tab.text("summary_hint")
+    assert tab.js("!el('overview_upstreams').hidden && el('overview_rows').children.length > 0")
+    assert tab.js("!recent.length && !el('rows').children.length")
+    assert "query.private.example" not in tab.text("overview") and "secret.detail" not in tab.text("overview")
+    tab.click("#go_history")
+    assert tab.js("!el('history').hidden")
+    tab.click("[data-view=overview]")
+    tab.click("#go_runtime")
+    assert tab.js("!el('runtime').hidden")
+    tab.click("[data-view=overview]")
+    tab.click("#go_routing")
+    assert tab.js("!el('routing').hidden")
+    for key in ("search", "test_name", "route_cases", "sourceId", "rules"):
+        tab.fill(key, "invalid")
+        tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
+        assert bool(tab.text("edit_state")) == (key == "rules"), key
+        tab.fill(key, "")
+    tab.click("[data-view=overview]")
+    assert tab.text("edit_state")
+    tab.click("#reset")
+    assert not tab.text("edit_state")
+    tab.click("[data-view=filters]")
 
 
 def check_languages(tab, editor, tmp):
@@ -185,7 +220,9 @@ def check_languages(tab, editor, tmp):
         tab.js("document.getElementById('language').dispatchEvent(new Event('change'))")
         assert tab.js("document.documentElement.lang") == lang
         assert tab.js("document.title").endswith(title) and tab.text("save") == submit
+        tab.js("performance.clearResourceTimings()")
         login(tab, editor)
+        check_overview(tab, lang, hasattr(editor, "pid"))
         tab.click("#filters summary")
         tab.click("#connection summary")
         buttons = {"en": ("Choose file to update source", "Undo last import"),
@@ -670,6 +707,9 @@ def check_lock(tab, server, origin, peer):
                 e.type === 'checkbox' ? !e.checked : !e.value),
             choices: [...document.querySelectorAll('select')].every(e => !e.selectedIndex),
             panels: get('comparison').hidden && !document.querySelector('details[open]'),
+            overview: !baseline.length && get('metrics_panel').hidden && !get('overview_rows').children.length
+                && ['summary_local','summary_remote','metric_total','saved_state','edit_state','loaded_policy',
+                    'active_endpoint','overview_title','overview_hint','policy_detail'].every(id => !get(id).textContent),
             logs: get('report').hidden && !get('rows').children.length && !get('stats').textContent,
             info: get('endpoint').textContent === '本機管理' && get('version').textContent === '政策草稿'
                 && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result','process_status','active_result','set_status']
@@ -687,7 +727,7 @@ def check_lock(tab, server, origin, peer):
 
     # Deliver real, successful HTTP responses after locking, including once
     # after a new login. A previous callback must not populate either page.
-    for button, path in (("preview", "/api/preview"), ("refresh", "/api/logs")):
+    for button, path in (("preview", "/api/preview"), ("refresh", "/api/logs"), ("summary_load", "/api/metrics")):
         if button == "refresh":
             tab.click("[data-view=history]")
         started, resume = threading.Event(), threading.Event()
@@ -716,7 +756,7 @@ def check_lock(tab, server, origin, peer):
                 assert started.wait(4), path
             tab.click("#logout")
             assert all(tab.js(fields).values())
-            if button == "refresh":
+            if button != "preview":
                 login(tab, editor)
         finally:
             if native:
@@ -729,6 +769,7 @@ def check_lock(tab, server, origin, peer):
             assert all(tab.js(fields).values())
             login(tab, editor)
         else:
+            assert tab.js("el('metrics_panel').hidden && !el('overview_rows').children.length && !el('metric_total').textContent")
             assert tab.js("recent.length === 0 && !document.getElementById('rows').children.length"
                           " && document.getElementById('report').hidden && !!token")
     tab.fill("hosts", "unsaved.home.arpa 192.0.2.7")
@@ -738,7 +779,7 @@ def check_lock(tab, server, origin, peer):
     tab.wait(f"location.href === '{origin}/' && document.readyState === 'complete'")
     restored = tab.js(fields)
     assert all(restored.values()), restored
-    print("PASS immediate lock, delayed preview and logs, re-login, history back, storage checks")
+    print("PASS immediate lock, delayed preview, metrics and logs, re-login, history back, storage checks")
 
 
 def live_lookup(tab, root):
@@ -767,6 +808,10 @@ def live_lookup(tab, root):
             fixture.api("save",dict(settings={"listen_port":21554},revision=0))
             tab.go(fixture.origin + "/")
             login(tab,fixture)
+            assert tab.js("el('summary_load').disabled && el('metrics_panel').hidden")
+            assert tab.text("active_endpoint") == f"127.0.0.1:{port}"
+            assert tab.text("saved_state") == "已儲存，尚未套用"
+            assert tab.text("persistence") == "已啟用"
             tab.click("[data-view=routing]")
             tab.click("#connection summary")
             assert tab.js("document.getElementById('dot_port').value")=="18530"
@@ -828,7 +873,45 @@ def live_lookup(tab, root):
     print("PASS live query targets startup port and late answers cannot repopulate locked UI")
 
 
+def overview_cache(tab, root):
+    from native_console import Fixture
+    from query_metrics import entry
+    root.mkdir(mode=0o700)
+    f = Fixture(root)
+    f.log.write_bytes(entry(1).replace(b"kbox_query", b"kbox_cache_hit") + entry(1)
+                      + entry(2).replace(b"kbox_query", b"kbox_cache_miss") + entry(2, code=2)
+                      + entry(3).replace(b"kbox_query", b"kbox_cache_bypass") + entry(3)
+                      + entry(4, block=True) + entry(4))
+    with f.running("--web-log", f.log):
+        tab.go(f.origin + "/")
+        login(tab, f)
+        tab.click("#summary_load")
+        tab.wait("!el('summary_load').disabled")
+        assert [tab.text("metric_" + k) for k in ("total","blocked","failed","hits")] == ["4","1","1","50.0%"]
+        assert tab.text("saved_state") == "與啟動設定一致"
+        tab.click("#go_routing")
+        tab.fill("listen_port", "21553")
+        tab.js("el('listen_port').dispatchEvent(new Event('input',{bubbles:true}))")
+        assert tab.text("edit_state")
+        tab.click("#save")
+        tab.wait("el('saved_state').textContent === '已儲存，尚未套用'")
+        assert not tab.text("edit_state") and tab.text("active_endpoint") == "127.0.0.1:15353"
+        assert tab.text("loaded_policy") == "草稿 1"
+        f.api("save", dict(settings={"listen_port":21554}, revision=1))
+        tab.click("[data-view=overview]")
+        tab.wait("el('saved_state').textContent === '版本已變更，請重新載入'")
+        assert tab.text("loaded_policy") == "草稿 1" and tab.js("el('listen_port').value === '21553'")
+        f.log.write_bytes(b"")
+        tab.click("#summary_load")
+        tab.wait("!el('summary_load').disabled")
+        assert tab.js("el('metrics_panel').hidden && el('overview_upstreams').hidden")
+        assert tab.text("summary_hint") == "尚無資料"
+        tab.click("#logout")
+    print("PASS manual overview, cache denominator, draft vs running state")
+
+
 def exercise(tab, tmp):
+    overview_cache(tab, tmp / "summary")
     policy = tmp / "source.json"
     original = (ROOT / "examples/policy.json").read_bytes()
     policy.write_bytes(original)

@@ -40,8 +40,9 @@
       <button class="icon" id="close_nav" aria-label="關閉導覽"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
     </div>
     <nav aria-label="工作區">
+      <button data-view="overview" aria-pressed="true" aria-label="概覽"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z"/></svg></span><span class="navtext"><b>概覽</b><small>服務與政策</small></span></button>
       <div class="caption">DNS 管理</div>
-      <button data-view="filters" aria-pressed="true" aria-label="廣告過濾"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5.5v6q.1 6.5 8.5 10.5 8.4-4 8.5-10.5v-6L12 2ZM8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="navtext"><b>廣告過濾</b><small>規則與例外</small></span></button>
+      <button data-view="filters" aria-pressed="false" aria-label="廣告過濾"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5.5v6q.1 6.5 8.5 10.5 8.4-4 8.5-10.5v-6L12 2ZM8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="navtext"><b>廣告過濾</b><small>規則與例外</small></span></button>
       <button data-view="routing" aria-pressed="false" aria-label="分流與代理"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0M8 6h9a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h9M16 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg></span><span class="navtext"><b>分流與代理</b><small>上游、群組與分流</small></span></button>
       <button data-view="records" aria-pressed="false" aria-label="本地紀錄"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 19a2 2 0 0 1 2-2h14M8 8h6M8 12h4"/></svg></span><span class="navtext"><b>本地紀錄</b><small>Hosts、PTR 與轉址</small></span></button>
       <button data-view="resolution" aria-pressed="false" aria-label="解析策略"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M9 4a2 2 0 1 1 0 4 2 2 0 1 1 0-4M15 16a2 2 0 1 1 0 4 2 2 0 1 1 0-4M3 12h10m4 0h4M15 10a2 2 0 1 1 0 4 2 2 0 1 1 0-4"/></svg></span><span class="navtext"><b>解析策略</b><small>IP、TTL 與快取</small></span></button>
@@ -59,10 +60,57 @@
     <header>
       <button class="icon" id="toggle_nav" aria-label="切換導覽" aria-controls="rail" aria-expanded="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM9 3v18"/></svg></button>
       <h1 id="page_title" tabindex="-1"></h1>
+      <button id="reload_overview" aria-label="更新狀態"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 10a8.5 8.5 0 0 0-15-4L3 9m0-6v6h6M3.5 14a8.5 8.5 0 0 0 15 4l2.5-3m0 6v-6h-6"/></svg><span>更新狀態</span></button>
       <button id="logout" aria-label="鎖定" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4M12 15v2"/></svg><span>鎖定</span></button>
     </header>
     <div id="workspace" hidden>
       <div id="pages">
+  <section id="overview">
+    <div class="overview-top">
+      <div class="identity">
+        <div class="core-symbol"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM4 14h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1ZM7 6.5h.1M7 17.5h.1"/></svg></div>
+        <div><h2 id="overview_title"></h2><p id="overview_hint"></p></div>
+      </div>
+      <button id="go_runtime"><span>運行狀態</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+    </div>
+    <dl id="runtime_info" class="summary-line" hidden>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0M8 6h9a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h9M16 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span>監聽位址</span></dt><dd id="active_endpoint"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 7v5l3 2"/></svg><span>運行時間</span></dt><dd id="uptime"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg><span>快取持久化</span></dt><dd id="persistence"></dd></div>
+    </dl>
+    <div class="section-head">
+      <h2>政策概況</h2>
+      <button id="go_routing"><span>分流與代理</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+    </div>
+    <div class="policy-panel">
+      <div class="policy-line"><div><strong id="loaded_policy"></strong><p id="policy_detail"></p></div><span id="policy_state"></span></div>
+      <div class="policy-paths">
+        <div><span>本地上游</span><strong id="summary_local"></strong><small id="local_link"></small></div>
+        <div><span>境外上游</span><strong id="summary_remote"></strong><small id="remote_link"></small></div>
+      </div>
+    </div>
+    <div class="section-head">
+      <h2>最近查詢</h2>
+      <button id="summary_load"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 10a8.5 8.5 0 0 0-15-4L3 9m0-6v6h6M3.5 14a8.5 8.5 0 0 0 15 4l2.5-3m0 6v-6h-6"/></svg><span>讀取摘要</span></button>
+    </div>
+    <p id="summary_hint" role="status"></p>
+    <dl class="query-numbers" id="metrics_panel" hidden>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM8 8h.1M12 8h4M8 12h.1M12 12h4M8 16h.1M12 16h4"/></svg><span>查詢總數</span></dt><dd id="metric_total"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5.5v6q.1 6.5 8.5 10.5 8.4-4 8.5-10.5v-6L12 2ZM8.5 12l2.5 2.5 4.5-5"/></svg><span>已封鎖</span></dt><dd id="metric_blocked"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 8v5m0 3v.1"/></svg><span>查詢失敗</span></dt><dd id="metric_failed"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg><span>快取命中率</span></dt><dd id="metric_hits"></dd></div>
+    </dl>
+    <p id="hit_detail"></p>
+    <div id="overview_upstreams" hidden>
+      <div class="section-head"><h2>上游轉送</h2>
+        <button id="go_history"><span>查詢紀錄</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></div>
+      <div class="table"><table>
+        <thead><tr><th>ID</th><th>上游轉送</th><th>次數</th><th>成功率</th><th>平均耗時</th><th>P95</th></tr></thead>
+        <tbody id="overview_rows"></tbody>
+      </table></div>
+      <p>並行轉送只統計整批結果。</p>
+    </div>
+  </section>
   <section id="runtime" hidden>
     <div class="row"><h1>運行狀態</h1><button id="refresh_status">重新讀取</button></div>
     <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
@@ -111,7 +159,7 @@
       <output id="live_result" aria-live="polite"></output>
     </div>
   </section>
-  <section id="filters">
+  <section id="filters" hidden>
     <div class="row"><h1>廣告過濾</h1>
       <label class="switch">啟用過濾<input autocomplete="off" id="enabled" type="checkbox" role="switch"></label>
     </div>
@@ -487,7 +535,7 @@
   </section>
       </div>
   <footer>
-    <div><strong id="version">政策草稿</strong><p>草稿不代表服務現況。儲存會建立新目錄，不會重載服務。</p></div>
+    <div><div class="version-line" role="status"><strong id="version">政策草稿</strong><span id="saved_state"></span><span id="edit_state"></span></div><p>草稿不代表服務現況。儲存會建立新目錄，不會重載服務。</p></div>
     <div class="row"><button id="reset">捨棄編輯</button><button id="preview">檢查差異</button><button id="save" class="primary">儲存草稿</button></div>
   </footer>
   <div id="feedback">
