@@ -2,6 +2,15 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["無法判定上游路徑",["Upstream path unknown","无法判断上游路径"]],
+  ["可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。只核對設定。",["Use cache=eligible, bypass, off or none (no forwarding). Use ddns=20s for a cap in seconds, unmatched for a nonmatching name, off or none. Configuration only.","可加 cache=eligible（可用）、bypass（跳过）、off（停用）或 none（不转发）。ddns=20s 核对秒数上限，另可用 unmatched（未命中）、off 或 none。仅核对配置。"]],
+  ["快取預期 {0}，設定為 {1}",["Expected cache {0}, configured {1}","缓存预期 {0}，配置为 {1}"]],
+  ["DDNS 預期 {0}，設定為 {1}",["Expected DDNS {0}, configured {1}","DDNS 预期 {0}，配置为 {1}"]],
+  ["符合快取條件",["Cache eligible","符合缓存条件"]],
+  ["未啟用路徑快取",["Route cache disabled","未启用路径缓存"]],
+  ["DDNS 規則未命中",["No DDNS rule matched","DDNS 规则未命中"]],
+  ["DDNS 未啟用",["DDNS disabled","DDNS 未启用"]],
+  ["無法判定快取或 DDNS 設定",["Cache or DDNS configuration unknown","无法判断缓存或 DDNS 配置"]],
   ["離線診斷",["Offline diagnostics","离线诊断"]],
   ["多輪診斷報告",["Multi-round DNS report","多轮诊断报告"]],
   ["選取 diagnose_series.py 輸出的 JSON（最多 4 MiB）。只在此分頁讀取，不上傳或發送查詢。",["Choose a JSON report from diagnose_series.py (up to 4 MiB). This tab reads it locally without uploading it or sending queries.","选择 diagnose_series.py 输出的 JSON（最多 4 MiB）。仅在此标签页读取，不上传或发送查询。"]],

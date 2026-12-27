@@ -122,18 +122,86 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
     Some(step)
 }
 
-fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
-    let dynamic = p.tags.contains_key("dynamic_names") && matches_name(p, name, "$dynamic_names")?;
-    let ttl = if dynamic {
-        let steps = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
-        let max = steps
-            .iter()
-            .find_map(|step| step["exec"].as_str()?.strip_prefix("ttl 0-"))?;
-        Some(max.parse::<u32>().ok()?)
-    } else {
-        None
+struct CachePlan {
+    cache_enabled: bool,
+    ddns_enabled: bool,
+    ttl: Option<u32>,
+}
+
+fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
+    let ddns_enabled = p.tags.contains_key("dynamic_names");
+    let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
+    let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
+    let mut ttl_rules = outer
+        .iter()
+        .filter(|step| step["exec"].as_str().is_some_and(|s| s.starts_with("ttl ")));
+    let ttl_rule = ttl_rules.next();
+    if ttl_rules.next().is_some() {
+        return None;
+    }
+    let ttl = match (ddns_enabled, ttl_rule) {
+        (false, None) => None,
+        (true, Some(step)) if step["matches"] == json!(["qname $dynamic_names"]) => {
+            let seconds = step["exec"]
+                .as_str()?
+                .strip_prefix("ttl 0-")?
+                .parse::<u32>()
+                .ok()?;
+            if !(1..=3600).contains(&seconds) {
+                return None;
+            }
+            dynamic.then_some(seconds)
+        }
+        _ => return None,
     };
-    let cache = !dynamic && p.tags.contains_key(format!("{route}_cache").as_str());
+    // A missing or inconsistent cache call is not evidence of an intentional bypass.
+    let lookup_tag = format!("{route}_lookup");
+    let first_step = match p.tags.get(lookup_tag.as_str()) {
+        Some(inner) if outer.first()?["exec"] == format!("${lookup_tag}") => {
+            inner.as_array()?.first()?
+        }
+        None if !ddns_enabled => outer.first()?,
+        _ => return None,
+    };
+    let cache_tag = format!("{route}_cache");
+    let cache_enabled = match p.tags.get(cache_tag.as_str()) {
+        Some(args) => {
+            if !(1..=1_000_000).contains(&args["size"].as_u64()?)
+                || first_step["exec"] != format!("${cache_tag}")
+                || (ddns_enabled && first_step["matches"] != json!(["!qname $dynamic_names"]))
+                || (!ddns_enabled && first_step.get("matches").is_some())
+            {
+                return None;
+            }
+            true
+        }
+        None => {
+            let forward = match route {
+                "fallback" => "$standby".to_string(),
+                "gray" => "$local_tls".to_string(),
+                _ => format!("${route}_tls"),
+            };
+            if first_step["exec"] != forward {
+                return None;
+            }
+            false
+        }
+    };
+    Some(CachePlan {
+        cache_enabled,
+        ddns_enabled,
+        ttl,
+    })
+}
+
+fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
+    let CachePlan {
+        cache_enabled,
+        ddns_enabled,
+        ttl,
+    } = cache_plan(p, route, name)?;
+    let dynamic = ttl.is_some();
+    let cache = !dynamic && cache_enabled;
     let first = if cache { "cache_miss" } else { "lookup" };
     let steps = match route {
         "fallback" => vec![
@@ -181,7 +249,8 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         }
         _ => return None,
     };
-    let mut info = json!({"cache_eligible":cache,"ddns_ttl":ttl,
+    let mut info = json!({"cache_enabled":cache_enabled,"cache_eligible":cache,
+                "ddns_enabled":ddns_enabled,"ddns_ttl":ttl,
                 "deny_ip_check":p.tags.contains_key("unsafe_ips"),"upstreams":steps});
     if ["lookup", "route"].iter().any(|suffix| {
         p.tags
@@ -475,6 +544,35 @@ mod tests {
         let allowed = example("allowed.ads.test", "A");
         assert_eq!(allowed["filter_exception"], true);
         assert_eq!(allowed["reason"], "default");
+    }
+
+    #[test]
+    fn broken_cache_and_ttl_steps_do_not_become_disabled() {
+        let policy: Policy =
+            serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        let config = policy.compile().unwrap();
+        for missing in [
+            "dynamic_names",
+            "remote_route",
+            "remote_lookup",
+            "remote_cache",
+        ] {
+            let mut plugins = Plugins::load(&config, &policy).unwrap();
+            assert!(plugins.tags.remove(missing).is_some());
+            assert!(
+                lookup(&plugins, "remote", "dyn.example", 1).is_none(),
+                "{missing}"
+            );
+        }
+        for broken in [
+            json!([]),
+            json!([{"exec":"$remote_lookup"},{"exec":"ttl 0-0","matches":["qname $dynamic_names"]}]),
+            json!([{"exec":"$remote_lookup"},{"exec":"ttl 0-60"}]),
+        ] {
+            let mut plugins = Plugins::load(&config, &policy).unwrap();
+            plugins.tags.insert("remote_route", &broken);
+            assert!(lookup(&plugins, "remote", "dyn.example", 1).is_none());
+        }
     }
 
     #[test]

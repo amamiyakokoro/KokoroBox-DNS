@@ -761,10 +761,43 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
+        tab.fill("cache_entries", "32")
+        tab.fill("ddns_domains", "dynamic.example")
+        tab.fill("ddns_ttl", "20")
+        tab.fill("route_cases", "dynamic.example A remote cache=eligible ddns=1s")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        cache = {"en":"Expected cache eligible, configured bypass", "zh-Hans":"缓存预期 eligible，配置为 bypass",
+                 "zh-Hant":"快取預期 eligible，設定為 bypass"}
+        assert cache[lang] in tab.text("batch_result") and "20s" in tab.text("batch_result")
+        assert tab.js("el('batch_result').classList.contains('bad')")
+        tab.fill("test_name", "dynamic.example")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert "≤ 20 s" in tab.text("test_result")
+        unknown = tab.js("describeRoute({route:'remote',reason:'default',lookup:{upstreams:[{transport:'dot'}]}})")
+        path_unknown = {"en":"Upstream path unknown","zh-Hans":"无法判断上游路径","zh-Hant":"無法判定上游路徑"}[lang]
+        assert path_unknown in unknown
+        for lookup in (None, {}, {"upstreams":[]}, {"upstreams":[{"route":"remote","transport":"dot"}]},
+                       {"upstreams":[{"route":"remote","parallel":[]}]}):
+            description = tab.js("describeRoute({route:'remote',reason:'default',lookup:" + json.dumps(lookup) + "})")
+            assert path_unknown in description and "undefined" not in description
+        assert {"en":"Cache or DDNS configuration unknown","zh-Hans":"无法判断缓存或 DDNS 配置",
+                "zh-Hant":"無法判定快取或 DDNS 設定"}[lang] in unknown
+        tab.fill("route_cases", "dynamic.example AAAA remote cache=bypass ddns=20s")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary + " 1 / 1" in tab.text("batch_result")
+        tab.fill("ddns_ttl", "0")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert tab.js("el('batch_result').classList.contains('bad')") and "1 / 1" not in tab.text("batch_result")
+        for key in ("cache_entries", "ddns_domains", "ddns_ttl"):
+            tab.fill(key, "")
         tab.fill("local_transport", "doq")
         tab.fill("remote_dial_ip", "192.0.2.123")
         tab.fill("local_port", "8853")
@@ -1734,12 +1767,20 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert "空答案" in tab.text("test_result") and "停止向上游查詢 AAAA" in tab.text("test_result")
         tab.fill("test_qtype","A")
-        tab.fill("route_cases", "stream.example A fallback 6 via=mixed transport=dot+doh")
+        # The unsaved draft enables 256 entries, while the startup policy has no cache.
+        case = "stream.example A fallback 6 via=mixed transport=dot+doh ddns=off"
+        tab.fill("route_cases", case + " cache=off")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "通過 0 / 1" in tab.text("batch_result")
+        assert "快取預期 off，設定為 eligible" in tab.text("batch_result"), tab.text("batch_result")
+        tab.fill("route_cases", case + " cache=eligible")
         for button in ("verify_routes","verify_active"):
             tab.click("#" + button)
             tab.wait("!document.getElementById('workspace').inert")
         assert "通過 1 / 1" in tab.text("batch_result")
         assert "通過 0 / 1" in tab.text("batch_active")
+        assert "快取預期 eligible，設定為 off" in tab.text("batch_active"), tab.text("batch_active")
         assert not tab.js("el('batch_active').querySelectorAll('button').length")
         tab.click("#preview")
         tab.wait("document.getElementById('notice').textContent.includes('優先規則')")

@@ -339,7 +339,8 @@ class Native(unittest.TestCase):
         import hashlib
         f=self.f
         with f.running():
-            f.api("save",dict(revision=0,settings=dict(ordered_rules=["local domain:private.test"])))
+            f.api("save",dict(revision=0,settings=dict(ordered_rules=["local domain:private.test"],
+                resolution=dict(cache_entries=5, ddns_domains=["private.test"], ddns_ttl=1))))
             folder=f.workspace/f.api("prepare",dict(revision=1))["folder"]
         # This works after the supervisor has exited, without a session or any DNS.
         cmd=[f.cli,"check-change",folder]
@@ -355,6 +356,12 @@ class Native(unittest.TestCase):
             return proc
         via = check_batch(b"news.private.test AAAA remote - via=socks5 transport=dot => local 1 via=direct transport=doh")
         self.assertEqual(via.returncode, 0)
+        self.assertEqual(check_batch(b"news.private.test A remote cache=off ddns=off => local cache=bypass ddns=1s").returncode,0)
+        mismatch = check_batch(b"news.private.test A remote cache=off => local cache=off ddns=2s")
+        self.assertEqual(mismatch.returncode, 1)
+        failure = json.loads(mismatch.stdout)["candidate"]["routes"]["failures"][0]
+        self.assertEqual((failure["cache"], failure["ddns"]), ("bypass", "1s"))
+        self.assertFalse(check_batch(b"news.private.test A remote => local ddns=0s").stdout)
         protocol = check_batch(b"news.private.test AAAA remote transport=dot => local transport=dot")
         self.assertEqual(protocol.returncode, 1)
         self.assertEqual(json.loads(protocol.stdout)["candidate"]["routes"]["failures"][0]["transport"], "doh")
@@ -972,6 +979,15 @@ class Native(unittest.TestCase):
             self.assertEqual(response["failures"][0]["via"], "direct")
             self.assertEqual(response["failures"][0]["expected_via"], "socks5")
             self.assertEqual(f.api("route-check-active",dict(cases=text))["passed"],1)
+            cache_cases = "cdn7.test A group:media cache=bypass ddns=3600s\nexample.test A remote cache=eligible ddns=unmatched"
+            resolution = dict(cache_entries=10, ddns_domains=["cdn7.test"],ddns_ttl=3600)
+            request = dict(body,cases=cache_cases,settings=dict(settings,resolution=resolution))
+            result = f.api("route-check",request)
+            self.assertEqual(result,reference.request("/api/route-check",request))
+            self.assertEqual(result["passed"],2)
+            active = f.api("route-check-active",dict(cases=cache_cases))
+            self.assertEqual(active["passed"],0)
+            self.assertTrue(all(r["cache"] == r["ddns"] == "off" for r in active["failures"]))
             self.assertEqual(f.request("/api/route-check-active",body)[0],400)
             for bad in [dict(cases=1),dict(revision=1),dict(extra=True),dict(cases="bad..test A remote")]:
                 self.assertEqual(f.request("/api/route-check",dict(body,**bad))[0],400)

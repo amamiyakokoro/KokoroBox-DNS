@@ -74,6 +74,17 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
     );
     let paths = run(b"secret.cn A local - via=direct\nsecret.test A remote via=socks5\nlocalhost A loopback via=none");
     assert!(paths.status.success());
+    assert!(run(
+        b"secret.test A remote cache=off ddns=off\nlocalhost A loopback cache=none ddns=none"
+    )
+    .status
+    .success());
+    let missed = run(b"secret.cn A local cache=bypass ddns=3600s");
+    assert_eq!(missed.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&missed.stdout).unwrap();
+    assert_eq!(report["failures"][0]["expected_ddns"], "3600s");
+    assert_eq!(report["failures"][0]["ddns"], "off");
+    assert_eq!(report["failures"][0]["cache"], "off");
     let protocols = run(b"secret.cn A local transport=doh\nsecret.test AAAA remote transport=dot via=socks5\nlocalhost A loopback transport=none");
     assert!(protocols.status.success());
     let wrong = run(b"secret.test A remote via=direct transport=doh+dot");
@@ -111,6 +122,18 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
         "secret.cn A local 0",
         "secret.cn A ANY",
         "secret.cn A local - extra",
+        "secret.cn A local cache=",
+        "secret.cn A local cache=unknown",
+        "secret.cn A local cache=eligible cache=off",
+        "secret.cn A local ddns=off ddns=1s",
+        "secret.cn A local ddns=0s",
+        "secret.cn A local ddns=3601s",
+        "secret.cn A local ddns=20",
+        "secret.cn A local ddns=20ms",
+        "secret.cn A local ddns=+1s",
+        "secret.cn A local ddns=01s",
+        "secret.cn A local ddns=1.0s",
+        "secret.cn A local ddns=",
         "secret.cn A local transport=",
         "secret.cn A local transport=doh+",
         "secret.cn A local transport=doh+doh",
@@ -204,6 +227,8 @@ fn localized_help_keeps_the_same_syntax() {
             "--wait",
             "kokorobox status --json",
             "transport=SET",
+            "cache=eligible",
+            "ddns=1s..3600s",
             "localhost",
             "TLS",
         ] {

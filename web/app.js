@@ -1663,7 +1663,9 @@ function describeRoute(result) {
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
     hosts:"Hosts", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
-  const title = result.route === "group" ? "group:" + result.lookup.group : t(routes[result.route] || result.route);
+  const title = result.route === "group"
+    ? (result.lookup?.group ? "group:" + result.lookup.group : t("無法判定上游路徑"))
+    : t(routes[result.route] || result.route);
   const lines = [title + " · " + why];
   const trace = result.ordered_trace;
   if (trace?.match_count) {
@@ -1678,12 +1680,38 @@ function describeRoute(result) {
   if (result.filter_exception) lines.push(t("已套用過濾例外"));
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
   const lookup = result.lookup;
+  if (!lookup && ["local","remote","group","gray","fallback"].includes(result.route)) {
+    lines.push(t("無法判定上游路徑"),t("無法判定快取或 DDNS 設定"));
+  }
   if (lookup) {
-    if (lookup.cache_log) lines.push(t(lookup.cache_log === "bypass" ? "動態 DNS 略過快取" : "將記錄快取判定"));
-    const endpoint = s => ({doh:"DoH", dot:"DoT", doq:"DoQ"}[s.transport] + " / " + (s.path === "socks5" ? "SOCKS5" : t("直連")));
+    const cap = lookup.ddns_ttl;
+    const capped = Number.isInteger(cap) && cap >= 1 && cap <= 3600;
+    if (typeof lookup.cache_enabled !== "boolean" || typeof lookup.ddns_enabled !== "boolean" ||
+        (cap !== null && (!capped || !lookup.ddns_enabled)) ||
+        lookup.cache_eligible !== (lookup.cache_enabled && !capped)) {
+      lines.push(t("無法判定快取或 DDNS 設定"));
+    } else {
+      lines.push(t(!lookup.cache_enabled ? "未啟用路徑快取" :
+        lookup.cache_eligible ? "符合快取條件" : "動態 DNS 略過快取"));
+      lines.push(capped ? t("動態 DNS TTL") + " ≤ " + cap + " s" :
+        t(lookup.ddns_enabled ? "DDNS 規則未命中" : "DDNS 未啟用"));
+    }
+    if (lookup.cache_log) lines.push(t("將記錄快取判定"));
+    const endpoint = s => {
+      const transport = new Map([["doh","DoH"],["dot","DoT"],["doq","DoQ"]]).get(s?.transport);
+      if (!transport || !["socks5","direct"].includes(s.path)) return t("無法判定上游路徑");
+      return transport + " / " + (s.path === "socks5" ? "SOCKS5" : t("直連"));
+    };
     const when = {cache_miss:"快取未命中", always_standby:"同步查詢境外備援",
       primary_failed_or_threshold:"本地失敗或超過門檻", local_answer_rejected:"本地答案未通過"};
-    for (const step of lookup.upstreams) {
+    const steps = Array.isArray(lookup.upstreams) ? lookup.upstreams : [];
+    if (!steps.length) lines.push(t("無法判定上游路徑"));
+    for (const step of steps) {
+      if (!step || typeof step !== "object" || (!step.batch && !["local","remote"].includes(step.route)) ||
+          ("parallel" in step && (!Array.isArray(step.parallel) || !step.parallel.length))) {
+        lines.push(t("無法判定上游路徑"));
+        continue;
+      }
       const trigger = step.batch > 1 ? "前一批失敗或超過門檻" : when[step.when];
       const paths = (step.parallel || [step]).map(endpoint).join(" + ");
       const label = step.batch ? t("第 {0} 批", step.batch) : t(routes[step.route]);
@@ -1695,7 +1723,6 @@ function describeRoute(result) {
       const fb = lookup.fallback;
       lines.push(fb.threshold_ms + " ms · " + t(fb.primary_match === "all_local_ips" ? "要求全部 IP 符合本地清單" : "任一 IP 命中即可"));
     }
-    if (lookup.ddns_ttl) lines.push(t("動態 DNS TTL") + " ≤ " + lookup.ddns_ttl + " s");
     if (lookup.deny_ip_check) lines.push(t("檢查拒絕 IP"));
   }
   return lines.join("\n");
@@ -1765,7 +1792,9 @@ async function explain(active, batch = false) {
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
           (r.expected_via && r.expected_via !== r.via ? " · " + t("預期 {0}，設定為 {1}",r.expected_via,r.via) : "") +
-          (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : ""))].join("\n");
+          (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : "") +
+          (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
+          (r.expected_ddns && r.expected_ddns !== r.ddns ? " · " + t("DDNS 預期 {0}，設定為 {1}",r.expected_ddns,r.ddns) : ""))].join("\n");
     } else output.textContent = title + "\n" + describeRoute(result);
     if (!active) routeLinks(output, result, batch, valid);
   } catch (e) {

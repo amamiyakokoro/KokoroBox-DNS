@@ -473,10 +473,10 @@ bin=./target/debug/kokorobox-dns
 
 ```sh
 ./target/debug/kokorobox-dns route-check examples/policy.json <<'CASES'
-# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]
+# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [cache=MODE] [ddns=CAP]
 www.example.cn A local - via=direct transport=doh
-example.test AAAA remote via=socks5
-missing.home.arpa A refused - via=none
+example.test AAAA remote via=socks5 cache=off ddns=off
+missing.home.arpa A refused - via=none cache=none ddns=none
 CASES
 ```
 
@@ -488,6 +488,32 @@ CASES
 - 具名選項可獨立使用、順序不限，應放在規則項次之後。重複選項、重複協定、空值或未知內容會拒絕整批。省略選項不檢查該項預期。
 - 完整批次輸出 JSON 的 `total`、`passed` 和 `failures`。失敗項記錄輸入行號（含註解及空行）、預測路徑、規則及原因。報告可能包含群組代號，省略查詢名稱。全部通過才以 0 結束。任何格式錯誤會拒絕整批且不輸出局部報告。
 - CLI 依策略檔本身試算，不接受 `--proxy` 覆寫。驗收僅比較分流決策，無法保證實際出口、上游答案、快取、TTL 或 AGH 行為。實際查詢結果另用 [遷移前離線比對](#遷移前離線比對) 核對。
+
+#### 批次核對快取與 DDNS
+
+`route-check`、`check-change DIR --routes` 兩側及 Web「分流試算」都可加以下兩個條件。兩者相互獨立。以 `examples/advanced.json` 為例。
+
+```sh
+./target/debug/kokorobox-dns route-check examples/advanced.json <<'CASES'
+x.dyn.example A remote cache=bypass ddns=20s
+gray.example AAAA gray transport=doh+dot cache=eligible ddns=unmatched
+files.home.arpa A static cache=none ddns=none
+CASES
+```
+
+| 預期 | 編譯後的意義 |
+|---|---|
+| `cache=eligible` | 所選路徑有快取，此名稱符合使用資格。是否命中仍未知。 |
+| `cache=bypass` | 有快取，但該名稱因 DDNS 規則略過快取。 |
+| `cache=off` | 轉送路徑未啟用快取。容量省略或明列 0 都會停用，DDNS 上限仍可生效。 |
+| `ddns=20s` | 命中 DDNS 規則，指定的 TTL 上限須恰為 20 秒。使用 1 至 3600 的十進位整數加小寫 s，不加前導零。 |
+| `ddns=unmatched` | 已啟用 DDNS，該名稱未匹配後綴。 |
+| `ddns=off` | 轉送路徑未配置 DDNS。 |
+| `cache=none`、`ddns=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
+
+沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache` 或 `expected_ddns`、`ddns`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。明列 `null` 代表此查詢不套用上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
+
+設定上限不允許 0 秒。實際 DNS 記錄的 TTL 可以是 0 秒，缺測仍屬未知。這些檢查不送出查詢，無法證明 TLS 握手、實際代理出口、快取讀寫、DDNS 更新或客戶端收到的 TTL。AGH 的前端快取另行驗證。
 
 ### 本地紀錄與私有網域
 

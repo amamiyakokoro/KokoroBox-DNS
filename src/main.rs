@@ -83,6 +83,7 @@ source-add archives a local list in a private workspace. sources lists versions.
 import-set checks a local text list from stdin and prints JSON. No policy is changed.
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
 transport=SET requires the exact configured set (doh, dot, doq joined with +, or none). No handshake or egress test.
+Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
 web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web disables the console.
@@ -111,6 +112,7 @@ source-add 保存清單到私有工作目錄。sources 列出版本。source-sho
 import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
 transport=SET 核對設定的完整協定集合（doh、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
+可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
 run 和 cache-check 預設使用隨附的 MosDNS。agh 獨立啟動隨附的 AdGuard Home。
@@ -138,6 +140,7 @@ source-add 保存列表到私有工作目录。sources 列出版本。source-sho
 import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
 transport=SET 核对配置的完整协议集合（doh、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
+可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
 run 和 cache-check 默认使用随附的 MosDNS。agh 独立启动随附的 AdGuard Home。

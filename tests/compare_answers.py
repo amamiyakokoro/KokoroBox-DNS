@@ -264,6 +264,18 @@ class OfflineComparison(unittest.TestCase):
                     *({"min_ttl": n} for n in (-1, True, 1.2, 2**31))):
             self.check_case(bad, {}, 2)
 
+    def test_observed_ttl_zero_is_valid_but_missing_is_not_zero(self):
+        # Measured TTLs are not the policy's strictly positive DDNS cap.
+        case = dict(require_answer=True, max_ttl=1)
+        record = dict(type="A", value="192.0.2.4")
+        for ttl in (0, 1):
+            self.check_case(case, {"answers":[dict(record, ttl=ttl)]}, 0)
+        self.check_case(case, {"answers":[record]}, 2)
+        for invalid in (None, False, -1, "0"):
+            self.check_case(case, {"answers":[dict(record, ttl=invalid)]}, 2)
+        too_long = self.check_case(case, {"answers":[dict(record, ttl=2)]}, 1)
+        self.assertEqual([d["fields"] for d in too_long["differences"]], [["ttl_limit"]] * 2)
+
     def test_elapsed_budgets_compare_matching_transports_only(self):
         plan = self.old.with_name("plan.json")
         limits = dict(max_elapsed_us=120000, max_increase_us=20000)
