@@ -2,6 +2,7 @@
 use super::{dispatch, parse_query, Plugins};
 use crate::policy::{group_name, Policy};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 pub const MAX: usize = 16384;
 pub const LIMIT: &str = "expected 1..32 route cases within 16384 bytes";
@@ -19,13 +20,41 @@ pub enum Version {
     Candidate,
 }
 
+#[derive(Debug, PartialEq)]
+struct Upstream {
+    via: &'static str,
+    transport: String,
+}
+
+fn transport_name(value: &str) -> Option<&str> {
+    matches!(value, "doh" | "dot" | "doq").then_some(value)
+}
+
+// Normalize expectations as an exact set. Repeated configured nodes are fine,
+// repeated terms in a case usually indicate a typo.
+fn transport_set(value: &str) -> Option<String> {
+    if value == "none" {
+        return Some(value.into());
+    }
+    let mut names = BTreeSet::new();
+    for term in value.split('+') {
+        if !names.insert(transport_name(term)?) {
+            return None;
+        }
+    }
+    Some(names.into_iter().collect::<Vec<_>>().join("+"))
+}
+
 // Classify every possible miss path, including conditional fallback and all
 // parallel servers. Missing evidence on a forwarding route is never "none".
-fn upstream_path(report: &Value, kind: u16) -> Option<&'static str> {
+fn upstream_path(report: &Value, kind: u16) -> Option<Upstream> {
     let route = report["route"].as_str()?;
     let expected_steps = match route {
         "static" | "static_ptr" | "loopback" | "empty" | "blocked" | "refused" | "nxdomain" => {
-            return report.get("lookup").is_none().then_some("none");
+            return report.get("lookup").is_none().then(|| Upstream {
+                via: "none",
+                transport: "none".into(),
+            });
         }
         "fallback" => Some(2),
         "gray" if matches!(kind, 1 | 28) => Some(2),
@@ -37,12 +66,13 @@ fn upstream_path(report: &Value, kind: u16) -> Option<&'static str> {
     if expected_steps.is_some_and(|n| n != steps.len()) {
         return None;
     }
+    let mut transports = BTreeSet::new();
     let mut direct = false;
     let mut proxy = false;
     for step in steps {
         let nodes = match step.get("parallel") {
             None => std::slice::from_ref(step),
-            Some(list) if step.get("path").is_none() => {
+            Some(list) if step.get("path").is_none() && step.get("transport").is_none() => {
                 let nodes = list.as_array()?;
                 nodes.first()?;
                 nodes.as_slice()
@@ -50,6 +80,10 @@ fn upstream_path(report: &Value, kind: u16) -> Option<&'static str> {
             _ => return None,
         };
         for node in nodes {
+            if node.get("parallel").is_some() {
+                return None;
+            }
+            transports.insert(transport_name(node["transport"].as_str()?)?);
             match node["path"].as_str()? {
                 "direct" => direct = true,
                 "socks5" => proxy = true,
@@ -57,12 +91,16 @@ fn upstream_path(report: &Value, kind: u16) -> Option<&'static str> {
             }
         }
     }
-    match (direct, proxy) {
-        (true, true) => Some("mixed"),
-        (true, false) => Some("direct"),
-        (false, true) => Some("socks5"),
-        (false, false) => None,
-    }
+    let via = match (direct, proxy) {
+        (true, true) => "mixed",
+        (true, false) => "direct",
+        (false, true) => "socks5",
+        (false, false) => return None,
+    };
+    Some(Upstream {
+        via,
+        transport: transports.into_iter().collect::<Vec<_>>().join("+"),
+    })
 }
 
 pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, String> {
@@ -114,7 +152,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             return Err(invalid());
         }
         // Omission ignores position, '-' explicitly requires no ordered rule.
-        let wanted = match fields.next_if(|s| !s.starts_with("via=")) {
+        let wanted = match fields.next_if(|s| !s.contains('=')) {
             None => None,
             Some("-") => Some(Value::Null),
             Some(n) if n.bytes().all(|b| b.is_ascii_digit()) => Some(json!(n
@@ -124,15 +162,18 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                 .ok_or_else(invalid)?)),
             _ => return Err(invalid()),
         };
-        let via = match fields.next() {
-            None => None,
-            Some(field) => match field.strip_prefix("via=") {
-                Some(v @ ("direct" | "socks5" | "mixed" | "none")) => Some(v),
+        let mut via = None;
+        let mut transport = None;
+        for field in fields {
+            match field.split_once('=') {
+                Some(("via", v @ ("direct" | "socks5" | "mixed" | "none"))) if via.is_none() => {
+                    via = Some(v)
+                }
+                Some(("transport", value)) if transport.is_none() => {
+                    transport = Some(transport_set(value).ok_or_else(invalid)?);
+                }
                 _ => return Err(invalid()),
-            },
-        };
-        if fields.next().is_some() {
-            return Err(invalid());
+            }
         }
         let (name, kind) = parse_query(name, kind).map_err(|_| invalid())?;
         let result = dispatch(&plugins, &name, kind).ok_or("unsupported compiled policy")?;
@@ -152,12 +193,17 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let path = upstream_path(&result, kind).ok_or("unsupported compiled policy")?;
         if actual != expected
             || wanted.is_some_and(|n| n != result["rule"])
-            || via.is_some_and(|v| v != path)
+            || via.is_some_and(|v| v != path.via)
+            || transport.as_ref().is_some_and(|v| *v != path.transport)
         {
             let mut failure = json!({"line":line, "route":actual, "rule":result["rule"], "reason":result["reason"]});
             if let Some(v) = via {
-                failure["via"] = json!(path);
+                failure["via"] = json!(path.via);
                 failure["expected_via"] = json!(v);
+            }
+            if let Some(v) = transport {
+                failure["expected_transport"] = json!(v);
+                failure["transport"] = json!(path.transport);
             }
             failures.push(failure);
         }
@@ -180,7 +226,7 @@ mod tests {
             json!([{}]),
             json!([{"parallel":[]}]),
             json!([{"path":"direct"},{"path":null}]),
-            json!([{"parallel":[{"path":"socks5"},{"path":"unknown"}]}]),
+            json!([{"parallel":[{"path":"socks5","transport":"dot"},{"path":"unknown","transport":"doh"}]}]),
             json!([{"path":"direct","parallel":[{"path":"socks5"}]}]),
         ] {
             assert_eq!(
@@ -199,10 +245,55 @@ mod tests {
     #[test]
     fn missing_conditional_step_is_not_a_single_known_path() {
         for route in ["gray", "fallback"] {
-            let partial = json!({"route":route,"lookup":{"upstreams":[{"path":"direct"}]}});
+            let partial =
+                json!({"route":route,"lookup":{"upstreams":[{"path":"direct","transport":"doh"}]}});
             assert_eq!(upstream_path(&partial, 1), None);
             assert_eq!(upstream_path(&partial, 28), None);
         }
+    }
+
+    #[test]
+    fn rejects_unknown_transports_in_any_branch() {
+        for step in [
+            json!({"path":"direct"}),
+            json!({"transport":"dot"}),
+            json!({"path":"direct","transport":null}),
+            json!({"path":"direct","transport":false}),
+            json!({"path":"direct","transport":"none"}),
+            json!({"parallel":[{"path":"direct","transport":"dot"},{"path":"socks5","transport":"?"}]}),
+            json!({"path":"socks5","transport":"udp"}),
+            json!({"parallel":[{"path":"direct","transport":"dot"},{"path":"direct"}]}),
+            json!({"transport":"doh","parallel":[{"path":"direct","transport":"dot"}]}),
+        ] {
+            let report = json!({"route":"fallback","lookup":{"upstreams":[
+                {"path":"direct","transport":"doh"}, step
+            ]}});
+            assert_eq!(upstream_path(&report, 1), None);
+        }
+    }
+
+    #[test]
+    fn exact_set_includes_parallel_and_late_batches() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        let third = json!({"transport":"doq","server_name":"third.test","dial_ip":"203.0.113.8","port":853});
+        input["upstream_groups"] = json!([{"name":"media","path":"direct","concurrent":2,
+            "upstreams":[input["local"],input["remote"],third]}]);
+        input["ordered_rules"] = json!(["group:media full:video.test"]);
+        input["default"] = json!("fallback");
+        let policy = serde_json::from_value(input).unwrap();
+        let cases = "video.test A group:media 1 transport=dot+doh+doq via=direct\n\
+            other.test A fallback via=mixed transport=dot+doh\n\
+            gray.example AAAA gray transport=doh+dot\n\
+            gray.example TXT gray transport=dot\n\
+            files.home.arpa A static transport=none";
+        assert_eq!(check(&policy, cases).unwrap()["passed"], 5);
+        let result = check(&policy, "video.test A group:media transport=dot+doh").unwrap();
+        assert_eq!(result["passed"], 0);
+        let failure = &result["failures"][0];
+        assert_eq!(failure["transport"], "doh+doq+dot");
+        assert_eq!(failure["expected_transport"], "doh+dot");
+        assert!(failure.get("via").is_none());
     }
 
     #[test]
@@ -215,7 +306,8 @@ mod tests {
         input["upstream_groups"] = json!([{"name":"media","path":"remote","concurrent":2,
             "upstreams":[input["local"],input["remote"],third]}]);
         input["ordered_rules"] = json!(["group:media full:video.test"]);
-        let cases = "other.test A fallback via=mixed\ngray.example AAAA gray via=mixed\n\
+        let cases =
+            "other.test A fallback via=mixed transport=dot+doh\ngray.example AAAA gray via=mixed\n\
                      gray.example TXT gray via=socks5\nvideo.test A group:media 1 via=socks5\n\
                      files.home.arpa A static - via=none";
         let policy = serde_json::from_value(input.clone()).unwrap();

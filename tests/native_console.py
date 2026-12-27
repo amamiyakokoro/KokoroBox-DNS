@@ -353,8 +353,11 @@ class Native(unittest.TestCase):
             proc=subprocess.run([*cmd,"--routes"],input=text,capture_output=True,timeout=5)
             self.assertNotIn(b"private.test",proc.stdout+proc.stderr)
             return proc
-        via = check_batch(b"news.private.test AAAA remote - via=socks5 => local 1 via=direct")
+        via = check_batch(b"news.private.test AAAA remote - via=socks5 transport=dot => local 1 via=direct transport=doh")
         self.assertEqual(via.returncode, 0)
+        protocol = check_batch(b"news.private.test AAAA remote transport=dot => local transport=dot")
+        self.assertEqual(protocol.returncode, 1)
+        self.assertEqual(json.loads(protocol.stdout)["candidate"]["routes"]["failures"][0]["transport"], "doh")
         wrong = check_batch(b"news.private.test AAAA remote via=socks5 => local via=socks5")
         self.assertEqual(wrong.returncode, 1)
         self.assertEqual(json.loads(wrong.stdout)["candidate"]["routes"]["failures"][0]["via"], "direct")
@@ -960,7 +963,7 @@ class Native(unittest.TestCase):
                 self.assertNotIn(".test",json.dumps(response))
                 self.assertEqual(response["passed"],passed)
             self.assertEqual(f.api("route-check-active",dict(cases=cases))["passed"],1)
-            text = "cdn7.test A group:media 1 via=direct\nx.test HTTPS nxdomain 2 via=none\nexample.test A remote via=socks5"
+            text = "cdn7.test A group:media 1 via=direct transport=doh\nx.test HTTPS nxdomain 2 via=none transport=none\nexample.test A remote via=socks5 transport=dot"
             request = dict(body, cases=text)
             self.assertEqual(f.api("route-check",request)["passed"],3)
             request["settings"] = dict(settings, remote_path="direct")

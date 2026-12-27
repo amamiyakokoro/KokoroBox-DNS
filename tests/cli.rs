@@ -74,11 +74,15 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
     );
     let paths = run(b"secret.cn A local - via=direct\nsecret.test A remote via=socks5\nlocalhost A loopback via=none");
     assert!(paths.status.success());
-    let wrong = run(b"secret.test A remote via=direct");
+    let protocols = run(b"secret.cn A local transport=doh\nsecret.test AAAA remote transport=dot via=socks5\nlocalhost A loopback transport=none");
+    assert!(protocols.status.success());
+    let wrong = run(b"secret.test A remote via=direct transport=doh+dot");
     assert_eq!(wrong.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&wrong.stdout).unwrap();
     assert_eq!(report["failures"][0]["via"], "socks5");
     assert_eq!(report["failures"][0]["expected_via"], "direct");
+    assert_eq!(report["failures"][0]["transport"], "dot");
+    assert_eq!(report["failures"][0]["expected_transport"], "doh+dot");
     for hidden in ["secret", "127.0.0.1", "7890", "198.51"] {
         assert!(!report.to_string().contains(hidden));
     }
@@ -107,6 +111,12 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
         "secret.cn A local 0",
         "secret.cn A ANY",
         "secret.cn A local - extra",
+        "secret.cn A local transport=",
+        "secret.cn A local transport=doh+",
+        "secret.cn A local transport=doh+doh",
+        "secret.cn A local transport=none+dot",
+        "secret.cn A local transport=udp",
+        "secret.cn A local transport=doh transport=dot",
         "secret.cn A local via=",
         "secret.cn A local via=unknown",
         "secret.cn A local via=socks5 via=direct",
@@ -193,6 +203,7 @@ fn localized_help_keeps_the_same_syntax() {
             "--proxy",
             "--wait",
             "kokorobox status --json",
+            "transport=SET",
             "localhost",
             "TLS",
         ] {

@@ -350,7 +350,7 @@ kokorobox-dns check-change runtime/policy.web/change-EXAMPLE www.example.org AAA
 
 加上名稱與記錄類型時，JSON 的 `candidate.prediction` 與 `rollback.prediction` 分別列出同一查詢的預測路徑。不透過網路查詢，不確認實際回覆或快取狀態，也不會切換服務。Web 匯出採用相同的重讀驗證，沒有提供任意路徑讀取功能。
 
-要一次核對兩份設定，使用 `check-change DIR --routes`。沿用[批次驗收分流](#批次驗收分流)的上限與語法。沒有箭頭的項目同時約束兩份策略。有意變更時，以 `=>` 分隔回退版本（左）與候選版本（右）的預期。兩側可以分別指定規則項次及上游方式。例如 `site.test A remote via=socks5 => local 1 via=direct`。以下為合成情境，假設候選新增一筆 Hosts 記錄。
+要一次核對兩份設定，使用 `check-change DIR --routes`。沿用[批次驗收分流](#批次驗收分流)的上限與語法。沒有箭頭的項目同時約束兩份策略。有意變更時，以 `=>` 分隔回退版本（左）與候選版本（右）的預期。兩側可以分別指定規則項次、上游方式及協定。例如 `site.test A remote via=socks5 transport=dot => local 1 via=direct transport=doh`。以下為合成情境，假設候選新增一筆 Hosts 記錄。
 
 ```sh
 kokorobox-dns check-change runtime/policy.web/change-EXAMPLE --routes <<'CASES'
@@ -473,8 +473,8 @@ bin=./target/debug/kokorobox-dns
 
 ```sh
 ./target/debug/kokorobox-dns route-check examples/policy.json <<'CASES'
-# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none]
-www.example.cn A local - via=direct
+# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]
+www.example.cn A local - via=direct transport=doh
 example.test AAAA remote via=socks5
 missing.home.arpa A refused - via=none
 CASES
@@ -482,8 +482,10 @@ CASES
 
 - 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
-- 最後可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
+- 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
 - 未填 `via=` 的舊樣本維持原本判定。若有指定且案例失敗，報告另列 `expected_via` 和 `via`。未知方式、缺少必要的上游設定或無法判讀的轉送資料都會拒絕整批。此處只核對配置，不建立連線，也不代表每個上游都曾收到查詢。
+- `transport=` 核對所有可能上游的完整加密協定集合。用 `+` 連接小寫 `doh`、`dot`、`doq`，順序不限。只在明確不轉送時使用 `none`。例如 `gray.example A gray transport=doh+dot` 同時要求兩種協定，僅有 DoH 或另含 DoQ 都不通過。相同協定的多個節點只計一次。涵蓋並行及後續備援，無法據此辨認節點、先後順序或驗證 TLS 握手。失敗時 `expected_transport` 與 `transport` 按字母排序。
+- 具名選項可獨立使用、順序不限，應放在規則項次之後。重複選項、重複協定、空值或未知內容會拒絕整批。省略選項不檢查該項預期。
 - 完整批次輸出 JSON 的 `total`、`passed` 和 `failures`。失敗項記錄輸入行號（含註解及空行）、預測路徑、規則及原因。報告可能包含群組代號，省略查詢名稱。全部通過才以 0 結束。任何格式錯誤會拒絕整批且不輸出局部報告。
 - CLI 依策略檔本身試算，不接受 `--proxy` 覆寫。驗收僅比較分流決策，無法保證實際出口、上游答案、快取、TTL 或 AGH 行為。實際查詢結果另用 [遷移前離線比對](#遷移前離線比對) 核對。
 

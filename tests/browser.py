@@ -749,7 +749,7 @@ def check_languages(tab, editor, tmp):
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
         assert {"en":"Wildcard hosts","zh-Hans":"通配符固定解析","zh-Hant":"萬用字元固定解析"}[lang] in tab.text("test_result")
-        tab.fill("route_cases", "nas.home.arpa AAAA static - via=none\nads.example A local via=direct")
+        tab.fill("route_cases", "nas.home.arpa AAAA static - via=none transport=none\nads.example A local via=direct transport=doh")
         tab.click("#verify_routes")
         tab.wait("!document.getElementById('workspace').inert")
         summary = {"en":"Passed","zh-Hans":"通过","zh-Hant":"通過"}[lang]
@@ -758,6 +758,11 @@ def check_languages(tab, editor, tmp):
         expected_via = {"en":"Expected direct, configured none","zh-Hans":"预期 direct，配置为 none",
                         "zh-Hant":"預期 direct，設定為 none"}
         assert expected_via[lang] in tab.text("batch_result")
+        protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
+                    "zh-Hant":"上游協定預期 doh，設定為 none"}
+        assert protocol[lang] in tab.text("batch_result")
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options' && "
+                      "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
         tab.fill("local_transport", "doq")
@@ -1729,7 +1734,7 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert "空答案" in tab.text("test_result") and "停止向上游查詢 AAAA" in tab.text("test_result")
         tab.fill("test_qtype","A")
-        tab.fill("route_cases", "stream.example A fallback 6 via=mixed")
+        tab.fill("route_cases", "stream.example A fallback 6 via=mixed transport=dot+doh")
         for button in ("verify_routes","verify_active"):
             tab.click("#" + button)
             tab.wait("!document.getElementById('workspace').inert")
