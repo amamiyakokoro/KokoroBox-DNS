@@ -264,6 +264,68 @@ class OfflineComparison(unittest.TestCase):
                     *({"min_ttl": n} for n in (-1, True, 1.2, 2**31))):
             self.check_case(bad, {}, 2)
 
+    def test_elapsed_budgets_compare_matching_transports_only(self):
+        plan = self.old.with_name("plan.json")
+        limits = dict(max_elapsed_us=120000, max_increase_us=20000)
+        self.check_case(limits, {"elapsed_us": 120000}, 0)
+        old = sample(row(elapsed_us=90000), row(transport="tcp", elapsed_us=150000))
+        new = sample(row(transport="tcp", elapsed_us=120001), row(elapsed_us=110001))
+        self.compare(old, new, 0)  # No plan, no timing gate.
+        report = self.cli(1, "--plan", plan, self.old, self.new)
+        self.assertEqual({d["transport"]: d["fields"] for d in report["differences"]},
+                         {"tcp": ["elapsed_limit"], "udp": ["elapsed_increase"]})
+        for private in ("90000", "120001", "110001", "hidden", "192.0.2"):
+            self.assertNotIn(private, str(report))
+        self.compare(old, sample(row(elapsed_us=110000), row(transport="tcp", elapsed_us=0)), 0)
+        self.cli(0, "--plan", plan, self.old, self.new)
+        both = self.check_case(limits, {"elapsed_us": 120001}, 1)
+        self.assertEqual([d["fields"] for d in both["differences"]], [["elapsed_limit"]] * 2)
+
+    def test_elapsed_missing_zero_and_other_failures(self):
+        plan = self.old.with_name("plan.json")
+        limits = dict(max_elapsed_us=0, max_increase_us=0)
+        self.check_case(limits, {"elapsed_us": 0}, 0)
+        report = self.check_case(limits, {}, 1)
+        self.assertEqual([d["fields"] for d in report["differences"]],
+                         [["candidate_elapsed_missing", "baseline_elapsed_missing"]] * 2)
+        before = sample(row(elapsed_us=0), row(transport="tcp"))
+        after = sample(row(elapsed_us=1, rcode=2, answers=[]), row(transport="tcp", elapsed_us=0))
+        self.compare(before, after, 1)
+        report = self.cli(1, "--plan", plan, self.old, self.new)
+        self.assertEqual(report["differences"][0]["fields"], ["baseline_elapsed_missing"])
+        self.assertEqual(report["differences"][1]["fields"],
+                         ["rcode", "answers", "unexpected_rcode", "candidate_elapsed_error",
+                          "elapsed_limit", "elapsed_increase"])
+        self.check_case({"max_elapsed_us": 0}, {"elapsed_us": 0}, 0)
+        self.old.write_text(json.dumps(before))
+        self.cli(0, "--plan", plan, self.old, self.new)
+
+    def test_measured_zero_is_distinct_from_failed_or_absent_timing(self):
+        limits = dict(max_elapsed_us=0, max_increase_us=0)
+        self.check_case(limits, {"elapsed_us": 0}, 0)
+        self.check_case(limits, {"elapsed_us": 1}, 1)
+        self.check_case(dict(limits, rcode=3), {"answers": [], "elapsed_us": 0}, 0)
+        for code in (2, 5):
+            # Identical errors on both sides never qualify, even at zero.
+            for elapsed in (0, 1):
+                report = self.check_case(dict(max_elapsed_us=1, max_increase_us=0, rcode=code),
+                                         {"answers": [], "elapsed_us": elapsed}, 1)
+                self.assertEqual([d["fields"] for d in report["differences"]],
+                                 [["candidate_elapsed_error", "baseline_elapsed_error"]] * 2)
+            report = self.check_case(dict(limits, rcode=code), {"answers": []}, 1)
+            self.assertIn("candidate_elapsed_missing", report["differences"][0]["fields"])
+        # Diagnostics without a DNS response may include elapsed_us but no rcode.
+        for status in ("INVALID", "UNAVAILABLE"):
+            self.compare(sample(row()), sample(dict(case_id="c1", transport="udp", qtype="A",
+                                                     status=status, elapsed_us=0)), 2)
+
+    def test_elapsed_input_is_an_optional_exact_integer(self):
+        self.check_case({"max_elapsed_us": 2**53-1}, {"elapsed_us": 2**53-1}, 0)
+        for bad in (None, True, -1, 1.25, "secret", 2**53):
+            self.compare(sample(row()), sample(row(elapsed_us=bad)), 2)
+            for key in ("max_elapsed_us", "max_increase_us"):
+                self.check_case({key: bad}, {}, 2)
+
     def test_negative_soa_observations_and_missing_sides(self):
         def observation(**fields):
             return sample(row(rcode=3, answers=[], **fields))

@@ -852,6 +852,19 @@ python3 -B tools/compare_answers.py --plan plan.json baseline.json candidate.jso
 - 每筆預期記錄包含 `type`、`value` 及與樣本一致的選填 `owner`，不填 `ttl`，TTL 上限仍用 `max_ttl`。含 CNAME 時所有記錄均須明列 owner，且別名須形成一條無循環的鏈。若有最終記錄，其類型須與查詢相符，owner 須為鏈尾。清單未收錄原始查詢名，無法核實鏈起點或外部資料來源。僅使用已獨立確認且與樣本一致去識別的預期值。
 - `planned` 是預期筆數，`missing_both` 是兩份都缺的筆數。未列入清單、漏測、路徑或回覆碼不符、TTL 超限均回傳 1。跨主機、重複案例、空清單或缺少任一預期路徑會回傳 2。清單本身不提供實際路徑證據，也不能判定上游答案真偽。
 
+### 查詢耗時驗收
+
+樣本的每筆 `rows` 可附 `elapsed_us`，單位與 CLI `query` 回報的微秒一致。在 `--plan` 的案例中可選填下列欄位，分別核對同一案例、查詢類型和傳輸協議，兩個限制都包含等號。
+
+- `max_elapsed_us` 限制候選耗時，超出回報 `elapsed_limit`。基準也很慢時仍能攔下。
+- `max_increase_us` 限制候選比基準多花的時間，超出回報 `elapsed_increase`。填 0 表示不允許變慢。
+
+例如在案例加入 `"max_elapsed_us": 250000, "max_increase_us": 50000`，表示 UDP、TCP 各自最多 250 毫秒，且各自最多比基準慢 50 毫秒。三個數值均須為 0 至 9007199254740991 的整數。缺少必要耗時會回報 `candidate_elapsed_missing` 或 `baseline_elapsed_missing`，不會當作 0。耗時驗收僅接受 NOERROR 和 NXDOMAIN。即使原本期望 SERVFAIL 或 REFUSED，該回覆也不能證明滿足耗時要求，依使用的測量值回報 `candidate_elapsed_error` 或 `baseline_elapsed_error`。缺少整筆查詢仍依原規則報錯。未指定限制時，耗時差異不影響既有判定，報告不列出原始耗時。
+
+[CLI 計時](../src/query.rs) 以 `Instant` 量度回環 DNS 傳送至收包的時間，包含 TCP 建連，不含其後的封包解碼。`as_micros()` 捨去不足一微秒的部分，因此有效回覆可明列整數 `0`。微秒是輸出單位，系統時鐘的實際解析度未必達一微秒。缺欄代表未量測，`null`、小數與布林值為無效輸入。`diagnose` 的 INVALID 或 UNAVAILABLE 也可能有等候耗時，但沒有可驗收的 DNS 回覆碼，不能當成有效樣本。
+
+請將冷啟動與熱快取分開編號，一次取樣用一個案例代號。這是逐筆檢查，無法從單次比對推算長期 P95 或判定逾時原因。不要將沒有 DNS 回覆的逾時填成成功或零耗時。
+
 ### 負回覆的 SOA 驗收
 
 對有 SOA 的 NXDOMAIN（`rcode: 3`）或 NODATA（`rcode: 0`），可在基準及候選的空答案樣本加入 `negative_soa`。抄錄 Authority 中 SOA 記錄的 TTL 與 MINIMUM，兩者均為 0 至 2147483647 的整數秒。不要帶入網域、郵件地址或序號。範例為一筆 UDP 樣本，TCP 需另記。

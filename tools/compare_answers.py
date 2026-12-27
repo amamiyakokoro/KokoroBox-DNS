@@ -89,6 +89,22 @@ def negative_ttl(row):
     return min(ttl_seconds(soa["ttl"]), ttl_seconds(soa["minimum"]))
 
 
+def microseconds(fields, key):
+    if key not in fields:
+        return None
+    value = fields[key]
+    require(type(value) is int and 0 <= value <= 2**53 - 1)
+    return value
+
+
+class Observation(NamedTuple):
+    code: int
+    answers: dict
+    route: str | None
+    negative: int | None
+    elapsed: int | None
+
+
 def load(path):
     doc = document(path)
     require(isinstance(doc, dict) and doc.keys() == {"host_id", "rows"})
@@ -96,7 +112,7 @@ def load(path):
     require(isinstance(doc["rows"], list) and doc["rows"])
     rows = {}
     for row in doc["rows"]:
-        require(isinstance(row, dict) and row.keys() - {"route", "negative_soa"} == {
+        require(isinstance(row, dict) and row.keys() - {"route", "negative_soa", "elapsed_us"} == {
             "case_id", "transport", "qtype", "rcode", "answers"
         })
         key = token(row["case_id"]), row["transport"], row["qtype"]
@@ -105,7 +121,8 @@ def load(path):
         route = token(row["route"]) if "route" in row else None
         if route and route.lower() in UNKNOWN_ROUTES:
             route = None
-        rows[key] = row["rcode"], records(row["answers"]), route, negative_ttl(row)
+        rows[key] = Observation(row["rcode"], records(row["answers"]), route, negative_ttl(row),
+                                microseconds(row, "elapsed_us"))
     return host, rows
 
 
@@ -160,6 +177,8 @@ class Target(NamedTuple):
     expected: frozenset | None
     require_answer: bool
     negative_limit: int | None
+    elapsed_limit: int | None
+    increase_limit: int | None
 
 
 def load_plan(path, host):
@@ -168,7 +187,8 @@ def load_plan(path, host):
     require(isinstance(doc, dict) and doc.keys() == {"host_id", "cases"} and doc["host_id"] == host)
     require(isinstance(doc["cases"], list) and doc["cases"])
     targets = {}
-    options = {"min_ttl", "max_ttl", "expected_answers", "require_answer", "max_negative_ttl"}
+    options = {"min_ttl", "max_ttl", "expected_answers", "require_answer", "max_negative_ttl",
+               "max_elapsed_us", "max_increase_us"}
     for case in doc["cases"]:
         require(isinstance(case, dict) and case.keys() - options == {
             "case_id", "qtype", "rcode", "routes"
@@ -194,8 +214,31 @@ def load_plan(path, host):
         for transport, route in routes.items():
             key = case_id, transport, kind
             require(key not in targets and token(route).lower() not in UNKNOWN_ROUTES)
-            targets[key] = Target(code, route, minimum, maximum, expected, positive, negative_limit)
+            targets[key] = Target(code, route, minimum, maximum, expected, positive, negative_limit,
+                                  microseconds(case, "max_elapsed_us"), microseconds(case, "max_increase_us"))
     return targets
+
+
+def timing_differences(target, baseline, candidate):
+    # NOERROR and NXDOMAIN can both be usable responses. A fast failure
+    # cannot satisfy a timing budget or serve as a speed reference.
+    fields = []
+    if target.elapsed_limit is None and target.increase_limit is None:
+        return fields
+    if candidate.code not in (0, 3):
+        fields.append("candidate_elapsed_error")
+    if candidate.elapsed is None:
+        fields.append("candidate_elapsed_missing")
+    elif target.elapsed_limit is not None and candidate.elapsed > target.elapsed_limit:
+        fields.append("elapsed_limit")
+    if target.increase_limit is not None:
+        if baseline is not None and baseline.code not in (0, 3):
+            fields.append("baseline_elapsed_error")
+        if baseline is None or baseline.elapsed is None:
+            fields.append("baseline_elapsed_missing")
+        elif candidate.elapsed is not None and candidate.elapsed - baseline.elapsed > target.increase_limit:
+            fields.append("elapsed_increase")
+    return fields
 
 
 def compare(baseline, candidate, require_route=False, plan=None):
@@ -214,8 +257,8 @@ def compare(baseline, candidate, require_route=False, plan=None):
             fields = ["extra"]
         else:
             compared += 1
-            code, answers, route, old_negative = old[key]
-            new_code, new_answers, new_route, new_negative = new[key]
+            code, answers, route, old_negative, _ = old[key]
+            new_code, new_answers, new_route, new_negative, _ = new[key]
             fields = []
             if code != new_code:
                 fields.append("rcode")
@@ -248,7 +291,7 @@ def compare(baseline, candidate, require_route=False, plan=None):
             # Check candidate against independent requirements, even when the
             # baseline has the same fault or omits this case altogether.
             target = targets[key]
-            observed, records_by_key, via, observed_negative = new[key]
+            observed, records_by_key, via, observed_negative, _ = new[key]
             if observed != target.code:
                 fields.append("unexpected_rcode")
             if target.require_answer and not has_answer(records_by_key, key[2]):
@@ -264,6 +307,7 @@ def compare(baseline, candidate, require_route=False, plan=None):
             if (target.negative_limit is not None and observed_negative is not None
                     and observed_negative > target.negative_limit):
                 fields.append("negative_ttl_limit")
+            fields.extend(timing_differences(target, old.get(key), new[key]))
         if fields:
             differences.append(dict(case_id=key[0], transport=key[1], qtype=key[2], fields=fields))
     report = dict(compared=compared, missing=len(old) - compared, extra=len(new) - compared,
