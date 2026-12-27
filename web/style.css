@@ -123,6 +123,10 @@ textarea+label{display:block;margin-top:20px}
 .endpoint legend{color:var(--muted);padding:0 6px}
 .group-actions{display:flex;gap:8px;flex-wrap:wrap}.group-actions button{font-size:14px;padding:6px 10px}
 #set_status{white-space:pre-wrap;margin-bottom:12px}
+.route-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
+#route_test .route-links button{margin:0;color:var(--blue);font-size:12px;padding:5px 9px}
+#route_test .route-links button:focus-visible,.rule-edit:focus{outline:2px solid var(--accent);outline-offset:-2px}
+#batch_result{white-space:pre-line}
 #groups,#route_test,#set_import{margin-bottom:18px}#add_group{margin-top:14px}
 #active_result:not(:empty){border-top:1px solid var(--line);padding-top:10px;margin-top:10px}#route_test button{margin:12px 0}#skip_snapshot,#keep_snapshot,#live_send{margin:14px 0}#live_result{font-family:monospace}#test_result,#active_result,#process_status,#change_result,#live_result{white-space:pre-line;line-height:1.65}
 footer{border-top:1px solid var(--line);padding:12px 24px;flex:none;background:var(--surface)}

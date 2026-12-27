@@ -1529,31 +1529,75 @@ el("verify_routes").onclick = () => explain(false, true);
 el("verify_active").onclick = () => explain(true, true);
 el("explain").onclick = () => explain(false);
 el("explain_active").onclick = () => explain(true);
+// Result ordinals refer to a particular unsaved form, not a saved revision
+// alone. Check raw values too, including edits that did not fire input.
+function routeGuard(active, batch, output) {
+  const session = generation, revision = data.revision;
+  const query = () => batch ? [el("route_cases").value] : [el("test_name").value, el("test_qtype").value];
+  const fields = () => active ? query() : query().concat(draftValues());
+  const original = fields();
+  return node => {
+    if (session !== generation || !output.contains(node)) return false;
+    const current = fields();
+    if ((active || data.revision === revision) && current.length === original.length &&
+        current.every((value, i) => value === original[i])) return true;
+    output.textContent = t("輸入已變更，請重新試算。");
+    return false;
+  };
+}
+function routeLinks(output, result, batch, valid) {
+  const links = document.createElement("span");
+  links.className = "route-links";
+  const seen = new Set();
+  function link(number, label) {
+    if (!Number.isInteger(number) || number < 1 || seen.has(number)) return;
+    seen.add(number);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = t(label,number);
+    button.onclick = () => { if (valid(button)) revealRule(number - 1); };
+    links.append(button);
+  }
+  if (batch) {
+    for (const failure of result.failures) link(failure.rule, "定位規則 #{0}");
+  } else {
+    link(result.rule, "定位生效規則 #{0}");
+    for (const m of result.ordered_trace?.matches || []) link(m.rule, "後續符合 #{0}");
+    for (const n of result.ordered_trace?.tagged || []) link(n, "未套用標記 #{0}");
+  }
+  if (seen.size) output.append(links);
+}
+let routeRequest = 0;
 async function explain(active, batch = false) {
-  const session = generation;
+  const session = generation, request = ++routeRequest;
   const output = batch ? el(active ? "batch_active" : "batch_result") : el(active ? "active_result" : "test_result");
   el("workspace").inert = true;
   output.classList.toggle("bad", false);
-  output.textContent = t("正在離線檢查草稿…");
+  // Clearing a result or starting another check detaches its pending marker.
+  const pending = document.createElement("span");
+  pending.textContent = t("正在離線檢查草稿…");
+  output.replaceChildren(pending);
+  const valid = routeGuard(active, batch, output);
   try {
     const action = batch ? "route-check" : "explain";
     const query = batch ? {cases:el("route_cases").value} : {name:el("test_name").value.trim(), qtype:el("test_qtype").value};
     const result = active ? await api(action + "-active",query)
       : await api(action, {revision:data.revision, settings:settings(), ...query});
-    if (session !== generation) return;
+    if (!valid(pending)) return;
     const title = t(active ? "運行中策略" : "策略草稿");
     if (batch) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-"))].join("\n");
     } else output.textContent = title + "\n" + describeRoute(result);
+    if (!active) routeLinks(output, result, batch, valid);
   } catch (e) {
-    if (session === generation) {
+    if (valid(pending)) {
       output.classList.toggle("bad", true);
       output.textContent = e.message;
     }
   } finally {
-    if (session === generation) el("workspace").inert = false;
+    if (session === generation && request === routeRequest) el("workspace").inert = false;
   }
 };
 el("workspace").oninput = e => {

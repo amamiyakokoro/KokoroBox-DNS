@@ -225,7 +225,115 @@ def check_overview(tab, lang, managed):
     tab.click("[data-view=filters]")
 
 
+def check_rule_links(tab, editor):
+    def enter(key, value):
+        tab.fill(key, value)
+        tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
+
+    def trial():
+        tab.click("#show_route_test")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert tab.js("!!el('test_result').querySelector('button')"), tab.text("test_result")
+
+    def delay():
+        tab.js("""(() => {
+            const fetch = window.fetch;
+            window.resumeRoute = null;
+            window.fetch = async (...args) => {
+                window.fetch = fetch;
+                const response = await fetch(...args);
+                await new Promise(resolve => { window.resumeRoute = resolve; });
+                return response;
+            };
+            window.oldRoute = el('explain').onclick();
+        })()""")
+        tab.wait("!!window.resumeRoute")
+
+    revision = editor.revision
+    tab.click("[data-view=routing]")
+    tab.click("#show_priority")
+    prefix = [f"local full:d{i}.example" for i in range(39)]
+    raw = "\n".join(prefix + ["", "local full:cdn.example:@tag", "",
+                             "remote full:cdn.example", "local domain:example"])
+    enter("ordered_rules", raw)
+    enter("rule_search", "nomatch")
+    tab.click("#rule_mode")
+    enter("test_name", "cdn.example")
+    enter("listen_port", "23553")
+    trial()
+    assert tab.js("Array.from(el('test_result').querySelectorAll('button'), b=>b.textContent)") == [
+        "定位生效規則 #41", "後續符合 #42", "未套用標記 #40"]
+    tab.click("#test_result button")
+    assert tab.js("document.activeElement.textContent.startsWith('#41cdn.example') && !el('rule_search').value")
+    assert tab.text("rule_page") == "2 / 2"
+    assert tab.js("el('ordered_rules').value") == raw
+    assert tab.js("el('listen_port').value === '23553' && !!el('edit_state').textContent")
+
+    # A move invalidates the previous ordinal, even if its old button is kept.
+    tab.js("window.staleRule = el('test_result').querySelector('button')")
+    tab.click(".rule-row .rule-move:last-child")
+    assert not tab.text("test_result")
+    tab.click("#show_route_test")
+    tab.js("window.staleRule.click(); delete window.staleRule")
+    assert tab.js("el('route_test').checkVisibility()")
+    trial()
+    assert "定位生效規則 #41" in tab.text("test_result")
+    tab.click("#test_result button:nth-child(2)")
+    assert tab.js("document.activeElement.textContent.startsWith('#42cdn.example')")
+    tab.click(".rule-row:last-child .rule-edit")
+    tab.click("#rule_delete")
+    assert not tab.text("test_result")
+    trial()
+    tab.click("#test_result button:last-child")
+    assert tab.js("document.activeElement.textContent.startsWith('#40cdn.example:@tag')")
+    tab.click(".rule-row:last-child .rule-edit")
+    enter("rule_value", "changed.example")
+    tab.click("#rule_apply")
+    assert not tab.text("test_result")
+
+    # Programmatic changes without input events also fail closed.
+    trial()
+    tab.fill("ordered_rules", raw)
+    tab.click("#test_result button")
+    assert "重新試算" in tab.text("test_result") and tab.js("el('route_test').checkVisibility()")
+    assert tab.js("el('ordered_rules').value") == raw
+    delay()
+    tab.fill("listen_port", "24553")
+    tab.js("window.resumeRoute(); window.oldRoute")
+    assert "重新試算" in tab.text("test_result")
+    delay()
+    enter("ordered_rules", "local full:cdn.example")
+    tab.js("window.resumeRoute(); window.oldRoute")
+    assert not tab.text("test_result")
+    delay()
+    enter("ordered_rules", "remote full:cdn.example")
+    tab.js("el('explain').onclick()")
+    newer = tab.text("test_result")
+    assert "境外上游" in newer
+    tab.js("window.resumeRoute(); window.oldRoute")
+    assert tab.text("test_result") == newer
+    assert tab.js("el('listen_port').value === '24553' && el('ordered_rules').value === 'remote full:cdn.example'")
+
+    enter("route_cases", "cdn.example A local\ncdn.example AAAA local")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    assert tab.js("el('batch_result').querySelectorAll('button').length === 1")
+    tab.click("#batch_result button")
+    assert tab.js("document.activeElement.textContent.startsWith('#1cdn.example')")
+    enter("ordered_rules", raw)
+    assert not tab.text("batch_result")
+    assert editor.revision == revision
+    tab.click("#reset")
+    assert not tab.text("edit_state")
+    enter("test_name", "")
+    enter("route_cases", "")
+    print("PASS draft rule jumps, blank lines, stale moves/deletes/edits and out-of-order replies")
+
+
 def check_editors(tab, editor):
+    check_rule_links(tab, editor)
+
     def click(selector):
         assert tab.js(f"document.querySelector({json.dumps(selector)}).checkVisibility()"), selector
         tab.click(selector)
@@ -1459,6 +1567,7 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert "運行中策略" in tab.text("active_result") and "第 6 行" not in tab.text("active_result")
         assert tab.text("test_result") == route
+        assert not tab.js("el('active_result').querySelectorAll('button').length")
         tab.fill("test_qtype","AAAA")
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
@@ -1470,6 +1579,7 @@ def exercise(tab, tmp):
             tab.wait("!document.getElementById('workspace').inert")
         assert "通過 1 / 1" in tab.text("batch_result")
         assert "通過 0 / 1" in tab.text("batch_active")
+        assert not tab.js("el('batch_active').querySelectorAll('button').length")
         tab.click("#preview")
         tab.wait("document.getElementById('notice').textContent.includes('優先規則')")
         assert "境外第二上游" in tab.text("notice")
