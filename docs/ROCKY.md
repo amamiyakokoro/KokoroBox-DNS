@@ -1,6 +1,6 @@
 # Rocky Linux 8.10 x86_64 preflight
 
-This guide targets the next full package. The published 0.2.0 archive requires an external MosDNS. For that release use its tagged guide. The new archive includes the static musl CLI with its console, MosDNS v5.3.4 and AdGuard Home v1.0.3. The two upstream programs keep separate processes. No Python, Rust or separate DNS core installation is needed at runtime. The test uses Bash, tar/gzip, coreutils, ss, dig and a private executable directory. Stop if a prerequisite is missing. Do not change SELinux, mounts, firewall or system settings to make this work.
+This guide targets the 0.3.0 Linux x86_64 package. The published 0.2.0 archive requires an external MosDNS. For that release use its tagged guide. The new archive includes the static musl CLI with its console, MosDNS v5.3.4 and AdGuard Home v1.0.3. The two upstream programs keep separate processes. No Python, Rust or separate DNS core installation is needed at runtime. The test uses Bash, tar/gzip, coreutils, ss, dig and a private executable directory. Stop if a prerequisite is missing. Do not change SELinux, mounts, firewall or system settings to make this work.
 
 ## Verify before execution
 
@@ -87,7 +87,7 @@ An isolated GNU build with MosDNS v5.3.4 used three controlled DoH endpoints and
 
 ## Migration gates
 
-The 0.2.0 policy format adds optional parallel TLS endpoints, ordered rules, a gray default and reverse-zone NXDOMAIN responses. Release 0.1.1 cannot load those features. Test the exact future musl archive again before any change. The Rocky development check used a locally linked GNU executable with a separate, verified MosDNS v5.3.4 process.
+The 0.2.0 policy format adds optional parallel TLS endpoints, ordered rules, a gray default and reverse-zone NXDOMAIN responses. Release 0.1.1 cannot load those features. Test the exact 0.3.0 musl archive in isolation before any change. The Rocky development check used a locally linked GNU executable with a separate, verified MosDNS v5.3.4 process.
 
 1. Inventory direct users of the backend port, including non-loopback clients. The candidate binds only to loopback. Keep AdGuard Home responsible for filtering, rewrites, client policy, private reverse lookups and reporting during a backend migration.
 2. Preserve rule order. Review exceptions ahead of broader routes and compare exact, keyword and suffix matches. Record all skipped expressions. In an isolated test the installed core did not match bare names against entries carrying a trailing `:@` annotation. Stripping it can widen policy. A sample missing all regex hits does not establish complete coverage.

@@ -20,7 +20,7 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 
 ## Get started
 
-The next [Linux x86_64 package](docs/ROCKY.md) includes [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) and [AdGuard Home v1.0.3](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3). Verify the archive and keep `cores/` beside `kokorobox-dns`. No separate core installation or runtime download is needed. The published 0.2.0 archive predates this change.
+The [0.3.0 Linux x86_64 package](https://github.com/amamiyakokoro/KokoroBox-DNS/releases/tag/0.3.0) includes [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) and [AdGuard Home v1.0.3](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3). [Verify the archive](docs/ROCKY.md#verify-before-execution) and keep `cores/` beside `kokorobox-dns`. No separate core installation or runtime download is needed. The published 0.2.0 archive predates this change.
 
 Use a private policy with trusted upstream IPs and matching TLS identities. The examples use reserved addresses.
 
