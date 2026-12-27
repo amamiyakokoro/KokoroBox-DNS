@@ -269,6 +269,8 @@ const messages = new Map([
   ["驗收運行中策略", ["Check active routes","验收运行中策略"]],
   ["通過 {0} / {1}", ["Passed {0} / {1}","通过 {0} / {1}"]],
   ["第 {0} 行預測為 {1}，規則 {2}", ["Line {0} predicted {1}, rule {2}","第 {0} 行预测为 {1}，规则 {2}"]],
+  ["最後可加 via=direct、via=socks5、via=mixed 或 via=none，核對所有可能的上游路徑。僅檢查設定，不測試連線。",["Optionally end with via=direct, via=socks5, via=mixed or via=none to check all possible upstream paths. This checks configuration only and makes no connections.","最后可加 via=direct、via=socks5、via=mixed 或 via=none，核对所有可能的上游路径。仅检查配置，不测试连接。"]],
+  ["預期 {0}，設定為 {1}",["Expected {0}, configured {1}","预期 {0}，配置为 {1}"]],
   ["試算草稿分流", ["Test draft routing","试算草稿分流"]],
   ["使用目前表單，包含未儲存的變更。只預測規則與可能路徑，不會送出 DNS 查詢。", ["Check the current form, including unsaved edits. This predicts possible routes without sending a DNS query.","使用当前表单，包含未保存的更改。只预测规则与可能路径，不会发出 DNS 查询。"]],
   ["試算", ["Test route","试算"]],

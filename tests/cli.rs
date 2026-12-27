@@ -72,6 +72,16 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
         serde_json::from_slice::<Value>(&valid.stdout).unwrap(),
         serde_json::json!({"mode":"offline","total":32,"passed":32,"failures":[]})
     );
+    let paths = run(b"secret.cn A local - via=direct\nsecret.test A remote via=socks5\nlocalhost A loopback via=none");
+    assert!(paths.status.success());
+    let wrong = run(b"secret.test A remote via=direct");
+    assert_eq!(wrong.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&wrong.stdout).unwrap();
+    assert_eq!(report["failures"][0]["via"], "socks5");
+    assert_eq!(report["failures"][0]["expected_via"], "direct");
+    for hidden in ["secret", "127.0.0.1", "7890", "198.51"] {
+        assert!(!report.to_string().contains(hidden));
+    }
     let input = format!("{good}# comment\n\nsecret.cn A remote\nother.test A remote 1");
     let failed = run(input.as_bytes());
     assert_eq!(failed.status.code(), Some(1));
@@ -97,6 +107,10 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
         "secret.cn A local 0",
         "secret.cn A ANY",
         "secret.cn A local - extra",
+        "secret.cn A local via=",
+        "secret.cn A local via=unknown",
+        "secret.cn A local via=socks5 via=direct",
+        "secret.cn A local via=direct 1",
         "secret.cn A local => remote",
         "secret..cn A local",
         &good.repeat(33),

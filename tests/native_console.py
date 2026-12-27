@@ -353,6 +353,12 @@ class Native(unittest.TestCase):
             proc=subprocess.run([*cmd,"--routes"],input=text,capture_output=True,timeout=5)
             self.assertNotIn(b"private.test",proc.stdout+proc.stderr)
             return proc
+        via = check_batch(b"news.private.test AAAA remote - via=socks5 => local 1 via=direct")
+        self.assertEqual(via.returncode, 0)
+        wrong = check_batch(b"news.private.test AAAA remote via=socks5 => local via=socks5")
+        self.assertEqual(wrong.returncode, 1)
+        self.assertEqual(json.loads(wrong.stdout)["candidate"]["routes"]["failures"][0]["via"], "direct")
+        self.assertFalse(check_batch(b"news.private.test A remote => local via=unknown").stdout)
         ok=check_batch(cases)
         self.assertEqual(ok.returncode,0)
         report=json.loads(ok.stdout)
@@ -891,6 +897,20 @@ class Native(unittest.TestCase):
             self.assertNotIn("suppress_upstream_aaaa",f.policy["resolution"])
             self.assertFalse(f.api("status")["pending"])
 
+    def test_route_paths_reject_missing_unknown_and_invalid_proxy_config(self):
+        f = self.f
+        policy = json.loads(f.source.read_bytes())
+        del policy["remote_path"]
+        for fields in [{}, {"remote_path": None}, {"remote_path": "unknown"},
+                       {"remote_path": {"socks5": "missing-port"}},
+                       {"remote_path": {"socks5": "192.0.2.1:7890"}}]:
+            f.source.write_text(json.dumps({**policy, **fields}))
+            result = subprocess.run([f.cli, "route-check", f.source], capture_output=True,
+                                    input=b"private.test A remote via=direct", timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+            self.assertNotIn(b"private.test", result.stderr)
+
     def test_route_checks_compare_draft_and_startup_without_writes(self):
         f = self.f
         reference = Editor(f.source, f.cli, f.root/"python", None)
@@ -909,6 +929,15 @@ class Native(unittest.TestCase):
                 self.assertNotIn(".test",json.dumps(response))
                 self.assertEqual(response["passed"],passed)
             self.assertEqual(f.api("route-check-active",dict(cases=cases))["passed"],1)
+            text = "cdn7.test A group:media 1 via=direct\nx.test HTTPS nxdomain 2 via=none\nexample.test A remote via=socks5"
+            request = dict(body, cases=text)
+            self.assertEqual(f.api("route-check",request)["passed"],3)
+            request["settings"] = dict(settings, remote_path="direct")
+            response = f.api("route-check", request)
+            self.assertEqual(response, reference.request("/api/route-check", request))
+            self.assertEqual(response["failures"][0]["via"], "direct")
+            self.assertEqual(response["failures"][0]["expected_via"], "socks5")
+            self.assertEqual(f.api("route-check-active",dict(cases=text))["passed"],1)
             self.assertEqual(f.request("/api/route-check-active",body)[0],400)
             for bad in [dict(cases=1),dict(revision=1),dict(extra=True),dict(cases="bad..test A remote")]:
                 self.assertEqual(f.request("/api/route-check",dict(body,**bad))[0],400)

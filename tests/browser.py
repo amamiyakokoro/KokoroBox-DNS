@@ -599,12 +599,15 @@ def check_languages(tab, editor, tmp):
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
         assert {"en":"Wildcard hosts","zh-Hans":"通配符固定解析","zh-Hant":"萬用字元固定解析"}[lang] in tab.text("test_result")
-        tab.fill("route_cases", "nas.home.arpa AAAA static -\nads.example A local")
+        tab.fill("route_cases", "nas.home.arpa AAAA static - via=none\nads.example A local via=direct")
         tab.click("#verify_routes")
         tab.wait("!document.getElementById('workspace').inert")
         summary = {"en":"Passed","zh-Hans":"通过","zh-Hant":"通過"}[lang]
         assert summary + " 1 / 2" in tab.text("batch_result")
         assert "blocked" in tab.text("batch_result") and "ads.example" not in tab.text("batch_result")
+        expected_via = {"en":"Expected direct, configured none","zh-Hans":"预期 direct，配置为 none",
+                        "zh-Hant":"預期 direct，設定為 none"}
+        assert expected_via[lang] in tab.text("batch_result")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
         tab.fill("local_transport", "doq")
@@ -1573,7 +1576,7 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert "空答案" in tab.text("test_result") and "停止向上游查詢 AAAA" in tab.text("test_result")
         tab.fill("test_qtype","A")
-        tab.fill("route_cases", "stream.example A fallback 6")
+        tab.fill("route_cases", "stream.example A fallback 6 via=mixed")
         for button in ("verify_routes","verify_active"):
             tab.click("#" + button)
             tab.wait("!document.getElementById('workspace').inert")

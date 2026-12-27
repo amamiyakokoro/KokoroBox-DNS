@@ -500,6 +500,7 @@
       <output id="active_result" aria-live="polite"></output>
       <label for="route_cases">批次驗收（最多 32 筆）</label>
       <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
+      <p>最後可加 via=direct、via=socks5、via=mixed 或 via=none，核對所有可能的上游路徑。僅檢查設定，不測試連線。</p>
       <textarea id="route_cases" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
