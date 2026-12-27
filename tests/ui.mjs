@@ -12,7 +12,7 @@ const translations = await (await fetch(origin + "/i18n.js")).text();
 const script = await (await fetch(origin + "/app.js")).text();
 const element = () => ({
   value: "", children: [], dataset: {}, focus() {}, getAttribute(key) { return this[key]; }, classList: {toggle() {}},
-  closest() { return null; },
+  closest() { return null; }, close() {}, removeAttribute(key) { delete this[key]; },
   append(node) { this.children.push(node); },
   replaceChildren() { this.children = []; },
   setAttribute(key, value) { this[key] = value; }
@@ -35,7 +35,7 @@ const document = {
   documentElement: {dataset:{}}, createTreeWalker: () => ({nextNode: () => false}),
   getElementById:get, createElement:element,
   querySelectorAll(selector) {
-    if (selector === "[placeholder],[aria-label]") return [];
+    if (["[placeholder],[aria-label]", ".subnav", "#pages textarea", "[data-expand]"].includes(selector)) return [];
     if (selector === "#pages input,#pages textarea,#pages select")
       return ["enabled", "rules", "hosts", "address", "fallback"].map(get);
     if (selector === "nav button") return tabs;

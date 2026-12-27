@@ -200,117 +200,44 @@
   </section>
   <section id="routing" hidden>
     <h1>分流與代理</h1>
-    <details id="route_test">
-      <summary>試算草稿分流</summary>
-      <p>使用目前表單，包含未儲存的變更。只預測規則與可能路徑，不會送出 DNS 查詢。</p>
-      <div class="fields">
-        <div>
-          <label for="test_name">查詢名稱</label>
-          <input id="test_name" autocomplete="off" spellcheck="false" placeholder="www.example.org">
-        </div>
-        <div>
-          <label for="test_qtype">記錄類型</label>
-          <select id="test_qtype" autocomplete="off">
-            <option>A</option><option>AAAA</option><option>HTTPS</option><option>PTR</option>
-            <option>CNAME</option><option>MX</option><option>TXT</option>
-          </select>
-        </div>
+    <div class="subnav" role="group" aria-label="分流與代理">
+      <button id="show_priority" aria-controls="priority" aria-pressed="true">優先規則</button>
+      <button id="show_domains" aria-controls="domains" aria-pressed="false">網域與代理</button>
+      <button id="show_groups" aria-controls="groups" aria-pressed="false">上游群組</button>
+      <button id="show_connection" aria-controls="connection" aria-pressed="false">監聽與上游</button>
+      <button id="show_set_import" aria-controls="set_import" aria-pressed="false">清單匯入</button>
+      <button id="show_route_test" aria-controls="route_test" aria-pressed="false">分流試算</button>
+    </div>
+    <div class="subpage" role="group" id="priority" aria-labelledby="show_priority">
+      <div class="rule-toolbar">
+        <label class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="rule_search" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋規則、類型或目標" aria-label="搜尋規則、類型或目標">
+        </label>
+        <button id="rule_mode"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span id="mode_text">原文編輯</span></button>
+        <button id="rule_add" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新增規則</button>
       </div>
-      <button type="button" id="explain">試算</button>
-      <button type="button" id="explain_active" hidden>試算運行中政策</button>
-      <output id="test_result" aria-live="polite"></output>
-      <output id="active_result" aria-live="polite"></output>
-      <label for="route_cases">批次驗收（最多 32 筆）</label>
-      <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
-      <textarea id="route_cases" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
-      <button type="button" id="verify_routes">驗收草稿</button>
-      <button type="button" id="verify_active" hidden>驗收運行中政策</button>
-      <output id="batch_result" aria-live="polite"></output>
-      <output id="batch_active" aria-live="polite"></output>
-    </details>
-    <details id="groups">
-      <summary>上游群組</summary>
-      <p>群組名稱以小寫字母開頭，可用小寫英數及連字號，最長 32 字元。</p>
-      <p>每組 1–6 個上游，按順序分批。每批並行 1–3 個，預設 1。失敗或超過門檻才啟動下一批，預設 500 毫秒。</p>
-      <p>在優先規則填入群組代號，或從未分類網域選擇。更名時請同步更新引用。</p>
-      <code>group:media domain:video.example</code>
-      <div id="group_list"></div>
-      <button type="button" id="add_group">新增群組</button>
-    </details>
-    <details id="set_import">
-      <summary>匯入 MosDNS 清單</summary>
-      <p>網域清單會寫入優先規則，IP 清單會寫入解析策略。取代會清空整個目標欄位。</p>
-      <p>Hosts 檔每行填一個 IP 和一或多個名稱，轉入本地紀錄。只讀取手動選取的檔案。</p>
-      <div class="fields">
-        <div>
-          <label for="set_target">匯入目標</label>
-          <select id="set_target" autocomplete="off">
-            <optgroup label="domain_set">
-              <option value="remote">境外上游</option><option value="local">本地上游</option>
-              <option value="gray">灰名單</option><option value="fallback">計時回退</option>
-            </optgroup>
-            <optgroup id="set_groups" label="domain_set · group"></optgroup>
-            <option value="hosts">Hosts 檔（IP 在前）</option>
-            <optgroup label="ip_set">
-              <option value="local_ips">local_ips</option><option value="remote_ips">remote_ips</option>
-              <option value="deny_ips">deny_ips</option>
-            </optgroup>
-          </select>
-          <label for="set_mode">加入位置</label>
-          <select id="set_mode" autocomplete="off"><option value="append">附加至末尾</option><option value="prepend">插入最前方</option><option value="update">只更新舊清單區段</option><option value="replace">取代整個目標欄位</option></select>
-          <div id="set_previous" hidden>
-            <p>先選舊檔，再選新檔。只有舊清單完整且唯一地出現在目標欄位時才會取代。</p>
-            <label for="set_previous_hash">舊檔預期 SHA-256（選填）</label>
-            <input id="set_previous_hash" autocomplete="off" spellcheck="false">
-            <label for="set_previous_file">選取舊檔</label>
-            <input id="set_previous_file" type="file" autocomplete="off">
-          </div>
-        </div>
-        <div>
-          <label for="set_hash">預期 SHA-256（選填）</label>
-          <input id="set_hash" autocomplete="off" spellcheck="false">
-          <label for="set_file">選取檔案並預覽</label>
-          <input id="set_file" type="file" autocomplete="off">
-        </div>
+      <div id="rule_browser">
+        <div class="row rule-meta"><span id="rule_count" role="status"></span><span>由上而下，首次命中即停止</span></div>
+        <div id="rule_rows"></div>
+        <div id="rule_pager" hidden><button id="rule_prev">上一頁</button><span id="rule_page"></span><button id="rule_next">下一頁</button></div>
       </div>
-      <details id="archive">
-        <summary>本機清單版本</summary>
-        <p>保存會將原檔寫入私有工作目錄，不變更政策。請先選擇上方匯入目標。</p>
-        <div class="fields">
-          <div>
-            <label for="archive_id">版本來源代號</label>
-            <input id="archive_id" autocomplete="off" maxlength="64" placeholder="media-01">
-            <label for="archive_hash">保存版本的預期 SHA-256（選填）</label>
-            <input id="archive_hash" autocomplete="off" spellcheck="false">
-            <label for="archive_file">選檔並保存版本</label>
-            <input id="archive_file" type="file" autocomplete="off">
-          </div>
-          <div>
-            <button id="archive_list" type="button">重新讀取此目標的版本</button>
-            <label for="archive_from">原有版本（只更新區段時必選）</label>
-            <select id="archive_from" autocomplete="off"><option value=""></option></select>
-            <label for="archive_to">要使用的版本</label>
-            <select id="archive_to" autocomplete="off"><option value=""></option></select>
-            <button id="archive_check" type="button" hidden>核對啟動與已儲存政策</button>
-            <button id="archive_preview" type="button">預覽所選版本</button>
-          </div>
-        </div>
-        <output id="archive_status" aria-live="polite"></output>
+      <div id="rule_source" hidden>
+        <label for="ordered_rules">優先規則</label>
+        <textarea autocomplete="off" rows="14" spellcheck="false" id="ordered_rules"></textarea>
+      </div>
+      <details><summary>規則格式</summary>
+        <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
+        <p>支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。</p>
+        <p><code>local full:keep.example.cn · remote keyword:sample · nxdomain qtype:65 · local domain:cn</code></p>
+        <p>萬用字元用 * 匹配一層，開頭的點匹配所有子網域，+. 也包含本身。</p>
+        <p><code>remote wildcard:*.video.example · local wildcard:+.lab.example</code></p>
+        <p><code>gray domain:cdn.example · fallback full:video.example</code></p>
       </details>
-      <output id="set_status" aria-live="polite"></output>
-      <button id="set_apply" type="button" disabled>加入表單</button>
-      <button id="set_undo" type="button" hidden>復原上次清單變更</button>
-    </details>
-    <label for="ordered_rules">優先規則</label>
-    <p>每行一條，從上往下首次命中即停止。先套用私有區、靜態紀錄及過濾保護，再套用此區，最後使用下方後綴。</p>
-    <p>支援有限的 regexp 規則。保留 :@ 標記，不會自動展開。</p>
-    <p><code>local full:keep.example.cn · remote keyword:sample · nxdomain qtype:65 · local domain:cn</code></p>
-    <p>萬用字元用 * 匹配一層，開頭的點匹配所有子網域，+. 也包含本身。</p>
-    <p><code>remote wildcard:*.video.example · local wildcard:+.lab.example</code></p>
-    <p><code>gray domain:cdn.example · fallback full:video.example</code></p>
-    <textarea autocomplete="off" rows="5" spellcheck="false" id="ordered_rules"></textarea>
+    </div>
+    <div class="subpage" role="group" id="domains" aria-labelledby="show_domains" hidden>
     <div class="columns">
       <div>
+        <p>每行一個網域後綴，請勿加入重疊項目。</p>
         <label for="local">本地網域</label><p id="localName"></p>
         <textarea autocomplete="off" rows="5" spellcheck="false" id="local"></textarea>
         <label for="remote">境外網域</label><p id="remoteName"></p>
@@ -326,7 +253,6 @@
         <label for="address">代理位址</label>
         <input autocomplete="off" id="address" placeholder="127.0.0.1:連接埠" spellcheck="false">
         <p>依 CLI 實際狀態填寫。關閉代理將明確改用直連加密上游。</p>
-        <p>每行一個網域後綴，請勿加入重疊項目。</p>
       </aside>
     </div>
     <details id="fallback_settings">
@@ -346,8 +272,22 @@
         </div>
       </div>
     </details>
-    <details id="connection">
-      <summary>DNS 監聽埠與加密上游</summary>
+    </div>
+    <div class="subpage" role="group" id="groups" aria-labelledby="show_groups" hidden>
+      <div class="row"><h2>上游群組</h2>
+        <button type="button" id="add_group" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新增群組</button>
+      </div>
+      <p>在優先規則填入群組代號，或從未分類網域選擇。更名時請同步更新引用。</p>
+      <div id="group_list"></div>
+      <p id="no_groups">尚無群組，可新增一組專用上游。</p>
+      <details><summary>群組設定說明</summary>
+        <p>群組名稱以小寫字母開頭，可用小寫英數及連字號，最長 32 字元。</p>
+        <p>每組 1–6 個上游，按順序分批。每批並行 1–3 個，預設 1。失敗或超過門檻才啟動下一批，預設 500 毫秒。</p>
+        <code>group:media domain:video.example</code>
+      </details>
+    </div>
+    <div class="subpage" role="group" id="connection" aria-labelledby="show_connection" hidden>
+      <h2>DNS 監聽埠與加密上游</h2>
       <p>只修改草稿。DoH 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
       <label for="listen_port">回環 DNS 埠</label>
       <input id="listen_port" autocomplete="off" inputmode="numeric" placeholder="1024–65535">
@@ -433,80 +373,197 @@
           </div>
         </div>
       </div>
-    </details>
+    </div>
+    <div class="subpage" role="group" id="set_import" aria-labelledby="show_set_import" hidden>
+      <h2>匯入 MosDNS 清單</h2>
+      <p>網域清單會寫入優先規則，IP 清單會寫入解析策略。取代會清空整個目標欄位。</p>
+      <p>Hosts 檔每行填一個 IP 和一或多個名稱，轉入本地紀錄。只讀取手動選取的檔案。</p>
+      <div class="fields">
+        <div>
+          <label for="set_target">匯入目標</label>
+          <select id="set_target" autocomplete="off">
+            <optgroup label="domain_set">
+              <option value="remote">境外上游</option><option value="local">本地上游</option>
+              <option value="gray">灰名單</option><option value="fallback">計時回退</option>
+            </optgroup>
+            <optgroup id="set_groups" label="domain_set · group"></optgroup>
+            <option value="hosts">Hosts 檔（IP 在前）</option>
+            <optgroup label="ip_set">
+              <option value="local_ips">local_ips</option><option value="remote_ips">remote_ips</option>
+              <option value="deny_ips">deny_ips</option>
+            </optgroup>
+          </select>
+          <label for="set_mode">加入位置</label>
+          <select id="set_mode" autocomplete="off"><option value="append">附加至末尾</option><option value="prepend">插入最前方</option><option value="update">只更新舊清單區段</option><option value="replace">取代整個目標欄位</option></select>
+          <div id="set_previous" hidden>
+            <p>先選舊檔，再選新檔。只有舊清單完整且唯一地出現在目標欄位時才會取代。</p>
+            <label for="set_previous_hash">舊檔預期 SHA-256（選填）</label>
+            <input id="set_previous_hash" autocomplete="off" spellcheck="false">
+            <label for="set_previous_file">選取舊檔</label>
+            <input id="set_previous_file" type="file" autocomplete="off">
+          </div>
+        </div>
+        <div>
+          <label for="set_hash">預期 SHA-256（選填）</label>
+          <input id="set_hash" autocomplete="off" spellcheck="false">
+          <label for="set_file">選取檔案並預覽</label>
+          <input id="set_file" type="file" autocomplete="off">
+        </div>
+      </div>
+      <details id="archive">
+        <summary>本機清單版本</summary>
+        <p>保存會將原檔寫入私有工作目錄，不變更政策。請先選擇上方匯入目標。</p>
+        <div class="fields">
+          <div>
+            <label for="archive_id">版本來源代號</label>
+            <input id="archive_id" autocomplete="off" maxlength="64" placeholder="media-01">
+            <label for="archive_hash">保存版本的預期 SHA-256（選填）</label>
+            <input id="archive_hash" autocomplete="off" spellcheck="false">
+            <label for="archive_file">選檔並保存版本</label>
+            <input id="archive_file" type="file" autocomplete="off">
+          </div>
+          <div>
+            <button id="archive_list" type="button">重新讀取此目標的版本</button>
+            <label for="archive_from">原有版本（只更新區段時必選）</label>
+            <select id="archive_from" autocomplete="off"><option value=""></option></select>
+            <label for="archive_to">要使用的版本</label>
+            <select id="archive_to" autocomplete="off"><option value=""></option></select>
+            <button id="archive_check" type="button" hidden>核對啟動與已儲存政策</button>
+            <button id="archive_preview" type="button">預覽所選版本</button>
+          </div>
+        </div>
+        <output id="archive_status" aria-live="polite"></output>
+      </details>
+      <output id="set_status" aria-live="polite"></output>
+      <button id="set_apply" type="button" disabled>加入表單</button>
+      <button id="set_undo" type="button" hidden>復原上次清單變更</button>
+    </div>
+    <div class="subpage" role="group" id="route_test" aria-labelledby="show_route_test" hidden>
+      <h2>試算草稿分流</h2>
+      <p>使用目前表單，包含未儲存的變更。只預測規則與可能路徑，不會送出 DNS 查詢。</p>
+      <div class="fields">
+        <div>
+          <label for="test_name">查詢名稱</label>
+          <input id="test_name" autocomplete="off" spellcheck="false" placeholder="www.example.org">
+        </div>
+        <div>
+          <label for="test_qtype">記錄類型</label>
+          <select id="test_qtype" autocomplete="off">
+            <option>A</option><option>AAAA</option><option>HTTPS</option><option>PTR</option>
+            <option>CNAME</option><option>MX</option><option>TXT</option>
+          </select>
+        </div>
+      </div>
+      <button type="button" id="explain">試算</button>
+      <button type="button" id="explain_active" hidden>試算運行中政策</button>
+      <output id="test_result" aria-live="polite"></output>
+      <output id="active_result" aria-live="polite"></output>
+      <label for="route_cases">批次驗收（最多 32 筆）</label>
+      <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
+      <textarea id="route_cases" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <button type="button" id="verify_routes">驗收草稿</button>
+      <button type="button" id="verify_active" hidden>驗收運行中政策</button>
+      <output id="batch_result" aria-live="polite"></output>
+      <output id="batch_active" aria-live="polite"></output>
+    </div>
   </section>
   <section id="records" hidden>
     <h1>本地紀錄</h1>
-    <div class="fields">
-      <div>
+    <div class="subnav" role="group" aria-label="本地紀錄">
+      <button id="show_host_table" aria-controls="host_table" aria-pressed="true">固定解析</button>
+      <button id="show_reverse" aria-controls="reverse" aria-pressed="false">反向解析</button>
+      <button id="show_aliases" aria-controls="aliases" aria-pressed="false">重新導向與私有區</button>
+    </div>
+    <div class="subpage" role="group" id="host_table" aria-labelledby="show_host_table">
         <label class="switch">停用固定解析<input autocomplete="off" id="disable_hosts" type="checkbox" role="switch"></label>
         <p>保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。</p>
-        <label for="hosts">固定解析 · Hosts</label>
-        <p>每行填寫完整主機名，再以空格分隔一個或多個 IP。</p>
-        <textarea autocomplete="off" id="hosts" rows="5" spellcheck="false" placeholder="nas.home.arpa 192.168.1.10 fd00::10"></textarea>
+      <div class="fields">
+        <div>
+          <label for="hosts">固定解析 · Hosts</label>
+          <p>每行填寫完整主機名，再以空格分隔一個或多個 IP。</p>
+          <textarea autocomplete="off" id="hosts" rows="5" spellcheck="false" placeholder="nas.home.arpa 192.168.1.10 fd00::10"></textarea>
+        </div>
+        <div>
+          <label for="wildcard_hosts">萬用字元固定解析</label>
+          <p>只匹配左側一層，後綴至少兩段。精確記錄優先，不從萬用字元產生 PTR。</p>
+          <textarea autocomplete="off" id="wildcard_hosts" rows="5" spellcheck="false" placeholder="*.lab.home.arpa 192.0.2.7 2001:db8::7"></textarea>
+        </div>
       </div>
-      <div>
-        <label for="wildcard_hosts">萬用字元固定解析</label>
-        <p>只匹配左側一層，後綴至少兩段。精確記錄優先，不從萬用字元產生 PTR。</p>
-        <textarea autocomplete="off" id="wildcard_hosts" rows="4" spellcheck="false" placeholder="*.lab.home.arpa 192.0.2.7 2001:db8::7"></textarea>
+    </div>
+    <div class="subpage" role="group" id="reverse" aria-labelledby="show_reverse" hidden>
+      <div class="fields">
+        <div>
+          <label for="ptr">反向解析 · PTR</label>
+          <p>每行填寫一個 IP 和主機名。未知位址的反查將被拒絕。</p>
+          <textarea autocomplete="off" id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>
+          <label for="ptr_nxdomain">反查 NXDOMAIN 後綴</label>
+          <p>每行一個反向區後綴。靜態 PTR 優先，其他未命中的反查仍回 REFUSED。</p>
+          <textarea autocomplete="off" id="ptr_nxdomain" rows="3" spellcheck="false" placeholder="127.in-addr.arpa"></textarea>
+          <label class="switch">從 Hosts 產生 PTR<input autocomplete="off" id="ptr_from_hosts" type="checkbox" role="switch"></label>
+          <p>共用 IP 請明列 PTR，手動設定優先。反查可能顯示已封鎖的主機名稱。</p>
+        </div>
       </div>
-      <div>
-        <label for="ptr">反向解析 · PTR</label>
-        <p>每行填寫一個 IP 和主機名。未知位址的反查將被拒絕。</p>
-        <textarea autocomplete="off" id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>
-        <label for="ptr_nxdomain">反查 NXDOMAIN 後綴</label>
-        <p>每行一個反向區後綴。靜態 PTR 優先，其他未命中的反查仍回 REFUSED。</p>
-        <textarea autocomplete="off" id="ptr_nxdomain" rows="3" spellcheck="false" placeholder="127.in-addr.arpa"></textarea>
-        <label class="switch">從 Hosts 產生 PTR<input autocomplete="off" id="ptr_from_hosts" type="checkbox" role="switch"></label>
-        <p>共用 IP 請明列 PTR，手動設定優先。反查可能顯示已封鎖的主機名稱。</p>
-      </div>
-      <div>
-        <label for="redirects">網域重新導向</label>
-        <p>每行填寫來源與目標。涉及私有網域時，目標須有固定解析。</p>
-        <textarea autocomplete="off" id="redirects" rows="4" spellcheck="false" placeholder="files.home.arpa nas.home.arpa"></textarea>
-      </div>
-      <div>
-        <label for="private_domains">其他私有網域</label>
-        <p>每行一個後綴，未定義的名稱不送往上游。已包含 home.arpa 和 local。</p>
-        <textarea autocomplete="off" id="private_domains" rows="4" spellcheck="false" placeholder="office.internal"></textarea>
+    </div>
+    <div class="subpage" role="group" id="aliases" aria-labelledby="show_aliases" hidden>
+      <div class="fields">
+        <div>
+          <label for="redirects">網域重新導向</label>
+          <p>每行填寫來源與目標。涉及私有網域時，目標須有固定解析。</p>
+          <textarea autocomplete="off" id="redirects" rows="4" spellcheck="false" placeholder="files.home.arpa nas.home.arpa"></textarea>
+        </div>
+        <div>
+          <label for="private_domains">其他私有網域</label>
+          <p>每行一個後綴，未定義的名稱不送往上游。已包含 home.arpa 和 local。</p>
+          <textarea autocomplete="off" id="private_domains" rows="4" spellcheck="false" placeholder="office.internal"></textarea>
+        </div>
       </div>
     </div>
   </section>
   <section id="resolution" hidden>
     <h1>解析策略</h1>
+    <div class="subnav" role="group" aria-label="解析策略">
+      <button id="show_ip_policy" aria-controls="ip_policy" aria-pressed="true">灰名單與 IP</button>
+      <button id="show_ttl_policy" aria-controls="ttl_policy" aria-pressed="false">快取與 DDNS</button>
+    </div>
+    <div class="subpage" role="group" id="ip_policy" aria-labelledby="show_ip_policy">
     <label class="switch">停止向上游查詢 AAAA<input id="suppress_upstream_aaaa" autocomplete="off" type="checkbox" role="switch"></label>
     <p>保留本地紀錄與封鎖結果。其餘 AAAA 回空答案，不讀取分流快取，不影響系統 IPv6。</p>
-    <div class="fields">
-      <div>
-        <label for="gray_domains">灰名單網域</label>
-        <p>每行一個後綴，A／AAAA 先查本地上游。需要隱藏的網域請放在境外分流。</p>
-        <textarea autocomplete="off" id="gray_domains" rows="3" spellcheck="false" placeholder="cdn.example"></textarea>
+      <div class="fields">
+        <div>
+          <label for="gray_domains">灰名單網域</label>
+          <p>每行一個後綴，A／AAAA 先查本地上游。需要隱藏的網域請放在境外分流。</p>
+          <textarea autocomplete="off" id="gray_domains" rows="3" spellcheck="false" placeholder="cdn.example"></textarea>
+        </div>
+        <div>
+          <label for="local_ips">灰名單和計時回退的本地 IP</label>
+          <p>每行一個 IP 或 CIDR。灰名單要求所有位址命中，計時回退可調整。</p>
+          <textarea autocomplete="off" id="local_ips" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
+        </div>
+        <div>
+          <label for="remote_ips">灰名單優先境外 IP</label>
+          <p>灰名單或計時回退命中任一位址時，捨棄本地答案。</p>
+          <textarea autocomplete="off" id="remote_ips" rows="3" spellcheck="false" placeholder="198.51.100.0/24"></textarea>
+        </div>
+        <div>
+          <label for="deny_ips">拒絕的回應 IP</label>
+          <p>所有上游適用。每行填一個 IP 或 CIDR。</p>
+          <textarea autocomplete="off" id="deny_ips" rows="3" spellcheck="false" placeholder="203.0.113.8"></textarea>
+        </div>
       </div>
-      <div>
-        <label for="local_ips">灰名單和計時回退的本地 IP</label>
-        <p>每行一個 IP 或 CIDR。灰名單要求所有位址命中，計時回退可調整。</p>
-        <textarea autocomplete="off" id="local_ips" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
-      </div>
-      <div>
-        <label for="remote_ips">灰名單優先境外 IP</label>
-        <p>灰名單或計時回退命中任一位址時，捨棄本地答案。</p>
-        <textarea autocomplete="off" id="remote_ips" rows="3" spellcheck="false" placeholder="198.51.100.0/24"></textarea>
-      </div>
-      <div>
-        <label for="deny_ips">拒絕的回應 IP</label>
-        <p>所有上游適用。每行填一個 IP 或 CIDR。</p>
-        <textarea autocomplete="off" id="deny_ips" rows="3" spellcheck="false" placeholder="203.0.113.8"></textarea>
-      </div>
-      <div>
-        <label for="ddns_domains">動態 DNS 網域</label>
-        <p>每行一個後綴，略過快取。指定網域時須一併設定 TTL 上限。</p>
-        <textarea autocomplete="off" id="ddns_domains" rows="3" spellcheck="false" placeholder="dynamic.example"></textarea>
-      </div>
-      <div>
-        <label for="ddns_ttl">動態 DNS 的 TTL 上限（秒）</label>
-        <input autocomplete="off" id="ddns_ttl" inputmode="numeric" placeholder="1–3600">
-        <label for="cache_entries">每條路徑的快取筆數</label>
-        <input autocomplete="off" id="cache_entries" inputmode="numeric" placeholder="上限 1000000，留白或 0 停用">
+    </div>
+    <div class="subpage" role="group" id="ttl_policy" aria-labelledby="show_ttl_policy" hidden>
+      <div class="fields">
+        <div>
+          <label for="ddns_domains">動態 DNS 網域</label>
+          <p>每行一個後綴，略過快取。指定網域時須一併設定 TTL 上限。</p>
+          <textarea autocomplete="off" id="ddns_domains" rows="3" spellcheck="false" placeholder="dynamic.example"></textarea>
+        </div>
+        <div>
+          <label for="ddns_ttl">動態 DNS 的 TTL 上限（秒）</label>
+          <input autocomplete="off" id="ddns_ttl" inputmode="numeric" placeholder="1–3600">
+          <label for="cache_entries">每條路徑的快取筆數</label>
+          <input autocomplete="off" id="cache_entries" inputmode="numeric" placeholder="上限 1000000，留白或 0 停用">
+        </div>
       </div>
     </div>
   </section>
@@ -549,5 +606,30 @@
     </div>
   </div>
 </div>
+  <dialog id="rule_dialog" aria-labelledby="rule_heading">
+    <h2 id="rule_heading"></h2>
+    <form id="rule_form">
+      <div class="fields">
+        <label>分流目標<select id="rule_target" autocomplete="off"><option value=""></option></select></label>
+        <label>比對類型<select id="rule_kind" autocomplete="off">
+          <option>domain</option><option>full</option><option>keyword</option><option>wildcard</option><option>regexp</option>
+          <option value="qtype">qtype · 65</option>
+        </select></label>
+      </div>
+      <label for="rule_value">比對內容</label>
+      <input id="rule_value" required autocomplete="off" spellcheck="false" placeholder="example.org">
+      <label for="rule_position">優先位置（1 為最優先）</label>
+      <input id="rule_position" type="number" min="1" required autocomplete="off">
+      <code id="rule_example"></code>
+      <div class="dialog-actions"><button id="rule_delete" type="button">移除規則</button>
+        <button id="rule_cancel" type="button">取消</button><button id="rule_apply" class="primary">加入表單</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="text_dialog" aria-labelledby="text_title">
+    <h2 id="text_title"></h2>
+    <textarea id="text_value" rows="16" aria-labelledby="text_title" autocomplete="off" spellcheck="false"></textarea>
+    <div class="dialog-actions"><span id="text_count"></span><button id="text_cancel">取消</button><button id="text_apply" class="primary">加入表單</button></div>
+  </dialog>
 </main>
 </body></html>

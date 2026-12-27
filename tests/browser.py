@@ -169,6 +169,21 @@ def check_layout(tab):
             overflow = tab.js("Math.max(document.documentElement.scrollWidth - innerWidth,"
                               "el('pages').scrollWidth - el('pages').clientWidth)")
             assert overflow == 0, (view, width, overflow)
+            if view in ("routing","records","resolution"):
+                # Check all panes (including inactive long forms) without losing selection.
+                failures = tab.js("""(() => {
+                    const nav = document.querySelector('section:not([hidden]) .subnav');
+                    const selected = nav.querySelector('[aria-pressed=true]');
+                    const issues = [];
+                    for (const button of nav.children) {
+                        button.click();
+                        if (!el(button.getAttribute("aria-controls")).checkVisibility() ||
+                            el('pages').scrollWidth > el('pages').clientWidth) issues.push(button.id);
+                    }
+                    selected.click();
+                    return issues;
+                })()""")
+                assert not failures, (view, width, failures)
     print("PASS icon decoded and no page overflow at 360 / 1100 CSS pixels")
 
 
@@ -206,6 +221,143 @@ def check_overview(tab, lang, managed):
     tab.click("[data-view=filters]")
 
 
+def check_editors(tab, editor):
+    def click(selector):
+        assert tab.js(f"document.querySelector({json.dumps(selector)}).checkVisibility()"), selector
+        tab.click(selector)
+
+    def enter(key, value):
+        tab.fill(key, value)
+        tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
+
+    def rules():
+        return tab.js("el('ordered_rules').value")
+
+    click("#go_routing")
+    click("#show_priority")
+    enter("rule_search", "does-not-match")
+    assert not tab.text("edit_state")
+    click("#rule_add")
+    enter("rule_value", "private.example")
+    click("#rule_cancel")
+    assert not rules() and not tab.js("el('rule_value').value")
+    click("#rule_add")
+    enter("rule_value", "video.example:@tag")
+    click("#rule_apply")
+    assert rules() == "remote domain:video.example:@tag" and tab.text("edit_state")
+    click(".rule-edit")
+    tab.fill("rule_target", "local")
+    click("#rule_apply")
+    click("#rule_add")
+    tab.fill("rule_kind", "qtype")
+    tab.js("el('rule_kind').dispatchEvent(new Event('change'))")
+    assert tab.js("el('rule_target').disabled && el('rule_value').disabled")
+    click("#rule_apply")
+    click(".rule-row:last-child .rule-move")
+    assert rules() == "nxdomain qtype:65\nlocal domain:video.example:@tag"
+    click(".rule-edit")
+    click("#rule_delete")
+    assert rules() == "local domain:video.example:@tag"
+    click("#rule_mode")
+    click("[data-expand=ordered_rules]")
+    regex = r"remote regexp:^api\d+\.test$"
+    value = rules() + "\n\n" + regex
+    enter("text_value", value)
+    click("#text_apply")
+    click("#rule_mode")
+    enter("rule_search", "REGEXP")
+    assert tab.js("el('rule_rows').children.length === 1 && !el('rule_rows').querySelector('.rule-move:enabled')")
+    click(".rule-edit")
+    assert tab.js("el('rule_position').disabled")
+    assert tab.js("el('rule_value').value") == regex.split(":", 1)[1]
+    click("#rule_apply")
+    assert rules() == value
+    click("#show_route_test")
+    enter("test_name", "api7.test")
+    click("#explain")
+    tab.wait("!el('workspace').inert")
+    assert "#2 regexp" in tab.text("test_result"), tab.text("test_result")
+    click("#show_priority")
+    enter("rule_search", "")
+    click("#rule_add")
+    enter("rule_value", "first.example")
+    enter("rule_position", "4")
+    click("#rule_apply")
+    assert tab.js("el('rule_dialog').open") and rules() == value
+    enter("rule_position", "1")
+    click("#rule_apply")
+    assert rules() == "remote domain:first.example\n" + value
+    click(".rule-edit")
+    enter("rule_position", "3")
+    click("#rule_apply")
+    # Nonempty slots move, the blank line remains in the third physical slot.
+    assert rules().splitlines() == ["local domain:video.example:@tag", regex, "", "remote domain:first.example"]
+    click("#rule_mode")
+    many = [f"local domain:d{i}.example" for i in range(41)]
+    enter("ordered_rules", "\n".join(many))
+    click("#rule_mode")
+    assert tab.js("el('rule_rows').children.length === 40")
+    click(".rule-row:last-child .rule-move:last-child")
+    many[-2], many[-1] = many[-1], many[-2]
+    assert rules().splitlines() == many and tab.text("rule_page") == "2 / 2"
+    click("#rule_prev")
+    click("#rule_mode")
+    enter("ordered_rules", "unknown <img>\n" + regex)
+    click("#rule_mode")
+    assert not tab.js("!!el('rule_rows').querySelector('img')")
+    click(".rule-edit")
+    assert tab.js("el('ordered_rules').checkVisibility() && el('ordered_rules').selectionEnd === 13")
+    click("#reset")
+    assert not rules() and not tab.text("edit_state")
+    click("#show_groups")
+    click("#add_group")
+    tab.js("""(() => {
+        const name = el('group_list').querySelector('[data-field=name]');
+        name.value='media';
+        name.dispatchEvent(new Event('input',{bubbles:true}));
+    })()""")
+    click('[data-action="append"]')
+    assert "第 2 批" in tab.text("group_list")
+    tab.js("""(() => {
+        const n = el('group_list').querySelector('[data-field=concurrent]');
+        n.value='2';
+        n.dispatchEvent(new Event('input',{bubbles:true}));
+    })()""")
+    assert "第 2 批" not in tab.text("group_list")
+    click(".group-row summary")
+    assert tab.js("!el('group_list').firstElementChild.open")
+    click("#show_priority")
+    click("#rule_add")
+    tab.fill("rule_target", "group:media")
+    enter("rule_value", "cdn.example")
+    click("#rule_apply")
+    assert rules() == "group:media domain:cdn.example"
+    click("[data-view=records]")
+    click("[data-expand=hosts]")
+    enter("text_value", "nas.home.arpa 192.0.2.22")
+    click("#text_cancel")
+    assert not tab.js("el('hosts').value")
+    click("[data-expand=hosts]")
+    enter("text_value", "nas.home.arpa 192.0.2.22")
+    click("#text_apply")
+    click("#show_reverse")
+    click("#show_host_table")
+    assert tab.js("el('hosts').value") == "nas.home.arpa 192.0.2.22"
+    click("[data-expand=hosts]")
+    enter("text_value", "unsaved.private.example")
+    tab.js("window.dispatchEvent(new Event('pagehide'))")
+    assert tab.js("!el('text_dialog').open && !el('text_value').value && !el('rule_rows').children.length")
+    login(tab, editor)
+    click("#go_routing")
+    click("#rule_add")
+    enter("rule_value", "unsaved.private.example")
+    tab.js("window.dispatchEvent(new Event('pagehide'))")
+    assert tab.js("!el('rule_dialog').open && !el('rule_value').value && !el('rule_example').textContent")
+    login(tab, editor)
+    assert not rules() and not tab.text("edit_state")
+    print("PASS visible rule, group and large editors, literal round trip, pagination, trial and lock")
+
+
 def check_languages(tab, editor, tmp):
     # Switch only on the lock screen. Never persist a token or language.
     digest = None
@@ -223,8 +375,9 @@ def check_languages(tab, editor, tmp):
         tab.js("performance.clearResourceTimings()")
         login(tab, editor)
         check_overview(tab, lang, hasattr(editor, "pid"))
+        assert tab.text("show_route_test") == {"en":"Test routing","zh-Hant":"分流試算","zh-Hans":"分流试算"}[lang]
         tab.click("#filters summary")
-        tab.click("#connection summary")
+        tab.click("#show_connection")
         buttons = {"en": ("Choose file to update source", "Undo last import"),
                    "zh-Hans": ("选择文件更新来源", "撤销上次导入"), "zh-Hant": ("選取檔案更新來源", "復原上次匯入")}
         assert (tab.text("updateSource"), tab.text("undoImport")) == buttons[lang]
@@ -261,7 +414,7 @@ def check_languages(tab, editor, tmp):
         assert label[lang] in tab.text("notice") and "nas.home.arpa" not in tab.text("notice")
         tab.click("[data-view=routing]")
         tab.fill("listen_port", "21553")
-        tab.click("#route_test summary")
+        tab.click("#show_route_test")
         tab.fill("test_name", "nas.home.arpa")
         tab.fill("test_qtype", "AAAA")
         tab.click("#explain")
@@ -309,7 +462,7 @@ def check_languages(tab, editor, tmp):
 def check_sets(tab, tmp, editor):
     path = tmp / "set.txt"
     tab.click("[data-view=routing]")
-    tab.click("#set_import summary")
+    tab.click("#show_set_import")
     root = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
     field = tab.call("DOM.querySelector", nodeId=root, selector="#set_file")["nodeId"]
 
@@ -454,7 +607,7 @@ def check_sets(tab, tmp, editor):
     assert tab.js("document.getElementById('hosts').value") == imported
     assert tab.js("document.getElementById('deny_ips').value") == "192.0.2.2"
     print("PASS IP-first hosts digest, normalization, conflict, scoped update and undo")
-    tab.click("#route_test summary")
+    tab.click("#show_route_test")
     tab.fill("test_name", "cdn7.test")
     tab.click("#explain")
     tab.wait("!document.getElementById('workspace').inert")
@@ -706,6 +859,8 @@ def check_lock(tab, server, origin, peer):
             forms: [...document.querySelectorAll('input,textarea')].every(e =>
                 e.type === 'checkbox' ? !e.checked : !e.value),
             choices: [...document.querySelectorAll('select')].every(e => !e.selectedIndex),
+            editors: !document.querySelector('dialog[open]') && !get('rule_rows').children.length
+                && !get('rule_example').textContent && !get('text_title').textContent && !get('rule_count').textContent,
             panels: get('comparison').hidden && !document.querySelector('details[open]'),
             overview: !baseline.length && get('metrics_panel').hidden && !get('overview_rows').children.length
                 && ['summary_local','summary_remote','metric_total','saved_state','edit_state','loaded_policy',
@@ -813,7 +968,7 @@ def live_lookup(tab, root):
             assert tab.text("saved_state") == "已儲存，尚未套用"
             assert tab.text("persistence") == "已啟用"
             tab.click("[data-view=routing]")
-            tab.click("#connection summary")
+            tab.click("#show_connection")
             assert tab.js("document.getElementById('dot_port').value")=="18530"
             tab.fill("doh_port","18530")
             tab.click("#preview")
@@ -890,6 +1045,10 @@ def overview_cache(tab, root):
         assert [tab.text("metric_" + k) for k in ("total","blocked","failed","hits")] == ["4","1","1","50.0%"]
         assert tab.text("saved_state") == "與啟動設定一致"
         tab.click("#go_routing")
+        tab.click("#rule_add")
+        tab.fill("rule_value", "video.example:@tag")
+        tab.click("#rule_apply")
+        tab.click("#show_connection")
         tab.fill("listen_port", "21553")
         tab.js("el('listen_port').dispatchEvent(new Event('input',{bubbles:true}))")
         assert tab.text("edit_state")
@@ -897,6 +1056,7 @@ def overview_cache(tab, root):
         tab.wait("el('saved_state').textContent === '已儲存，尚未套用'")
         assert not tab.text("edit_state") and tab.text("active_endpoint") == "127.0.0.1:15353"
         assert tab.text("loaded_policy") == "草稿 1"
+        assert f.policy["ordered_rules"] == ["remote domain:video.example:@tag"]
         f.api("save", dict(settings={"listen_port":21554}, revision=1))
         tab.click("[data-view=overview]")
         tab.wait("el('saved_state').textContent === '版本已變更，請重新載入'")
@@ -933,6 +1093,7 @@ def exercise(tab, tmp):
         tab.go(origin + "/")
         reference = check_languages(tab, editor, tmp)
         login(tab, editor)
+        check_editors(tab, editor)
         check_sets(tab, tmp, editor)
         check_import(tab, tmp, editor)
         check_csp(tab, peer, peer_url)
@@ -953,6 +1114,7 @@ def exercise(tab, tmp):
         tab.go(native.origin + "/")
         assert check_languages(tab, native, root) == reference
         login(tab, native)
+        check_editors(tab, native)
         check_sets(tab, root, native)
         check_import(tab, root, native)
         check_csp(tab, peer, peer_url)
@@ -961,7 +1123,7 @@ def exercise(tab, tmp):
         tab.go(native.origin + "/")
         login(tab, native)
         tab.click("[data-view=routing]")
-        tab.click("#connection summary")
+        tab.click("#show_connection")
         tab.fill("listen_port", "21553")
         tab.fill("remote_server_name", "new.remote.example")
         tab.fill("local_server_name", "192.0.2.10")
@@ -970,6 +1132,7 @@ def exercise(tab, tmp):
         rules = "remote full:keep.example.cn\nremote regexp:^api\\d+\\.test$\nlocal domain:foo.test:@tag\nlocal domain:cn"
         rules += "\ngray keyword:video\nfallback full:stream.example"
         tab.fill("fallback", "fallback")
+        tab.click("#show_domains")
         tab.click("#fallback_settings summary")
         assert tab.js("document.getElementById('fallback_always_standby').checked")
         tab.click("#fallback_always_standby")
@@ -983,7 +1146,7 @@ def exercise(tab, tmp):
         tab.fill("remote_secondary_dial_ip", "198.51.100.21")
         tab.fill("remote_secondary_port", "443")
         tab.fill("remote_secondary_doh_path", "/group/two")
-        tab.click("#route_test summary")
+        tab.click("#show_route_test")
         tab.click("[data-view=history]")
         tab.click("#querylog")
         tab.click("#cache_log")
@@ -1054,7 +1217,7 @@ def exercise(tab, tmp):
         assert all(str(x) in tab.text("process_status") for x in (15353, native.pid, "尚未套用"))
         tab.click("[data-view=routing]")
         assert native.revision == 2 and native.source.read_bytes() == original
-        tab.click("#groups summary")
+        tab.click("#show_groups")
         tab.click("#add_group")
         def group_field(key, value, index=0):
             tab.js(f"""(() => {{
@@ -1100,7 +1263,7 @@ def exercise(tab, tmp):
         # Reverse a previously saved update using only the two retained files.
         login(tab, native)
         tab.click("[data-view=routing]")
-        tab.click("#set_import summary")
+        tab.click("#show_set_import")
         tab.fill("set_target","group:media")
         saved = native.policy["ordered_rules"]
         old, new = b"group.test\r\n", b"changed.test\nfull:play.test:@cn"

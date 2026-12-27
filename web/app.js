@@ -73,6 +73,22 @@ function groupButton(parent, key, text, run) {
   };
   parent.append(button);
 }
+function describeGroup(row) {
+  const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
+  const items = row.querySelectorAll(".endpoint");
+  row.querySelector("strong").textContent = value("name") || t("未命名群組");
+  row.querySelector("small").textContent = t(value("path") === "direct" ? "直連" : "沿用境外路徑")
+    + " · " + t("{0} 個上游", items.length);
+  const n = Number(value("concurrent") || 1);
+  const batch = Number.isInteger(n) && n >= 1 && n <= 3;
+  for (const [i, item] of items.entries()) {
+    item.querySelector("legend").textContent = t("上游 {0}", i + 1)
+      + (batch ? " · " + t("第 {0} 批", Math.floor(i/n) + 1) : "");
+    item.querySelector('[data-action="up"]').disabled = !i;
+    item.querySelector('[data-action="down"]').disabled = !item.nextElementSibling;
+  }
+  row.querySelector('[data-action="append"]').disabled = items.length >= 6;
+}
 function refreshGroups(selected = el("fallback").value) {
   const choice = el("fallback");
   // Keep missing references visible until explicitly changed.
@@ -85,11 +101,7 @@ function refreshGroups(selected = el("fallback").value) {
   for (const row of groupList.children) {
     const name = row.querySelector('[data-field="name"]').value.trim();
     if (name) targets.add("group:" + name);
-    for (const [i, item] of [...row.querySelectorAll(".endpoint")].entries()) {
-      item.querySelector("legend").textContent = t("上游 {0}", i + 1);
-      item.querySelector('[data-action="up"]').disabled = !i;
-      item.querySelector('[data-action="down"]').disabled = !item.nextElementSibling;
-    }
+    describeGroup(row);
   }
   for (const target of targets) {
     el("default_groups").append(new Option(target, target));
@@ -125,8 +137,13 @@ function addEndpoint(list, server = {}) {
   list.append(row);
 }
 function addGroup(group = {}) {
-  const row = document.createElement("div");
+  const row = document.createElement("details");
   row.className = "group-row";
+  row.open = !group.name;
+  const summary = document.createElement("summary");
+  summary.append(document.createElement("strong"),document.createElement("small"));
+  row.append(summary);
+  row.oninput = () => describeGroup(row);
   const fields = document.createElement("div");
   fields.className = "group-fields";
   const name = groupControl(fields, "name", "群組名稱", group.name);
@@ -176,6 +193,236 @@ function readGroups() {
     return group;
   });
 }
+// Subpages only change visibility. All policy fields remain in the same form.
+const subnavs = document.querySelectorAll(".subnav");
+function selectPanel(nav, selected) {
+  for (const button of nav.children) {
+    const current = selected === button;
+    button.setAttribute("aria-pressed", String(current));
+    el(button.getAttribute("aria-controls")).hidden = !current;
+  }
+  if (selected.id === "show_priority") drawRules();
+  el("pages").scrollTop = 0;
+}
+for (const nav of subnavs) {
+  for (const button of nav.children) button.onclick = () => selectPanel(nav, button);
+}
+
+// Keep the original textarea authoritative, even for unsupported or unfinished
+// lines. Only the selected raw line changes. Never parse a regexp as JS.
+const source = el("ordered_rules"), finder = el("rule_search"), pageSize = 40;
+let rulePage = 0;
+function ruleMode(raw) {
+  el("rule_browser").hidden = raw;
+  el("rule_source").hidden = !raw;
+  finder.disabled = el("rule_add").hidden = raw;
+  el("mode_text").textContent = t(raw ? "清單模式" : "原文編輯");
+  drawRules();
+}
+el("rule_mode").onclick = () => ruleMode(el("rule_source").hidden);
+finder.oninput = () => { rulePage = 0; drawRules(); };
+function turnPage(step) {
+  rulePage += step;
+  drawRules();
+  el("pages").scrollTop = 0;
+  finder.focus();
+}
+el("rule_prev").onclick = () => turnPage(-1);
+el("rule_next").onclick = () => turnPage(1);
+
+function updateField(field, value) {
+  if (field.value === value) return;
+  field.value = value;
+  field.dispatchEvent(new Event("input", {bubbles:true}));
+}
+function splitRule(line) {
+  return /^(local|remote|gray|fallback|group:[a-z][a-z0-9-]{0,31}) (domain|full|keyword|wildcard|regexp):(.+)$/.exec(line)
+    || /^(nxdomain) (qtype):(65)$/.exec(line);
+}
+function drawRules() {
+  const rows = el("rule_rows");
+  rows.replaceChildren();
+  if (!data || !el("rule_source").hidden) return;
+  const lines = source.value.split("\n"), matches = [];
+  const search = finder.value.trim().toLowerCase();
+  let total = 0;
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    total++;
+    if (!search || line.toLowerCase().includes(search)) matches.push({index, number:total});
+  }
+  const size = matches.length, pages = Math.ceil(size / pageSize);
+  rulePage = Math.max(0, Math.min(rulePage, pages - 1));
+  el("rule_count").textContent = t("{0} / {1} 條規則", size, total);
+  el("rule_pager").hidden = pages < 2;
+  el("rule_page").textContent = (rulePage + 1) + " / " + pages;
+  el("rule_prev").disabled = rulePage === 0;
+  el("rule_next").disabled = rulePage + 1 >= pages;
+  if (!size) rows.textContent = t(search ? "沒有符合的規則" : "尚無優先規則，可新增規則或匯入清單。");
+  const start = rulePage * pageSize;
+  for (const {index, number} of matches.slice(start, start + pageSize)) {
+    const line = lines[index], parsed = splitRule(line.trim());
+    const row = document.createElement("div");
+    row.className = "rule-row";
+    const edit = document.createElement("button");
+    edit.className = "rule-edit";
+    const ordinal = document.createElement("span"), info = document.createElement("span");
+    const title = document.createElement("strong"), detail = document.createElement("small");
+    ordinal.textContent = "#" + number;
+    title.textContent = parsed ? parsed[3] : line;
+    title.title = title.textContent;
+    detail.textContent = parsed ? parsed[2] + "  →  " + parsed[1] : t("原文編輯");
+    info.append(title, detail);
+    edit.append(ordinal, info);
+    edit.onclick = () => {
+      if (parsed) return editRule(index, parsed);
+      ruleMode(true);
+      const offset = lines.slice(0,index).join("\n").length + (index ? 1 : 0);
+      source.focus();
+      source.setSelectionRange(offset, offset + line.length);
+    };
+    row.append(edit);
+    for (const step of [-1, 1]) {
+      const move = document.createElement("button");
+      move.className = "rule-move";
+      move.textContent = step < 0 ? "↑" : "↓";
+      move.title = t(step < 0 ? "上移" : "下移") + " #" + number;
+      move.setAttribute("aria-label", move.title);
+      const to = number - 1 + step;
+      move.disabled = !!search || !matches[to];
+      move.onclick = () => {
+        const other = matches[to].index;
+        [lines[index], lines[other]] = [lines[other], lines[index]];
+        rulePage = Math.floor(to / pageSize);
+        updateField(source, lines.join("\n"));
+        rows.children[to % pageSize].firstElementChild.focus();
+      };
+      row.append(move);
+    }
+    rows.append(row);
+  }
+}
+
+const ruleDialog = el("rule_dialog"), kind = el("rule_kind"), target = el("rule_target"), pattern = el("rule_value");
+function rulePreview() {
+  const special = kind.value === "qtype";
+  pattern.disabled = target.disabled = special;
+  pattern.hidden = target.parentElement.hidden = pattern.labels[0].hidden = special;
+  el("rule_example").textContent = special ? "nxdomain qtype:65" :
+    target.value + " " + kind.value + ":" + pattern.value;
+}
+kind.onchange = target.onchange = pattern.oninput = rulePreview;
+function clearRule() {
+  ruleDialog.close();
+  target.replaceChildren(document.createElement("option"));
+  el("rule_position").value = "";
+  el("rule_position").removeAttribute("max");
+  pattern.value = el("rule_example").textContent = el("rule_heading").textContent = "";
+  el("rule_form").onsubmit = el("rule_delete").onclick = null;
+}
+el("rule_cancel").onclick = clearRule;
+ruleDialog.oncancel = clearRule;
+el("rule_add").onclick = () => editRule(-1);
+function editRule(index, parsed) {
+  const lines = source.value.split("\n");
+  // Positions use the same nonempty line numbers as the policy serializer.
+  const slots = [];
+  for (const [i, line] of lines.entries()) if (line.trim()) slots.push(i);
+  const position = el("rule_position");
+  const original = parsed ? slots.indexOf(index) : slots.length;
+  position.max = String(slots.length + (parsed ? 0 : 1));
+  position.value = String(original + 1);
+  position.disabled = !!parsed && !!finder.value.trim();
+  el("rule_heading").textContent = t(parsed ? "編輯規則" : "新增規則");
+  el("rule_delete").hidden = !parsed;
+  const targets = new Set(["remote","local","gray","fallback"]);
+  for (const option of el("default_groups").children) targets.add(option.value);
+  const chosen = parsed && parsed[1] !== "nxdomain" ? parsed[1] : "remote";
+  targets.add(chosen);
+  target.replaceChildren();
+  for (const value of targets) target.append(new Option(value, value));
+  target.value = chosen;
+  kind.value = parsed?.[2] || "domain";
+  pattern.value = parsed?.[3] || "";
+  rulePreview();
+  function apply(remove) {
+    const dest = position.disabled ? original : position.valueAsNumber - 1;
+    if (!remove && (!Number.isInteger(dest) || dest < 0 || dest >= Number(position.max))) return;
+    if (remove) lines.splice(index, 1);
+    else {
+      const next = el("rule_example").textContent;
+      if (parsed) {
+        // Shift rule text only. Blank lines in the raw buffer stay in place.
+        const step = Math.sign(dest - original);
+        for (let i = original; i !== dest; i += step) lines[slots[i]] = lines[slots[i + step]];
+        lines[slots[dest]] = next;
+      } else {
+        if (!source.value) lines.length = 0;
+        lines.splice(slots[dest] ?? lines.length, 0, next);
+        finder.value = "";
+      }
+      if (!position.disabled) rulePage = Math.floor(dest / pageSize);
+    }
+    const reveal = !remove && !position.disabled;
+    clearRule();
+    updateField(source, lines.join("\n"));
+    if (reveal) el("rule_rows").children[dest % pageSize]?.scrollIntoView({block:"nearest"});
+  }
+  el("rule_form").onsubmit = e => { e.preventDefault(); rulePreview(); apply(false); };
+  el("rule_delete").onclick = () => apply(true);
+  ruleDialog.showModal();
+  (pattern.disabled ? kind : pattern).focus();
+}
+
+// Enlarged editing is transactional. Cancel leaves even invalid input intact.
+const textDialog = el("text_dialog"), buffer = el("text_value");
+function clearText() {
+  textDialog.close();
+  buffer.value = el("text_title").textContent = el("text_count").textContent = "";
+  el("text_apply").onclick = null;
+}
+textDialog.oncancel = el("text_cancel").onclick = clearText;
+buffer.oninput = () => {
+  el("text_count").textContent = t("{0} 個非空白行", buffer.value.split("\n").filter(s => s.trim()).length);
+};
+for (const field of document.querySelectorAll("#pages textarea")) {
+  const label = field.labels[0];
+  if (!label) continue;
+  const expand = document.createElement("button");
+  expand.className = "expand";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d","M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7");
+  svg.append(path);
+  expand.append(svg);
+  expand.onclick = () => {
+    el("text_title").textContent = label.textContent;
+    buffer.value = field.value;
+    buffer.oninput();
+    el("text_apply").onclick = () => {
+      updateField(field, buffer.value);
+      clearText();
+    };
+    textDialog.showModal();
+    buffer.focus();
+  };
+  expand.dataset.expand = field.id;
+  label.after(expand);
+}
+function resetEditors() {
+  finder.value = "";
+  rulePage = 0;
+  ruleMode(false);
+  if (!data) {
+    clearRule();
+    clearText();
+    el("rule_page").textContent = el("rule_count").textContent = "";
+    for (const nav of subnavs) selectPanel(nav, nav.firstElementChild);
+  }
+}
+
 const tlsPorts = ["dot_port","doh_port","doq_port"];
 function port(id) {
   const raw = el(id).value.trim();
@@ -235,6 +482,11 @@ function fill() {
   el("refresh").disabled = !data.logs;
   el("version").textContent = data.revision ? t("草稿 {0}", data.revision) : t("初始政策");
   updateCount();
+  resetEditors();
+  for (const expand of document.querySelectorAll("[data-expand]")) {
+    expand.title = t("放大編輯") + " · " + el(expand.dataset.expand).labels[0].textContent;
+    expand.setAttribute("aria-label", expand.title);
+  }
   rememberForm();
 }
 function settings() {
@@ -306,7 +558,7 @@ function draftValues() {
   const fields = document.querySelectorAll("#pages input,#pages textarea,#pages select");
   return Array.from(fields)
     .filter(f => f.type !== "file" && !f.closest("#live_panel,#route_test,#set_import,#saved_drafts")
-      && !["sourceId","expectedHash","search"].includes(f.id))
+      && !["sourceId","expectedHash","search","rule_search"].includes(f.id))
     .map(f => f.type === "checkbox" ? f.checked : f.value);
 }
 function trackEdits() {
@@ -562,6 +814,7 @@ function lock() {
   forgetImport();
   data = undefined;
   clearOverview();
+  resetEditors();
   recent = [];
   workspaceVisible(false);
   el("workspace").inert = false;
@@ -812,6 +1065,7 @@ el("set_undo").onclick = () => {
   forgetSet();
   if (el(field).value !== after) return;
   el(field).value = before;
+  if (field === source.id) drawRules();
   note(t("已復原上次清單變更，請重新檢查差異。"));
 };
 function discardSet() {
@@ -989,6 +1243,7 @@ el("set_apply").onclick = () => {
   }
   clearPrevious();
   el(change.field).value = change.after;
+  if (change.field === source.id) drawRules();
   el("set_hash").value = "";
   note(t("已更新草稿中的來源，請檢查差異。"));
 };
@@ -1070,6 +1325,8 @@ async function explain(active, batch = false) {
   }
 };
 el("workspace").oninput = e => {
+  if (e.target === finder) return;
+  if (e.target === source) drawRules();
   trackEdits();
   if (e.target.id === "route_cases") {
     el("batch_result").textContent = el("batch_active").textContent = "";
