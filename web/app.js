@@ -1679,9 +1679,10 @@ function describeOutcomes(result) {
       steps.length < 1 || steps.length > 6) invalid();
   const triggers = new Map([["first","首批"],["standby","同步待命"],["after_rejection","本地回答遭拒後"],
     ["conditional","視前一批完成順序而定"],["failure_or_threshold","前一批失敗或達門檻"],
+    ["conditional_or_threshold","視前一批完成順序或門檻而定"],
     ["threshold_only","僅在前一批達門檻時可能啟動"],["unknown","觸發條件未知"]]);
   const actions = new Map([["negative_reply","保留負面回答"],["servfail_reply","保留 SERVFAIL 回覆"],
-    ["chain_error","中止此執行鏈"],["remote_backup","使用境外備援"],["next_batch","轉往下一批"]]);
+    ["refused_reply","保留 REFUSED 回覆"],["chain_error","中止此執行鏈"],["remote_backup","使用境外備援"],["next_batch","轉往下一批"]]);
   const lines = [t("假設快取未命中。最終回覆與競速未知，未驗證出口或健康狀態。")];
   for (const [i,b] of sample.batches.entries()) {
     const label = t("第 {0} 批", i+1);
@@ -1691,7 +1692,7 @@ function describeOutcomes(result) {
     if (!Array.isArray(b?.possibilities) || !Number.isInteger(b.members) || b.members < 1 || b.members > 3 ||
         b.members !== (Array.isArray(paths) ? paths.length : 1)) invalid();
     if (b.trigger === "unreachable" && b.state === "unreachable" && i > 0 && !b.possibilities.length) {
-      lines.push(label + " · " + t("前一步已中止，此批不執行"));
+      lines.push(label + " · " + t("前一步已結束，此批不執行"));
       continue;
     }
     if (!triggers.has(b.trigger) || (i === 0) !== (b.trigger === "first")) invalid();
@@ -1701,20 +1702,39 @@ function describeOutcomes(result) {
       continue;
     }
     if (!(b.state === "derived" && b.possibilities.length === 1 ||
-          b.state === "order_dependent" && b.possibilities.length === 2 && b.members > 1)) invalid();
+          b.state === "order_dependent" && b.possibilities.length >= 2 && b.possibilities.length <= b.members)) invalid();
     lines.push(heading + t(b.state === "derived" ? "依假設可推導" : "完成順序未知，可能結果"));
+    const seen = new Set();
+    const more = i+1 < steps.length;
+    const primary = more && ["gray","fallback"].includes(result.route);
+    const fast = p => ["IP","NXDOMAIN","NODATA"].includes(p?.result);
+    if (b.possibilities.some(fast) && !b.possibilities.every(fast)) invalid();
     for (const p of b.possibilities) {
-      if (!["NXDOMAIN","NODATA","SERVFAIL","forward_error"].includes(p?.result) || !actions.has(p.action) ||
-          (p.action === "negative_reply" && !["NXDOMAIN","NODATA"].includes(p.result)) ||
-          (p.action === "servfail_reply" && p.result !== "SERVFAIL") ||
-          (p.action === "chain_error" && p.result !== "forward_error") ||
-          (["remote_backup","next_batch"].includes(p.action) && i+1 >= steps.length)) invalid();
+      const key = p?.result === "IP" ? p.member : p?.result;
+      if (seen.has(key)) invalid();
+      seen.add(key);
+      if (p?.result === "IP") {
+        if (![1,28].includes(result.qtype) || !Number.isInteger(p.member) || p.member < 1 || p.member > b.members ||
+            !p.checks || p.checks.decision !== p.action || p.action === "not_forwarded") invalid();
+        const route = primary ? result.route : steps[i].route;
+        const detail = describeSample({...result, route, answer_sample:p.checks}, true, more);
+        lines.push("  " + t("成員 {0}",p.member) + " · " + detail);
+        continue;
+      }
+      if (!["NXDOMAIN","NODATA","SERVFAIL","REFUSED","forward_error"].includes(p?.result)) invalid();
+      let expected = "negative_reply";
+      if (primary && (result.route === "fallback" || p.result !== "forward_error")) expected = "remote_backup";
+      else if (more && result.route === "group" && !fast(p)) expected = "next_batch";
+      else if (p.result === "forward_error") expected = "chain_error";
+      else if (p.result === "SERVFAIL") expected = "servfail_reply";
+      else if (p.result === "REFUSED") expected = "refused_reply";
+      if (p.action !== expected || p.checks !== undefined || p.member !== undefined) invalid();
       lines.push("  " + (p.result === "forward_error" ? t("轉送失敗") : p.result) + " → " + t(actions.get(p.action)));
     }
   }
   return lines.join("\n");
 }
-function describeSample(result) {
+function describeSample(result, member = false, more = false) {
   const s = result.answer_sample;
   const invalid = () => { throw Error(t("無法判定回覆 IP 條件")); };
   const decisions = new Map([
@@ -1722,12 +1742,24 @@ function describeSample(result) {
     ["eligible","符合首批 IP 條件，未驗證實際回覆"], ["remote_backup","本地回覆不符，改用境外備援"],
     ["next_batch","首批回覆遭拒，進入下一批"], ["drop","捨棄回覆，無後續批次"]
   ]);
+  if (member) {
+    decisions.set("eligible","符合 IP 條件，未驗證實際回覆");
+    decisions.set("next_batch","本批回覆遭拒，進入下一批");
+  }
   if (!Number.isInteger(s?.count) || s.count < 1 || s.count > 32 || !decisions.has(s.decision)) invalid();
   const primary = ["gray","fallback"].includes(result.route);
   if ((primary && (!["any","all"].includes(s.require) || s.local === undefined)) ||
       (result.lookup?.deny_ip_check && s.denied === undefined) ||
       (s.decision === "eligible" && ((!primary && s.denied !== 0) || s.denied || s.prefer_remote ||
         (primary && (s.local === 0 || (s.require === "all" && s.local !== s.count)))))) invalid();
+  if (member) {
+    if (result.lookup?.deny_ip_check !== (s.denied !== undefined) ||
+        (!primary && [s.local,s.prefer_remote,s.require].some(v => v !== undefined))) invalid();
+    const rejected = s.denied || s.prefer_remote || s.local === 0 || (s.require === "all" && s.local !== s.count);
+    const expected = primary ? (rejected ? "remote_backup" : "eligible") :
+      s.denied ? (more ? "next_batch" : "drop") : s.denied === 0 ? "eligible" : "unchecked";
+    if (s.decision !== expected) invalid();
+  }
   const lines = [t("假設回覆 · {0} 筆 IP",s.count) + " · " + t(decisions.get(s.decision))];
   for (const [key,label] of [["local","本地清單命中 {0} / {1}"],["prefer_remote","偏好境外清單命中 {0} / {1}"],
                              ["denied","拒絕清單命中 {0} / {1}"]]) {

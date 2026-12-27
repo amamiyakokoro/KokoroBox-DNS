@@ -326,30 +326,32 @@ class Native(unittest.TestCase):
             policy["upstream_groups"] = [dict(name="media",path="direct",concurrent=width,
                                               upstreams=endpoints[:width])]
             source.write_text(json.dumps(policy))
-            for members in product(("NXDOMAIN","NODATA","SERVFAIL","TIMEOUT"),repeat=width):
+            for members in product(("NXDOMAIN","NODATA","SERVFAIL","TIMEOUT","REFUSED","IP=2001:db8::1"),repeat=width):
                 # Independently replay all completion orders, including
                 # different endpoints that return the same outcome.
                 expected = set()
-                for order in permutations(members):
+                for order in permutations(enumerate(members,1)):
                     orders += 1
-                    for index, outcome in enumerate(order):
+                    for index, (member, outcome) in enumerate(order):
                         if outcome == "TIMEOUT":
                             continue
-                        if outcome == "SERVFAIL" and index+1 < width:
+                        if outcome in ("SERVFAIL","REFUSED") and index+1 < width:
                             continue
-                        expected.add(outcome)
+                        expected.add(("IP",member) if outcome.startswith("IP=") else (outcome,None))
                         break
                     else:
-                        expected.add("forward_error")
+                        expected.add(("forward_error",None))
                 cmd = [f.cli,"explain",source,"cdn.test","AAAA","--outcomes"]
                 result = json.loads(subprocess.check_output(cmd, input=" ".join(members).encode(),timeout=5))
                 sample = result["outcome_sample"]
                 self.assertEqual(sample["final"],"unknown")
                 batch, = sample["batches"]
-                self.assertEqual({p["result"] for p in batch["possibilities"]},expected,members)
+                actual = [(p["result"],p.get("member")) for p in batch["possibilities"]]
+                self.assertCountEqual(actual,expected,members)
+                self.assertNotIn("2001:db8:",json.dumps(sample))
                 self.assertEqual(batch["state"],"derived" if len(expected)==1 else "order_dependent")
                 checks += 1
-        self.assertEqual((checks,orders),(84,420))
+        self.assertEqual((checks,orders),(258,1374))
 
     def test_outcomes_active_and_draft_isolation(self):
         f = self.f
@@ -368,15 +370,28 @@ class Native(unittest.TestCase):
             self.assertEqual(batches[0]["state"],"order_dependent")
             self.assertEqual(batches[1]["trigger"],"conditional")
             self.assertEqual(f.request("/api/explain-active",q)[0],400)
+            mixed = dict(draft,outcomes="IP=192.0.2.1 IP=198.51.100.1\nREFUSED")
+            reply = f.api("explain",mixed)
+            self.assertEqual(reply,reference.request("/api/explain",mixed))
+            self.assertNotIn("192.0.2.",json.dumps(reply))
+            self.assertNotIn("198.51.100.",json.dumps(reply))
+            first, backup = reply["outcome_sample"]["batches"]
+            self.assertEqual([(x["member"],x["action"]) for x in first["possibilities"]],
+                             [(1,"eligible"),(2,"remote_backup")])
+            self.assertEqual(backup["trigger"],"conditional")
+            self.assertEqual(backup["possibilities"],[dict(result="REFUSED",action="refused_reply")])
             active = f.api("explain-active",dict(q,outcomes="SERVFAIL"))
             cmd = [f.cli,"status",f.session,q["name"],"A","--outcomes"]
             self.assertEqual(active,json.loads(subprocess.check_output(cmd,input=b"SERVFAIL")))
             self.assertEqual(active["outcome_sample"]["batches"][0]["possibilities"][0]["action"],"servfail_reply")
+            active = f.api("explain-active",dict(q,outcomes="IP=192.0.2.1"))
+            self.assertEqual(active,json.loads(subprocess.check_output(cmd,input=b"IP=192.0.2.1")))
+            self.assertEqual(active["outcome_sample"]["batches"][0]["possibilities"][0]["action"],"unchecked")
             err = subprocess.run(cmd,input=b"invalid.private",capture_output=True,timeout=5)
             self.assertNotEqual(err.returncode,0)
             self.assertNotIn(b"private",err.stderr)
             self.assertIn(b"512",err.stderr)
-            for value in [None,False,[],{},"","TIMEOUT","TIMEOUT TIMEOUT\nNXDOMAIN"," "*513,"<img>"]:
+            for value in [None,False,[],{},"","TIMEOUT","TIMEOUT TIMEOUT\nNXDOMAIN","IP=192.0.2.1, REFUSED","IP=::1 TIMEOUT"," "*513,"<img>"]:
                 body = dict(draft,outcomes=value)
                 self.assertEqual(f.request("/api/explain",body)[0],400)
                 with self.assertRaises(ValueError):

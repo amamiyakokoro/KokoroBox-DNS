@@ -508,7 +508,7 @@ printf '%s\n' '192.0.2.1 192.0.2.128' |
 
 ### 負面回答與故障試算
 
-開發版可試算快取未命中時，假設的負面回答或單一上游錯誤如何影響下一步。範例使用 [advanced.json](../examples/advanced.json) 的灰名單。第一行代表本地上游，第二行代表境外備援。
+0.4.0 開發版可試算快取未命中時，正向 IP、負面回答或單一上游錯誤如何影響下一步。範例使用 [advanced.json](../examples/advanced.json) 的灰名單。第一行代表本地上游，第二行代表境外備援。
 
 ```sh
 printf '%s\n' 'SERVFAIL' 'NODATA' |
@@ -520,9 +520,12 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 **輸入**
 
 - CLI 使用 `explain POLICY.json NAME QTYPE --outcomes`，受管實例可用 `status SESSION.json NAME QTYPE --outcomes` 透過本機管理 API 試算啟動策略。兩者均從標準輸入讀取，不可同時使用 `--answer-ips` 或 `--proxy on`。檔案模式仍可在最後明確指定回環代理位址或 `--proxy off`。
-- Web 在「分流與代理 → 分流試算」填寫「負面回答與故障試算」，與回覆 IP 擇一。可先留白按「試算」查看路徑和每批成員數。樣本僅隨手動試算送至管理端，不寫入草稿。變更樣本會清除先前結果，鎖定時清空輸入。
+- Web 在「分流與代理 → 分流試算」填寫「並行與備援情境」，與「首批回覆 IP」擇一。可先留白按「試算」查看路徑和每批成員數。樣本僅隨手動試算送至管理端，不寫入草稿。變更樣本會清除先前結果，鎖定時清空輸入。
 - 每批一行，按設定順序為每個並行成員填一個大寫代號，以空白分隔。例如首批兩個上游並行可填 `SERVFAIL TIMEOUT`。最多 6 行、每行 1–3 個成員、合計 512 位元組。可從尾端省略後續批次。空白行、成員缺漏、額外批次、無法抵達的灰名單備援樣本和未知代號均拒絕。優先規則、過濾、轉址、固定解析及停用上游 AAAA 先決定路徑。本機直接處理時回報 `not_forwarded`，樣本不適用。
-- `NXDOMAIN`、`NODATA`、`SERVFAIL` 假設收到可解析且 Answer 不含 A／AAAA 位址的 DNS 回覆。NODATA 指 NOERROR 但沒有要求類型的答案。`TIMEOUT` 指單一成員以逾時錯誤完成。假設轉送收到各項必要結果前，整筆查詢尚未被取消。無法以此模擬整體截止、部分封包或正負回答混用。
+- `IP=192.0.2.1,192.0.2.2` 代表一個成員的 NOERROR 回覆。每個成員可填 1–32 個符合 A 或 AAAA 的位址，半形逗號前後不加空白。拒絕空項、混用位址族、IPv4 映射 IPv6、網段及其他查詢類型的 IP 樣本。
+- `NXDOMAIN`、`NODATA`、`SERVFAIL`、`REFUSED` 假設收到可解析且 Answer 不含 A／AAAA 位址的 DNS 回覆。NODATA 指 NOERROR 但沒有要求類型的答案。`TIMEOUT` 指單一成員以逾時錯誤完成。假設轉送收到各項必要結果前，整筆查詢尚未被取消。不模擬整體截止、部分封包或 CNAME 鏈。
+
+例如本地有兩個並行成員，灰名單只接受 `192.0.2.0/24`，沒有其他 IP 限制。第一行填 `IP=192.0.2.1 NXDOMAIN`，第二行填 `REFUSED`。若 IP 回覆先到，本地條件符合。若 NXDOMAIN 先到，才會走境外並可能保留 REFUSED。`member` 從每批的 1 起算，指向假設的 IP 成員。`checks` 只列條件與筆數，不回顯位址。
 
 **如何判讀**
 
@@ -530,11 +533,13 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 
 | 路徑 | 有條件的處理方式 |
 |---|---|
-| 同批並行 | NXDOMAIN 和 NODATA 中先完成者可結束這一批。若只有 SERVFAIL 和成員逾時，最後完成的是 SERVFAIL 才會保留該回覆。最後是逾時則可能為 `forward_error`。輸入順序不代表完成順序。 |
-| 一般轉送或末批 | 保留負面回答或 SERVFAIL。轉送錯誤會中止這條執行鏈，不據此推測客戶端收到的 RCODE。 |
-| 灰名單 A／AAAA | 本地負面或失敗回覆轉境外，轉送錯誤則中止。兩者皆可能時，備援標為 `conditional`。其他查詢類型只走境外。 |
-| 計時回退 | 無位址的主回覆會被捨棄，主轉送錯誤也使備援可用。同步待命為 `standby`，按需模式為 `failure_or_threshold`。 |
-| 具名群組非末批 | SERVFAIL 或轉送錯誤可觸發下一批。NXDOMAIN、NODATA 本身不觸發重試，但門檻可能先到，因此下一批標為 `threshold_only`。 |
+| 同批並行 | IP、NXDOMAIN 和 NODATA 中先完成者結束此批，之後才檢查 IP。若遭拒，不再等待同批其餘回答。若只有 SERVFAIL、REFUSED 或成員逾時，取最後完成者的回覆或 `forward_error`。輸入順序不代表完成順序。 |
+| 一般轉送或末批 | 保留負面回答、SERVFAIL 或 REFUSED。IP 回覆仍須通過已啟用的拒絕清單。轉送錯誤會中止這條執行鏈，不據此推測客戶端收到的 RCODE。 |
+| 灰名單 A／AAAA | 本地負面、失敗回覆或 IP 不符轉境外，轉送錯誤則中止。只有部分順序會重查時，備援標為 `conditional`。其他查詢類型只走境外。 |
+| 計時回退 | 主回覆無位址、IP 不合條件或主轉送錯誤均使備援可用。同步待命為 `standby`。與灰名單相同，境外備援僅套用拒絕清單，不重做本地 IP 判斷。 |
+| 具名群組非末批 | SERVFAIL、REFUSED、IP 命中拒絕清單或轉送錯誤可觸發下一批。NXDOMAIN、NODATA 本身不觸發重試。 |
+
+計時回退的按需模式及具名群組都可能先達門檻。若前一批所有可能結果都觸發重試，標為 `failure_or_threshold`。若僅部分觸發，標為 `conditional_or_threshold`。若全部保留，僅可能由門檻啟動下一批，標為 `threshold_only`。這些條件無法判定備援是否真的啟動或勝出。
 
 依據鎖定的 MosDNS v5.3.4 [並行轉送](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/forward/forward.go#L265-L319)、[序列錯誤處理](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/sequence/chain.go#L71-L85)和[計時備援](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/sequence/fallback/fallback.go#L110-L187)，搭配本專案編譯的[分流](../src/resolution.rs)及[群組](../src/groups.rs)規則。凡需轉送，`final` 一律保留 `unknown`。命令正常結束只代表情境可分析。全程不查 DNS，不驗證實際競速、快取、憑證、代理出口或服務健康。
 

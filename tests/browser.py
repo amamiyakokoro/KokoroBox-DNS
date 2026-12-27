@@ -744,14 +744,47 @@ def check_answer_sample(tab, lang, managed):
         assert unknown in tab.text("active_result") and aborted not in tab.text("active_result")
     text = scenario("SERVFAIL\nNODATA")
     assert all(key in text for key in ("SERVFAIL","NODATA",unknown)) and missing not in text
+    member = {"en":"Member 1","zh-Hant":"成員 1","zh-Hans":"成员 1"}[lang]
+    assert all(v in tab.text("outcomes_help") for v in ("IP=","REFUSED"))
+    assert "512" in tab.text("outcomes_scope")
+    text = scenario("IP=192.0.2.128\nIP=192.0.2.1")
+    assert all(v in text for v in (member,backup,disabled,unknown,"1 / 1")) and "192.0.2." not in text, text
+    text = scenario("IP=192.0.2.128\nREFUSED")
+    assert all(v in text for v in (member,"REFUSED",unknown)) and disabled not in text
+    assert aborted in scenario("IP=192.0.2.1")
+    for bad in ("IP=192.0.2.1\nREFUSED","IP=192.0.2.1,","IP=::1","IP=<img>"):
+        text = scenario(bad)
+        assert unknown not in text and member not in text and tab.js("el('test_result').classList.contains('bad')")
+    # Render a full three-member group. The first answer may be rejected
+    # even if a slower member would have passed the address filter.
+    assert tab.js("""(() => {
+        const candidate = (member, denied, action) => ({result:'IP',member,action,
+            checks:{count:1,decision:action,denied}});
+        const batch = {trigger:'first',members:3,state:'order_dependent',possibilities:[
+            candidate(1,1,'next_batch'),{result:'NXDOMAIN',action:'negative_reply'},candidate(3,0,'eligible')]};
+        const report = {mode:'offline',qtype:1,route:'group',
+            lookup:{deny_ip_check:true,upstreams:[{route:'group',parallel:[{},{},{}]},{route:'group'}]},
+            outcome_sample:{assumption:'cache_miss',final:'unknown',batches:[batch,
+                {trigger:'conditional_or_threshold',members:1,state:'missing',possibilities:[]}]}};
+        const text = describeOutcomes(report);
+        if (![t('成員 {0}',3),t('本批回覆遭拒，進入下一批'),t('符合 IP 條件，未驗證實際回覆'),
+              t('視前一批完成順序或門檻而定'),'NXDOMAIN'].every(s => text.includes(s))) return false;
+        for (const bad of [candidate(1,0,'eligible'),candidate(3,1,'eligible'),{result:'REFUSED',action:'next_batch'}]) {
+            batch.possibilities[2] = bad;
+            try { describeOutcomes(report); return false; } catch {}
+        }
+        return true;
+    })()""")
     assert unknown not in scenario("<img>") and not tab.js("el('test_result').querySelector('img')")
     assert tab.js("el('test_result').classList.contains('bad')")
     assert tab.js("""[null, {}, {assumption:'cache_miss',final:'unknown',batches:[]},
         {assumption:'cache_miss',final:'unknown',batches:[{trigger:'first',members:1,state:'derived',possibilities:[]}]},
         {assumption:'cache_miss',final:'unknown',batches:[{trigger:'first',members:1,state:'derived',
+            possibilities:[{result:'IP',member:2,action:'unchecked',checks:{count:1,decision:'unchecked'}}]}]},
+        {assumption:'cache_miss',final:'unknown',batches:[{trigger:'first',members:1,state:'derived',
             possibilities:[{result:'forward_error',action:'negative_reply'}]}]}]
         .every(outcome_sample => {
-            try { describeOutcomes({mode:'offline',route:'remote',lookup:{upstreams:[{route:'remote'}]},outcome_sample}); return false; }
+            try { describeOutcomes({mode:'offline',qtype:1,route:'remote',lookup:{deny_ip_check:false,upstreams:[{route:'remote'}]},outcome_sample}); return false; }
             catch(e) { return e.message === t('情境資料缺漏或矛盾，無法判定。'); }
         })""")
     enter("outcomes","")

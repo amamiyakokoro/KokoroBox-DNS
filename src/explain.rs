@@ -508,9 +508,14 @@ fn answer_ips(text: &str, kind: u16) -> Result<Vec<std::net::IpAddr>, &'static s
     Ok(ips)
 }
 
-// One hypothetical positive IN answer from the first batch on a cache miss.
+// One hypothetical positive IN answer from the selected batch on a cache miss.
 // An eligible response can still lose a timed race. Never predict the winner.
-fn assess_answer(p: &Plugins, report: &Value, ips: &[std::net::IpAddr]) -> Option<Value> {
+fn assess_answer(
+    p: &Plugins,
+    report: &Value,
+    ips: &[std::net::IpAddr],
+    batch: usize,
+) -> Option<Value> {
     let route = report["route"].as_str()?;
     let mut sample = json!({"count":ips.len(), "decision":"not_forwarded"});
     match route {
@@ -552,7 +557,7 @@ fn assess_answer(p: &Plugins, report: &Value, ips: &[std::net::IpAddr]) -> Optio
     } else {
         false
     };
-    let decision = if matches!(route, "gray" | "fallback") {
+    let decision = if batch == 0 && matches!(route, "gray" | "fallback") {
         let strict = route == "gray"
             || match lookup["fallback"]["primary_match"].as_str()? {
                 "all_local_ips" => true,
@@ -594,7 +599,7 @@ fn assess_answer(p: &Plugins, report: &Value, ips: &[std::net::IpAddr]) -> Optio
             "eligible"
         }
     } else if denied {
-        if route == "group" && lookup["upstreams"].as_array()?.len() > 1 {
+        if route == "group" && lookup["upstreams"].as_array()?.len() > batch + 1 {
             "next_batch"
         } else {
             "drop"
@@ -625,7 +630,7 @@ pub fn predict_sample(
     let mut report = dispatch(&plugins, &query, kind).ok_or("unsupported compiled policy")?;
     if let Some(ips) = ips {
         report["answer_sample"] =
-            assess_answer(&plugins, &report, &ips).ok_or("unsupported compiled policy")?;
+            assess_answer(&plugins, &report, &ips, 0).ok_or("unsupported compiled policy")?;
     }
     Ok(report)
 }
@@ -766,9 +771,9 @@ mod tests {
             let bad = json!({"ips":["192.0.2.1/32",null]});
             let mut broken = Plugins::load(&config, &policy).unwrap();
             broken.tags.insert(tag, &bad);
-            assert!(assess_answer(&broken, &report, &ips).is_none());
+            assert!(assess_answer(&broken, &report, &ips, 0).is_none());
             broken.tags.remove(tag);
-            assert!(assess_answer(&broken, &report, &ips).is_none());
+            assert!(assess_answer(&broken, &report, &ips, 0).is_none());
         }
     }
 

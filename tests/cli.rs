@@ -297,7 +297,13 @@ fn outcomes_cli_keeps_stdin_and_errors_private() {
             "servfail_reply"
         );
         assert!(!report.to_string().contains("secret") && !report.to_string().contains("192.0.2."));
-        for invalid in [b"".as_slice(), b"private.test", b"\xff", &[b' '; 513]] {
+        for invalid in [
+            b"".as_slice(),
+            b"private.test",
+            b"IP=::1",
+            b"\xff",
+            &[b' '; 513],
+        ] {
             let err = run(locale, &[], invalid);
             assert!(!err.status.success() && err.stdout.is_empty());
             let reason = String::from_utf8(err.stderr).unwrap();

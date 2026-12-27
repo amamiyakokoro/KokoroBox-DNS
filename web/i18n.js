@@ -2,9 +2,14 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
-  ["負面回答與故障試算（選填）",["Negative answers and failures (optional)","负面响应与故障试算（选填）"]],
-  ["與回覆 IP 擇一。每批一行，每個成員填 NXDOMAIN、NODATA、SERVFAIL 或 TIMEOUT，以空白分隔。可省略後續批次。",["Use instead of answer IPs. Enter one line per batch with one NXDOMAIN, NODATA, SERVFAIL or TIMEOUT per member, separated by spaces. Later batches may be omitted.","与响应 IP 二选一。每批一行，每个成员填 NXDOMAIN、NODATA、SERVFAIL 或 TIMEOUT，以空白分隔。可省略后续批次。"]],
-  ["假設回答不含位址。TIMEOUT 代表單一上游逾時，不代表整筆查詢已截止。",["Assumes replies contain no addresses. TIMEOUT is one upstream timeout, not the query deadline.","假设响应不含地址。TIMEOUT 指单一上游超时，不代表整个查询已截止。"]],
+  ["並行與備援情境（選填）",["Parallel and backup scenarios (optional)","并行与备用情境（选填）"]],
+  ["與首批回覆 IP 擇一。每批一行，依成員順序填 IP=192.0.2.1、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT，以空白分隔。可省略後續批次。",["Leave first-batch IPs blank. Enter one line per batch in member order. Separate IP=192.0.2.1, NXDOMAIN, NODATA, SERVFAIL, REFUSED or TIMEOUT with spaces. Later batches may be omitted.","与首批响应 IP 二选一。每批一行，按成员顺序填 IP=192.0.2.1、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT，以空格分隔。可省略后续批次。"]],
+  ["IP= 僅限 A 或 AAAA，每個成員可填 1–32 個同類位址，以半形逗號分隔。TIMEOUT 指單一成員逾時。總計限 512 位元組。",["For A or AAAA, use IP= with 1–32 comma-separated addresses of the same family per member. TIMEOUT applies to one member. Limit 512 bytes total.","IP= 仅限 A 或 AAAA，每个成员可填 1–32 个同类地址，以英文逗号分隔。TIMEOUT 指单个成员超时。总计限 512 字节。"]],
+  ["成員 {0}",["Member {0}","成员 {0}"]],
+  ["視前一批完成順序或門檻而定",["Depends on previous completion order or threshold","取决于上一批完成顺序或阈值"]],
+  ["保留 REFUSED 回覆",["Keep REFUSED reply","保留 REFUSED 响应"]],
+  ["符合 IP 條件，未驗證實際回覆",["Meets IP criteria. Actual response unverified.","符合 IP 条件，未验证实际响应"]],
+  ["本批回覆遭拒，進入下一批",["Answer rejected. Try the next batch.","本批响应被拒绝，进入下一批"]],
   ["回覆 IP 與故障情境只能填一項。",["Choose either answer IPs or failure scenarios.","响应 IP 与故障情境只能填一项。"]],
   ["情境資料缺漏或矛盾，無法判定。",["Incomplete or inconsistent scenario. No conclusion.","情境数据缺失或矛盾，无法判断。"]],
   ["假設快取未命中。最終回覆與競速未知，未驗證出口或健康狀態。",["Assuming a cache miss. Final reply and race winner unknown. Egress and health unverified.","假设缓存未命中。最终响应与竞速未知，未验证出口或健康状态。"]],
@@ -15,7 +20,7 @@ const messages = new Map([
   ["前一批失敗或達門檻",["Previous failure or threshold","上一批失败或达到阈值"]],
   ["僅在前一批達門檻時可能啟動",["Possible only at the previous threshold","仅在上一批达到阈值时可能启动"]],
   ["觸發條件未知",["Unknown trigger","触发条件未知"]],
-  ["前一步已中止，此批不執行",["Previous step aborted. Batch unreachable.","上一步已中止，此批不执行"]],
+  ["前一步已結束，此批不執行",["Previous step ended. Batch unreachable.","上一步已结束，此批不执行"]],
   ["未提供樣本，結果未知",["No sample. Result unknown.","未提供样本，结果未知"]],
   ["依假設可推導",["Derived under assumptions","按假设可推导"]],
   ["完成順序未知，可能結果",["Completion order unknown. Possible outcomes","完成顺序未知，可能结果"]],

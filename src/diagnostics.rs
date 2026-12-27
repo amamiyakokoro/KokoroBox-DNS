@@ -103,7 +103,7 @@ impl Language {
             "expected 1..32 route cases within 16384 bytes" => ("請輸入 1 至 32 筆分流樣本，限 16384 位元組","请输入 1 至 32 条分流样本，限 16384 字节"),
             "route expectations failed" => ("分流與預期不符","分流与预期不符"),
             "expected UTF-8 route cases" => ("請使用 UTF-8 分流樣本","请使用 UTF-8 分流样本"),
-            crate::explain::outcomes::INVALID => ("請輸入 1 至 6 批，限 512 位元組。每個成員填 NXDOMAIN、NODATA、SERVFAIL 或 TIMEOUT","请输入 1 至 6 批，限 512 字节。每个成员填 NXDOMAIN、NODATA、SERVFAIL 或 TIMEOUT"),
+            crate::explain::outcomes::INVALID => ("請輸入 1 至 6 批，限 512 位元組。每個成員填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT","请输入 1 至 6 批，限 512 字节。每个成员填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT"),
             crate::explain::outcomes::CONFLICT => ("情境與分流路徑或回覆 IP 衝突，請核對批次及成員數","情境与分流路径或响应 IP 冲突，请核对批次及成员数"),
             "--outcomes and --proxy on both require stdin" => ("--outcomes 和 --proxy on 都需要標準輸入，無法併用","--outcomes 和 --proxy on 都需要标准输入，无法同时使用"),
             crate::explain::INVALID_ANSWER => ("請輸入 1 至 32 個與 A 或 AAAA 相符的回覆 IP，限 2048 位元組","请输入 1 至 32 个与 A 或 AAAA 匹配的响应 IP，限 2048 字节"),

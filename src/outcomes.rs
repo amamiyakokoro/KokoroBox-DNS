@@ -6,19 +6,21 @@ use serde_json::{json, Value};
 
 pub const LIMIT: usize = 512;
 pub const INVALID: &str =
-    "expected 1..6 batches within 512 bytes, one NXDOMAIN, NODATA, SERVFAIL or TIMEOUT per member";
+    "expected 1..6 batches within 512 bytes, one IP=..., NXDOMAIN, NODATA, SERVFAIL, REFUSED or TIMEOUT per member";
 pub const CONFLICT: &str = "outcomes conflict with the selected route or answer IPs";
 const UNKNOWN: &str = "unsupported compiled policy";
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 enum Outcome {
     Nx,
     NoData,
     ServFail,
+    Refused,
     Timeout,
+    Addresses(Vec<std::net::IpAddr>),
 }
 
-fn parse(input: &str) -> Result<Vec<Vec<Outcome>>, &'static str> {
+fn parse(input: &str, kind: u16) -> Result<Vec<Vec<Outcome>>, &'static str> {
     if input.is_empty() || input.len() > LIMIT {
         return Err(INVALID);
     }
@@ -30,7 +32,17 @@ fn parse(input: &str) -> Result<Vec<Vec<Outcome>>, &'static str> {
                 "NXDOMAIN" => Outcome::Nx,
                 "NODATA" => Outcome::NoData,
                 "SERVFAIL" => Outcome::ServFail,
+                "REFUSED" => Outcome::Refused,
                 "TIMEOUT" => Outcome::Timeout,
+                _ if word.starts_with("IP=") => {
+                    let text = &word[3..];
+                    if text.split(',').any(str::is_empty) {
+                        return Err(INVALID);
+                    }
+                    Outcome::Addresses(
+                        super::answer_ips(&text.replace(',', " "), kind).map_err(|_| INVALID)?,
+                    )
+                }
                 _ => return Err(INVALID),
             });
         }
@@ -42,26 +54,46 @@ fn parse(input: &str) -> Result<Vec<Vec<Outcome>>, &'static str> {
     Ok(rows)
 }
 
-// v5.3.4 forward.exchange: NOERROR and NXDOMAIN terminate immediately.
-// Otherwise only the last completion can supply a reply. An earlier
-// SERVFAIL is not retained if the last member returns a transport error.
-fn possible(members: &[Outcome]) -> Vec<&'static str> {
+// MosDNS v5.3.4 picks the first NOERROR or NXDOMAIN before applying
+// response filters. A rejected address cannot be rescued by a slower peer.
+fn possible(
+    plugins: &Plugins,
+    report: &Value,
+    batch: usize,
+    members: &[Outcome],
+    more: bool,
+) -> Result<Vec<Value>, &'static str> {
     use Outcome::*;
+    let route = report["route"].as_str().ok_or(UNKNOWN)?;
+    let reply = |name| json!({"result":name,"action":action(route,more,name)});
     let mut results = vec![];
     for (kind, name) in [(Nx, "NXDOMAIN"), (NoData, "NODATA")] {
         if members.contains(&kind) {
-            results.push(name);
+            results.push(reply(name));
+        }
+    }
+    // Keep separate candidates even when two addresses have identical
+    // rule counts. A member number identifies input, never a winner.
+    for (index, outcome) in members.iter().enumerate() {
+        if let Addresses(ips) = outcome {
+            let checks = super::assess_answer(plugins, report, ips, batch).ok_or(UNKNOWN)?;
+            results.push(
+                json!({"result":"IP","member":index+1,"action":checks["decision"],"checks":checks}),
+            );
         }
     }
     if results.is_empty() {
-        if members.contains(&ServFail) {
-            results.push("SERVFAIL");
-        }
-        if members.contains(&Timeout) {
-            results.push("forward_error");
+        for (kind, name) in [
+            (ServFail, "SERVFAIL"),
+            (Refused, "REFUSED"),
+            (Timeout, "forward_error"),
+        ] {
+            if members.contains(&kind) {
+                results.push(reply(name));
+            }
         }
     }
-    results
+    Ok(results)
 }
 
 // The gray sequence stops on an execution error. A fallback plugin
@@ -69,15 +101,20 @@ fn possible(members: &[Outcome]) -> Vec<&'static str> {
 fn action(route: &str, more: bool, result: &str) -> &'static str {
     match (route, more, result) {
         ("fallback", true, _) => "remote_backup",
-        ("group", true, "SERVFAIL" | "forward_error") => "next_batch",
+        ("group", true, "SERVFAIL" | "REFUSED" | "forward_error") => "next_batch",
         (_, _, "forward_error") => "chain_error",
         ("gray", true, _) => "remote_backup",
         (_, _, "SERVFAIL") => "servfail_reply",
+        (_, _, "REFUSED") => "refused_reply",
         _ => "negative_reply",
     }
 }
 
-fn simulate(report: &Value, rows: &[Vec<Outcome>]) -> Result<Value, &'static str> {
+fn simulate(
+    plugins: &Plugins,
+    report: &Value,
+    rows: &[Vec<Outcome>],
+) -> Result<Value, &'static str> {
     let route = report["route"].as_str().ok_or(UNKNOWN)?;
     let lookup = &report["lookup"];
     let kind = report["qtype"]
@@ -141,27 +178,24 @@ fn simulate(report: &Value, rows: &[Vec<Outcome>]) -> Result<Value, &'static str
         if trigger == "unreachable" || members.len() != width {
             return Err(CONFLICT);
         }
-        let results = possible(members);
         let more = i + 1 < steps.len();
+        let results = possible(plugins, report, i, members, more)?;
         batch["state"] = json!(if results.len() == 1 {
             "derived"
         } else {
             "order_dependent"
         });
-        batch["possibilities"] = Value::Array(
-            results
-                .iter()
-                .map(|r| json!({"result":r,"action":action(route,more,r)}))
-                .collect(),
-        );
-        batches.push(batch);
-        // Relative to entry into this batch. Nested group thresholds are
-        // independent. A later batch can start while an earlier one runs.
         if more {
+            let retries = results
+                .iter()
+                .filter(|r| r["action"] == "next_batch" || r["action"] == "remote_backup")
+                .count();
+            // A gray sequence has no timer. Timed paths may have started
+            // a backup even when the primary eventually returns usable IPs.
             trigger = match route {
-                "gray" if results == ["forward_error"] => "unreachable",
-                "gray" if results.contains(&"forward_error") => "conditional",
-                "gray" => "after_rejection",
+                "gray" if retries == 0 => "unreachable",
+                "gray" if retries == results.len() => "after_rejection",
+                "gray" => "conditional",
                 "fallback"
                     if lookup["fallback"]["always_standby"]
                         .as_bool()
@@ -169,14 +203,14 @@ fn simulate(report: &Value, rows: &[Vec<Outcome>]) -> Result<Value, &'static str
                 {
                     "standby"
                 }
-                "fallback" => "failure_or_threshold",
-                "group" if results.iter().all(|r| matches!(*r, "NXDOMAIN" | "NODATA")) => {
-                    "threshold_only"
-                }
-                "group" => "failure_or_threshold",
+                "group" | "fallback" if retries == 0 => "threshold_only",
+                "group" | "fallback" if retries < results.len() => "conditional_or_threshold",
+                "group" | "fallback" => "failure_or_threshold",
                 _ => return Err(UNKNOWN),
             };
         }
+        batch["possibilities"] = Value::Array(results);
+        batches.push(batch);
     }
     Ok(json!({"assumption":"cache_miss","final":"unknown","batches":batches}))
 }
@@ -187,12 +221,12 @@ pub fn predict(
     kind: &str,
     input: &str,
 ) -> Result<Value, &'static str> {
-    let rows = parse(input)?;
     let (query, kind) = parse_query(name, kind)?;
+    let rows = parse(input, kind)?;
     let compiled = policy.compile().map_err(|_| "invalid policy, run check")?;
     let plugins = Plugins::load(&compiled, policy)?;
     let mut report = dispatch(&plugins, &query, kind).ok_or(UNKNOWN)?;
-    report["outcome_sample"] = simulate(&report, &rows)?;
+    report["outcome_sample"] = simulate(&plugins, &report, &rows)?;
     Ok(report)
 }
 
@@ -213,6 +247,71 @@ mod tests {
         assert_eq!(result, super::super::predict(&model, name, kind)?);
         assert!(!sample.to_string().contains(name));
         Ok(sample)
+    }
+
+    #[test]
+    fn outcomes_address_limits_and_family() {
+        for bad in [
+            "IP=",
+            "IP=192.0.2.1,",
+            "IP=,192.0.2.1",
+            "IP=192.0.2.1,,192.0.2.2",
+            "IP=192.0.2.0/24",
+            "IP=192.0.2.1,2001:db8::1",
+            "IP=2001:db8::1",
+        ] {
+            assert!(parse(bad, 1).is_err());
+        }
+        for (bad, kind) in [
+            ("IP=::ffff:192.0.2.1", 28),
+            ("IP=192.0.2.1", 28),
+            ("IP=192.0.2.1", 16),
+        ] {
+            assert!(matches!(parse(bad, kind), Err(INVALID)));
+        }
+        let addresses = format!("IP={}", ["192.0.2.1"; 32].join(","));
+        assert!(parse(&addresses, 1).is_ok());
+        assert!(parse(&(addresses + ",192.0.2.2"), 1).is_err());
+    }
+
+    #[test]
+    fn outcomes_mixed_addresses_apply_checks_after_forward() {
+        let mut p = policy();
+        let gray = |p: &Value, s: &str| run(p, "gray.example", "A", s);
+        assert_eq!(gray(&p, "IP=192.0.2.1\nREFUSED"), Err(CONFLICT));
+        let s = gray(&p, "IP=192.0.2.1,198.51.100.1\nIP=192.0.2.128").unwrap();
+        let backup = &s["batches"][1]["possibilities"][0];
+        assert_eq!(backup["action"], "eligible");
+        assert_eq!(
+            backup["checks"],
+            json!({"count":1,"decision":"eligible","denied":0})
+        );
+        assert!(!s.to_string().contains("192.0.2."));
+        p["local_secondary"] = p["remote"].clone();
+        let s = gray(&p, "IP=192.0.2.1 IP=192.0.2.128\nREFUSED").unwrap();
+        let choices = &s["batches"][0]["possibilities"];
+        assert_eq!(choices[0]["member"], 1);
+        assert_eq!(choices[0]["action"], "eligible");
+        assert_eq!(choices[1]["member"], 2);
+        assert_eq!(choices[1]["checks"]["prefer_remote"], 1);
+        assert_eq!(s["batches"][1]["trigger"], "conditional");
+        assert_eq!(
+            s["batches"][1]["possibilities"][0]["action"],
+            "refused_reply"
+        );
+        let s = gray(&p, "IP=192.0.2.1 REFUSED").unwrap();
+        assert_eq!(s["batches"][1]["state"], "unreachable");
+        p["default"] = json!("fallback");
+        p["resolution"]["fallback_always_standby"] = json!(false);
+        for (sample, trigger) in [
+            ("IP=192.0.2.1 TIMEOUT", "threshold_only"),
+            ("NXDOMAIN IP=192.0.2.1", "conditional_or_threshold"),
+            ("REFUSED IP=192.0.2.40", "failure_or_threshold"),
+        ] {
+            let s = run(&p, "cdn.test", "A", &format!("{sample}\nIP=203.0.113.1")).unwrap();
+            assert_eq!(s["batches"][1]["trigger"], trigger);
+            assert_eq!(s["batches"][1]["possibilities"][0]["action"], "drop");
+        }
     }
 
     #[test]
@@ -369,6 +468,23 @@ mod tests {
             s["batches"][1]["possibilities"][0]["action"],
             "servfail_reply"
         );
+        let s = run(
+            &p,
+            "group.test",
+            "A",
+            "IP=192.0.2.40 NODATA IP=192.0.2.1\nREFUSED IP=192.0.2.40 TIMEOUT",
+        )
+        .unwrap();
+        let choices = &s["batches"][0]["possibilities"];
+        assert_eq!(choices.as_array().unwrap().len(), 3);
+        assert_eq!(choices[1]["action"], "next_batch");
+        assert_eq!(choices[2]["action"], "eligible");
+        assert_eq!(s["batches"][1]["trigger"], "conditional_or_threshold");
+        assert_eq!(s["batches"][1]["possibilities"][0]["action"], "drop");
+        let s = run(&p, "group.test", "A", "REFUSED SERVFAIL TIMEOUT").unwrap();
+        let choices = s["batches"][0]["possibilities"].as_array().unwrap();
+        assert_eq!(choices.len(), 3);
+        assert!(choices.iter().all(|p| p["action"] == "next_batch"));
         p["upstream_groups"][0]["concurrent"] = json!(1);
         let s = run(
             &p,
@@ -399,16 +515,19 @@ mod tests {
             "TIMEOUT\nTIMEOUT\nTIMEOUT\nTIMEOUT\nTIMEOUT\nTIMEOUT\nTIMEOUT",
             "<script>",
         ] {
-            assert!(matches!(parse(text), Err(INVALID)));
+            assert!(matches!(parse(text, 1), Err(INVALID)));
         }
         let exact = format!("{:512}", "TIMEOUT");
-        assert!(parse(&exact).is_ok());
-        assert!(parse(&(exact + " ")).is_err());
+        assert!(parse(&exact, 1).is_ok());
+        assert!(parse(&(exact + " "), 1).is_err());
         assert_eq!(
             run(&policy(), "plain.test", "A", "NODATA\nTIMEOUT"),
             Err(CONFLICT)
         );
-        let rows = parse("TIMEOUT").unwrap();
+        let rows = parse("TIMEOUT", 1).unwrap();
+        let model: Policy = serde_json::from_value(policy()).unwrap();
+        let config = model.compile().unwrap();
+        let plugins = Plugins::load(&config, &model).unwrap();
         for bad in [
             json!({"route":"remote"}),
             json!({"route":"group","qtype":1,"lookup":{"upstreams":[]}}),
@@ -417,7 +536,7 @@ mod tests {
             json!({"route":"remote","qtype":1,"lookup":{"upstreams":[{"route":"local","transport":"dot","path":"direct"}]}}),
             json!({"route":"remote","qtype":1,"lookup":{"upstreams":[{"route":"remote","transport":"doh3","path":"socks5"}]}}),
         ] {
-            assert_eq!(simulate(&bad, &rows), Err(UNKNOWN));
+            assert_eq!(simulate(&plugins, &bad, &rows), Err(UNKNOWN));
         }
     }
 }
