@@ -93,21 +93,21 @@ on reads kokorobox status --json from stdin. off selects direct TLS.
 Use the same override when rendering, checking and running."
         }
         Language::Hant => {
-            "check 離線檢查政策，可同時比對已產生的設定。
+            "check 離線檢查策略，可同時比對已產生的設定。
 cache-check 離線檢查已停止實例的快照，不消耗檔案。代理覆寫請與 run 一致。
 cache-next 指定停止時是否保留快照。--cold-start 讓本次啟動略過舊快照。
 draft-plan 比較已儲存的設定配對。draft-restore 另存新草稿，不套用。
 check-change 離線核對兩組檔案。--routes 批次驗收回退與候選路徑（舊路徑 [項次] => 新路徑 [項次]）。
-plan 比較啟動政策與已儲存草稿。prepare 只產生候選和回退檔，不套用。
+plan 比較啟動策略與已儲存草稿。prepare 只產生候選和回退檔，不套用。
 metrics 彙整 --web-log 中的查詢、快取與轉送。upstream-stats 從標準輸入讀取最多 512 KiB。
 diagnose 透過 UDP、TCP 實際查詢 A 和 AAAA，共四次。請核對各項結果。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
-status 顯示受管程序及已儲存草稿，或依啟動政策試算分流。
-doctor 透過 UDP 和 TCP 向政策指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
+status 顯示受管程序及已儲存草稿，或依啟動策略試算分流。
+doctor 透過 UDP 和 TCP 向策略指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
-source-status 定位啟動及已儲存政策中的版本內容。source-plan 比較後可用 source-restore 僅替換唯一區段，另存新草稿。
+source-status 定位啟動及已儲存策略中的版本內容。source-plan 比較後可用 source-restore 僅替換唯一區段，另存新草稿。
 source-add 保存清單到私有工作目錄。sources 列出版本。source-show 核對並輸出內容。
-import-set 從標準輸入核對本機清單，輸出 JSON，不變更政策。
+import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-]，不符時退出碼非零。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。

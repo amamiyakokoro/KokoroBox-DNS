@@ -27,9 +27,9 @@ impl Language {
 
     fn phrase(self, key: &str) -> Option<&'static str> {
         let (hant, hans) = match key {
-            "OK: policy (offline)" => ("政策檢查通過（離線）", "策略检查通过（离线）"),
+            "OK: policy (offline)" => ("策略檢查通過（離線）", "策略检查通过（离线）"),
             "OK: policy and generated config match (offline)" => (
-                "政策與產生的設定相符（離線）",
+                "策略與產生的設定相符（離線）",
                 "策略与生成的配置一致（离线）",
             ),
             "expected help language en, zh-Hant or zh-Hans" => (
@@ -48,7 +48,7 @@ impl Language {
             "cache_log requires query_log and cache_entries > 0" => ("請先啟用查詢摘要，並設定正數的快取筆數","请先启用查询摘要，并设置正数的缓存条数"),
             "--cold-start requires --cache-dir" => ("--cold-start 需要 --cache-dir","--cold-start 需要 --cache-dir"),
             "invalid change manifest or directory" => ("候選與回退檔目錄或清單無效","候选与回退文件目录或清单无效"),
-            "change files differ from manifest or policy" => ("候選或回退檔與摘要或政策不符，請檢查檔案及憑證","候选或回退文件与摘要或策略不符，请检查文件及证书"),
+            "change files differ from manifest or policy" => ("候選或回退檔與摘要或策略不符，請檢查檔案及憑證","候选或回退文件与摘要或策略不符，请检查文件及证书"),
             "invalid or mismatched saved draft"=>("舊草稿無效或與核心設定不符","旧草稿无效或与核心配置不符"),
             "draft changed, compare again"=>("草稿已變更，請重新比較","草稿已更改，请重新比较"),
             "saved draft conflicts with web port or TLS files"=>("舊草稿與管理埠或 TLS 檔案衝突","旧草稿与管理端口或 TLS 文件冲突"),
@@ -61,7 +61,7 @@ impl Language {
             "DNS listener unavailable or timed out" => ("DNS 未回應或逾時","DNS 未响应或超时"),
             "invalid DNS reply" => ("DNS 回覆無效","DNS 响应无效"),
             "management request failed, check the private session.json, run mode and query arguments" => ("管理請求失敗，請檢查私有 session.json、運行模式及查詢參數","管理请求失败，请检查私有 session.json、运行模式及查询参数"),
-            "read policy" => ("無法讀取政策", "无法读取策略"),
+            "read policy" => ("無法讀取策略", "无法读取策略"),
             "inspect config" => ("無法檢查設定檔", "无法检查配置文件"),
             "read config" => ("無法讀取設定檔", "无法读取配置文件"),
             "create config" => ("無法建立設定檔", "无法创建配置文件"),
@@ -80,7 +80,7 @@ impl Language {
                 "用户组和其他人不可有配置文件写入权限",
             ),
             "config differs from policy output; render a fresh file" => (
-                "設定與政策不符，請用 render 建立新檔",
+                "設定與策略不符，請用 render 建立新檔",
                 "配置与策略不符，请用 render 创建新文件",
             ),
             "bundled core missing or invalid; verify and restore the complete package" => (
@@ -96,9 +96,9 @@ impl Language {
                 "请提供受信任 MosDNS v5 可执行文件的绝对路径",
             ),
             "cannot load policy, run check" => {
-                ("無法載入政策，請執行 check", "无法加载策略，请执行 check")
+                ("無法載入策略，請執行 check", "无法加载策略，请执行 check")
             }
-            "invalid policy, run check" => ("政策無效，請執行 check", "策略无效，请执行 check"),
+            "invalid policy, run check" => ("策略無效，請執行 check", "策略无效，请执行 check"),
             "invalid route case at line" => ("無效的分流樣本行號","无效的分流样本行号"),
             "expected 1..32 route cases within 16384 bytes" => ("請輸入 1 至 32 筆分流樣本，限 16384 位元組","请输入 1 至 32 条分流样本，限 16384 字节"),
             "route expectations failed" => ("分流與預期不符","分流与预期不符"),
@@ -110,7 +110,7 @@ impl Language {
             ),
             "missing plugins" => ("缺少外掛清單", "缺少插件清单"),
             "missing tag" => ("缺少外掛標籤", "缺少插件标签"),
-            "unsupported compiled policy" => ("不支援此政策的編譯結果", "不支持此策略的编译结果"),
+            "unsupported compiled policy" => ("不支援此策略的編譯結果", "不支持此策略的编译结果"),
             "expected an unprivileged DNS port" => {
                 ("DNS 連接埠須為 1024..65535", "DNS 端口须为 1024..65535")
             }
@@ -287,7 +287,7 @@ impl Language {
         // These two diagnostics can contain private field values or domains.
         if message.starts_with("policy: ") {
             return self
-                .pick("政策欄位或 JSON 格式不正確", "策略字段或 JSON 格式不正确")
+                .pick("策略欄位或 JSON 格式不正確", "策略字段或 JSON 格式不正确")
                 .into();
         }
         if message.starts_with("overlapping suffixes: ") {

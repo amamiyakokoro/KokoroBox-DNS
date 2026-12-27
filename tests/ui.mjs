@@ -73,7 +73,7 @@ assert.equal(get("overview").hidden, false);
 assert.equal(get("metrics_panel").hidden, true);
 assert.equal(get("edit_state").textContent, "");
 await get("preview").onclick();
-assert.match(get("notice").textContent, /離線檢查通過，未儲存.*「初始政策」相比沒有差異/);
+assert.match(get("notice").textContent, /離線檢查通過，未儲存.*「初始策略」相比沒有差異/);
 assert.equal(get("comparison").hidden, false);
 assert.match(get("hashes").textContent, /SHA-256.*[a-f0-9]{12} → [a-f0-9]{12}/);
 const digest = id => get(id).textContent.match(/[a-f0-9]{64}$/)[0];

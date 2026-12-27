@@ -165,7 +165,11 @@ fn localized_help_keeps_the_same_syntax() {
     assert_eq!(default.stdout, en.stdout);
     let text = String::from_utf8(default.stdout).unwrap();
     let (syntax, _) = text.split_once("\n\n").unwrap();
-    for (locale, marker) in [("zh-Hant", "離線"), ("zh-Hans", "离线"), ("EN", "offline")] {
+    for (locale, marker) in [
+        ("zh-Hant", "離線檢查策略"),
+        ("zh-Hans", "离线检查策略"),
+        ("EN", "validates a policy offline"),
+    ] {
         let out = cli().args(["--help", locale]).output().unwrap();
         assert!(out.status.success() && out.stderr.is_empty());
         let localized = String::from_utf8(out.stdout).unwrap();
@@ -251,9 +255,24 @@ fn language_changes_messages_only() {
     let file = path.join("policy.json");
     let mut reference = None;
     for (locale, ok, invalid, proxy) in [
-        ("en", "offline", "invalid query name", "loopback"),
-        ("zh-Hant", "離線", "查詢名稱無效", "回環"),
-        ("zh-Hans", "离线", "查询名称无效", "回环"),
+        (
+            "en",
+            "OK: policy and generated config match (offline)",
+            "invalid query name",
+            "loopback",
+        ),
+        (
+            "zh-Hant",
+            "策略與產生的設定相符（離線）",
+            "查詢名稱無效",
+            "回環",
+        ),
+        (
+            "zh-Hans",
+            "策略与生成的配置一致（离线）",
+            "查询名称无效",
+            "回环",
+        ),
     ] {
         let run = |args: &[&str]| cli().args(["--lang", locale]).args(args).output().unwrap();
         let config = path.join(format!("{locale}.json"));
@@ -261,7 +280,8 @@ fn language_changes_messages_only() {
         let out = run(&["render", policy, dest, "--proxy", "off"]);
         assert!(out.status.success() && out.stdout.is_empty());
         let out = run(&["check", policy, dest, "--proxy", "off"]);
-        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(ok));
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), ok);
         let out = run(&["explain", policy, "example.org", "AAAA", "--proxy", "off"]);
         assert!(out.status.success() && out.stderr.is_empty());
         let bytes = (std::fs::read(config).unwrap(), out.stdout);

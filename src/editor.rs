@@ -22,7 +22,7 @@ pub(crate) mod history;
 
 pub const LOG_UNAVAILABLE: &str = "log input unavailable";
 pub const LIMIT: usize = 4 * 1024 * 1024;
-const INVALID: &str = "政策欄位或格式不正確";
+const INVALID: &str = "策略欄位或格式不正確";
 const GROUPS: [&str; 5] = ["records", "resolution", "filter", "local", "remote"];
 const TLS_PORTS: [&str; 3] = ["dot_port", "doh_port", "doq_port"];
 const SECONDARY: [&str; 2] = ["local_secondary", "remote_secondary"];
@@ -626,7 +626,7 @@ impl Editor {
         }
         shape(&next)?;
         if conflicts(&next, self.web) {
-            return Err("管理埠與政策衝突".into());
+            return Err("管理埠與策略衝突".into());
         }
         let bytes = next.to_string();
         if bytes.len() > LIMIT {

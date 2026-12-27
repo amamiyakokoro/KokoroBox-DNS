@@ -242,7 +242,7 @@ def check_editors(tab, editor):
     if hasattr(editor, "pid"):
         assert tab.js("el('live_panel').checkVisibility()")
         assert tab.js("el('process_status').querySelectorAll('[role=columnheader]').length === 3")
-        assert "初始政策" in tab.text("process_status")
+        assert "初始策略" in tab.text("process_status")
     else:
         assert tab.js("el('live_panel').hidden") and "獨立編輯器" in tab.text("no_live")
     click("[data-view=filters]")
@@ -394,8 +394,25 @@ def check_languages(tab, editor, tmp):
         tab.js("document.getElementById('language').dispatchEvent(new Event('change'))")
         assert tab.js("document.documentElement.lang") == lang
         assert tab.js("document.title").endswith(title) and tab.text("save") == submit
+        draft, original, service, conflict = {
+            "en": ("Policy draft", "Original policy", "Service and policy", "Admin port conflicts with the policy"),
+            "zh-Hans": ("策略草稿", "初始策略", "服务与策略", "管理端口与策略冲突"),
+            "zh-Hant": ("策略草稿", "初始策略", "服務與策略", "管理埠與策略衝突"),
+        }[lang]
+        assert tab.text("version") == draft
         tab.js("performance.clearResourceTimings()")
         login(tab, editor)
+        assert tab.text("version") == tab.text("loaded_policy") == original
+        assert tab.text("show_service") == service
+        # Both editors return the port conflict as a translation key.
+        port = tab.js("el('listen_port').value")
+        tab.fill("listen_port", tab.js("location.port"))
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert tab.text("notice") == conflict
+        tab.click("#reset")
+        assert tab.js("el('listen_port').value") == port and not tab.text("edit_state")
+        assert original in tab.text("notice")
         check_overview(tab, lang, hasattr(editor, "pid"))
         assert tab.text("show_route_test") == {"en":"Test routing","zh-Hant":"分流試算","zh-Hans":"分流试算"}[lang]
         tab.click("#show_ad_import")
@@ -480,6 +497,7 @@ def check_languages(tab, editor, tmp):
         assert "remote-2-" in tab.text("member_warnings") and "secret.detail" not in tab.text("forwards")
         assert all(s in tab.text("forward_rows") for s in ("local-1-", "100%", "3.00 ms"))
         tab.click("#logout")
+        assert tab.text("version") == draft
         assert not tab.text("forward_rows") and not tab.text("forward_info") and not tab.text("member_warnings")
         assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"
                       " && !document.getElementById('rules').value && !document.getElementById('after').textContent")
@@ -552,7 +570,7 @@ def check_sets(tab, tmp, editor):
         tab.fill("archive_to",prior_id)
         tab.click("#archive_check")
         tab.wait("!document.getElementById('workspace').inert")
-        assert "啟動政策符合 0 處，已儲存草稿符合 0 處" in tab.text("archive_status")
+        assert "啟動策略符合 0 處，已儲存草稿符合 0 處" in tab.text("archive_status")
     else:
         assert tab.js("document.getElementById('archive_check').hidden")
     for value, marker in [(unrelated,"同一來源"),(unverified,"核對相符"),(incoming_id,"第 1 筆起取代 3 筆")]:
@@ -913,7 +931,7 @@ def check_lock(tab, server, origin, peer):
                 && ['summary_local','summary_remote','metric_total','saved_state','edit_state','loaded_policy',
                     'active_endpoint','overview_title','overview_hint','policy_detail'].every(id => !get(id).textContent),
             logs: get('report').hidden && !get('rows').children.length && !get('stats').textContent,
-            info: get('endpoint').textContent === '本機管理' && get('version').textContent === '政策草稿'
+            info: get('endpoint').textContent === '本機管理' && get('version').textContent === '策略草稿'
                 && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result','process_status','active_result','set_status',
                     'ad_match','ad_sources','log_count','no_forwards','no_live','top','forward_rows','member_warnings']
                 .every(id => !get(id).textContent),
@@ -1415,7 +1433,7 @@ def exercise(tab, tmp):
         assert native.revision == 1
         tab.click("#explain_active")
         tab.wait("!document.getElementById('workspace').inert")
-        assert "運行中政策" in tab.text("active_result") and "第 6 行" not in tab.text("active_result")
+        assert "運行中策略" in tab.text("active_result") and "第 6 行" not in tab.text("active_result")
         assert tab.text("test_result") == route
         tab.fill("test_qtype","AAAA")
         tab.click("#explain")

@@ -40,7 +40,7 @@
       <button class="icon" id="close_nav" aria-label="關閉導覽"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
     </div>
     <nav aria-label="工作區">
-      <button data-view="overview" aria-pressed="true" aria-label="概覽"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z"/></svg></span><span class="navtext"><b>概覽</b><small>服務與政策</small></span></button>
+      <button data-view="overview" aria-pressed="true" aria-label="概覽"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z"/></svg></span><span class="navtext"><b>概覽</b><small>服務與策略</small></span></button>
       <div class="caption">DNS 管理</div>
       <button data-view="filters" aria-pressed="false" aria-label="廣告過濾"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5.5v6q.1 6.5 8.5 10.5 8.4-4 8.5-10.5v-6L12 2ZM8.5 12l2.5 2.5 4.5-5"/></svg></span><span class="navtext"><b>廣告過濾</b><small>規則與例外</small></span></button>
       <button data-view="routing" aria-pressed="false" aria-label="分流與代理"><span class="tile"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0M8 6h9a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h9M16 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg></span><span class="navtext"><b>分流與代理</b><small>上游、群組與分流</small></span></button>
@@ -79,7 +79,7 @@
       <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg><span>快取持久化</span></dt><dd id="persistence"></dd></div>
     </dl>
     <div class="section-head">
-      <h2>政策概況</h2>
+      <h2>策略概況</h2>
       <button id="go_routing"><span>分流與代理</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
     </div>
     <div class="policy-panel">
@@ -117,7 +117,7 @@
       <div class="tab-strip">
         <button class="tab-step" aria-label="上一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
         <div class="subnav" role="tablist" aria-label="運行狀態">
-          <button id="show_service" aria-controls="service" role="tab" aria-selected="true" tabindex="0">服務與政策</button>
+          <button id="show_service" aria-controls="service" role="tab" aria-selected="true" tabindex="0">服務與策略</button>
           <button id="show_changes" aria-controls="changes" role="tab" aria-selected="false" tabindex="-1">變更與草稿</button>
           <button id="show_lookup" aria-controls="lookup" role="tab" aria-selected="false" tabindex="-1">實際查詢</button>
         </div>
@@ -139,7 +139,7 @@
     <div class="subpage" role="tabpanel" tabindex="0" id="changes" aria-labelledby="show_changes" hidden>
       <div id="change_panel" hidden>
         <h2>準備變更</h2>
-        <p>先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。</p>
+        <p>先核對啟動策略與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。</p>
         <div class="row">
           <button id="plan" type="button">比較已儲存的變更</button>
           <button id="prepare" type="button" disabled>另存候選與回退檔</button>
@@ -211,7 +211,7 @@
       <details>
         <summary>規則格式</summary>
         <code>||ads.example^</code><p>封鎖網域和子網域</p>
-        <code>@@||ok.ads.example^</code><p>例外優先，仍依原政策分流</p>
+        <code>@@||ok.ads.example^</code><p>例外優先，仍依原策略分流</p>
         <code>0.0.0.0 tracker.example</code><p>只封鎖完整名稱，亦可直接填網域</p>
       </details>
     </div>
@@ -333,7 +333,7 @@
       <input id="listen_port" autocomplete="off" inputmode="numeric" placeholder="1024–65535">
       <p>DoQ 上游使用 UDP，僅支援直連。啟用 SOCKS5 的路徑請使用 DoT 或 DoH。</p>
       <h2>本地加密入口</h2>
-      <p id="tls_missing">請先在政策中配置用戶端 TLS 憑證、私鑰及至少一個入口。</p>
+      <p id="tls_missing">請先在策略中配置用戶端 TLS 憑證、私鑰及至少一個入口。</p>
       <div id="tls_ports" hidden>
         <p>沿用原有憑證。留白可停用個別入口，至少保留一個。DoT 和 DoH 使用不同的 TCP 埠，DoQ 使用 UDP。</p>
         <div class="fields">
@@ -452,7 +452,7 @@
       </div>
       <details id="archive">
         <summary>本機清單版本</summary>
-        <p>保存會將原檔寫入私有工作目錄，不變更政策。請先選擇上方匯入目標。</p>
+        <p>保存會將原檔寫入私有工作目錄，不變更策略。請先選擇上方匯入目標。</p>
         <div class="fields">
           <div>
             <label for="archive_id">版本來源代號</label>
@@ -468,7 +468,7 @@
             <select id="archive_from" autocomplete="off"><option value=""></option></select>
             <label for="archive_to">要使用的版本</label>
             <select id="archive_to" autocomplete="off"><option value=""></option></select>
-            <button id="archive_check" type="button" hidden>核對啟動與已儲存政策</button>
+            <button id="archive_check" type="button" hidden>核對啟動與已儲存策略</button>
             <button id="archive_preview" type="button">預覽所選版本</button>
           </div>
         </div>
@@ -495,14 +495,14 @@
         </div>
       </div>
       <button type="button" id="explain">試算</button>
-      <button type="button" id="explain_active" hidden>試算運行中政策</button>
+      <button type="button" id="explain_active" hidden>試算運行中策略</button>
       <output id="test_result" aria-live="polite"></output>
       <output id="active_result" aria-live="polite"></output>
       <label for="route_cases">批次驗收（最多 32 筆）</label>
       <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
       <textarea id="route_cases" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
-      <button type="button" id="verify_active" hidden>驗收運行中政策</button>
+      <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
       <output id="batch_active" aria-live="polite"></output>
     </div>
@@ -666,7 +666,7 @@
       </div>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="logging" aria-labelledby="show_logging" hidden>
-      <label class="switch">政策中啟用查詢摘要<input autocomplete="off" type="checkbox" role="switch" id="querylog"></label>
+      <label class="switch">策略中啟用查詢摘要<input autocomplete="off" type="checkbox" role="switch" id="querylog"></label>
       <label class="switch">記錄快取分支<input autocomplete="off" type="checkbox" role="switch" id="cache_log"></label>
       <p>需啟用查詢摘要並設定快取筆數。每次經過快取的查詢會多記一行，可能含轉址後的名稱。</p>
       <label class="switch">記錄上游轉送<input autocomplete="off" type="checkbox" role="switch" id="upstream_log"></label>
@@ -675,7 +675,7 @@
   </section>
       </div>
   <footer>
-    <div><div class="version-line" role="status"><strong id="version">政策草稿</strong><span id="saved_state"></span><span id="edit_state"></span></div><p>草稿不代表服務現況。儲存會建立新目錄，不會重載服務。</p></div>
+    <div><div class="version-line" role="status"><strong id="version">策略草稿</strong><span id="saved_state"></span><span id="edit_state"></span></div><p>草稿不代表服務現況。儲存會建立新目錄，不會重載服務。</p></div>
     <div class="row draft-actions">
       <button id="toggle_feedback" aria-controls="feedback" aria-expanded="false" aria-label="操作訊息" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 10v5M12 7h.01"/></svg></button>
       <button id="reset"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 3 8"/></svg><span>捨棄編輯</span></button><button id="preview"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h7v14H3zM14 5h7v14h-7z"/></svg><span>檢查差異</span></button><button id="save" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zM7 3v6h9V3M7 21v-8h10v8"/></svg><span>儲存草稿</span></button></div>

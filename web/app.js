@@ -29,7 +29,7 @@ async function api(name, body = {}) {
     const key = value.error?.trim();
     const errors = new Map([["draft changed, compare again","草稿已變更，請重新比較"],
                             ["saved draft conflicts with web port or TLS files","舊草稿與管理埠或 TLS 檔案衝突"],
-                            ["cannot prepare pair","無法建立候選和回退檔，請檢查憑證及目錄"],["no pending config","草稿與啟動設定相同。"],["Request rejected", "請求遭拒"], ["policy too large", "政策檔案過大"],
+                            ["cannot prepare pair","無法建立候選和回退檔，請檢查憑證及目錄"],["no pending config","草稿與啟動設定相同。"],["Request rejected", "請求遭拒"], ["policy too large", "策略檔案過大"],
                             ["invalid JSON", "JSON 無效"]]);
     throw Error(t(errors.get(key) || key || "請求失敗"));
   }
@@ -645,7 +645,7 @@ function fill() {
     el("refresh").disabled = !data.logs;
   }
   adSearch.value = "";
-  el("version").textContent = data.revision ? t("草稿 {0}", data.revision) : t("初始政策");
+  el("version").textContent = data.revision ? t("草稿 {0}", data.revision) : t("初始策略");
   updateCount();
   resetEditors();
   for (const expand of document.querySelectorAll("[data-expand]")) {
@@ -761,7 +761,7 @@ function showService(state) {
   el("runtime_info").hidden = !active;
   el("overview_title").textContent = active ? t("MosDNS 運行中") : state ? t("獨立編輯器") : t("狀態無法讀取");
   el("overview_hint").textContent = active ? t("PID {0} · 尚未驗證解析就緒", active.pid)
-    : state ? t("僅編輯政策，沒有受管 DNS 程序。") : t("請重新讀取服務狀態。");
+    : state ? t("僅編輯策略，沒有受管 DNS 程序。") : t("請重新讀取服務狀態。");
   el("endpoint").textContent = active ? "127.0.0.1:" + active.listen_port : t("本機管理");
   el("active_endpoint").textContent = active ? el("endpoint").textContent : "";
   el("persistence").textContent = active ? t(active.cache_persistence ? "已啟用" : "未啟用") : "";
@@ -838,7 +838,7 @@ function runtimeComparison(state) {
   const comparison = document.createElement("div");
   comparison.className = "config-grid";
   comparison.setAttribute("role","table");
-  comparison.setAttribute("aria-label",t("服務與政策"));
+  comparison.setAttribute("aria-label",t("服務與策略"));
   function row(label, a, b, header = false) {
     const line = document.createElement("div");
     line.className = header ? "config-head" : a === b ? "same" : "different";
@@ -851,7 +851,7 @@ function runtimeComparison(state) {
     }
     comparison.append(line);
   }
-  row(t("設定項目"), t("運行中政策"), state.revision ? t("草稿 {0}",state.revision) : t("初始政策"), true);
+  row(t("設定項目"), t("運行中策略"), state.revision ? t("草稿 {0}",state.revision) : t("初始策略"), true);
   for (const [key, label] of [["listen_port","UDP/TCP"],["dot_port","DoT"],["doh_port","DoH"],["doq_port","DoQ"]]) {
     const address = cfg => cfg[key] ? "127.0.0.1:" + cfg[key] : "—";
     if (live[key] || saved[key]) row(label,address(live),address(saved));
@@ -1053,7 +1053,7 @@ function lock() {
   for (const id of ["error", "count", "importStatus", "localName", "remoteName", "hint", "stats",
                     "top", "test_result", "active_result", "batch_result", "batch_active", "process_status", "cache_state", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
   el("endpoint").textContent = t("本機管理");
-  el("version").textContent = t("政策草稿");
+  el("version").textContent = t("策略草稿");
   el("core_dot").classList.toggle("online", false);
 }
 el("logout").onclick = lock;
@@ -1373,7 +1373,7 @@ el("archive_check").onclick = async () => {
     if (session !== generation) return;
     if (result.revision !== data.revision) throw Error(t("草稿已變更，請重新比較"));
     const matches = m => m.position ? t("{0}（第 {1} 筆）",m.matches,m.position) : m.matches;
-    out.textContent = t("啟動政策符合 {0} 處，已儲存草稿符合 {1} 處。只核對內容，不代表來源歸屬。", matches(result.active), matches(result.saved));
+    out.textContent = t("啟動策略符合 {0} 處，已儲存草稿符合 {1} 處。只核對內容，不代表來源歸屬。", matches(result.active), matches(result.saved));
   } catch (e) {
     if (session === generation) out.textContent = e.message;
   } finally {
@@ -1440,7 +1440,7 @@ async function previewSet(archived) {
     const digest = prior ? [t("舊檔 · {0}", prior.digest), t("新檔 · {0}", result.digest),
       t("從第 {0} 筆起取代 {1} 筆。", match.index + 1, prior.entries.length)].join("\n") : result.digest;
     const change = preview.diff.changes.find(c => c.field === (section ? section + "." + field : field));
-    const delta = change ? t("與已載入政策相比新增 {0}，移除 {1}。", change.added, change.removed) : t("沒有差異");
+    const delta = change ? t("與已載入策略相比新增 {0}，移除 {1}。", change.added, change.removed) : t("沒有差異");
     status.textContent = [digest, t("讀取 {0} 筆，欄位原有 {1} 筆，套入後 {2} 筆。", incoming.length, old.length, lines.length),
       delta, ...incoming.slice(0, 4), ...(incoming.length > 4 ? ["…"] : [])].join("\n");
     pendingSet = {field, before, after:lines.join("\n")};
@@ -1530,7 +1530,7 @@ async function explain(active, batch = false) {
     const result = active ? await api(action + "-active",query)
       : await api(action, {revision:data.revision, settings:settings(), ...query});
     if (session !== generation) return;
-    const title = t(active ? "運行中政策" : "政策草稿");
+    const title = t(active ? "運行中策略" : "策略草稿");
     if (batch) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),

@@ -237,7 +237,7 @@ class Editor:
             # include private names. Keep line-based rule diagnostics useful.
             message = r.stderr.decode(errors="replace")[:240]
             if message.startswith("policy:"):
-                raise ValueError("政策欄位或格式不正確")
+                raise ValueError("策略欄位或格式不正確")
             if message.startswith("overlapping suffixes:"):
                 raise ValueError("網域後綴重疊，請檢查分流與私有網域")
             raise ValueError(message)
@@ -305,7 +305,7 @@ class Editor:
                 ports = settings["client_tls"]
                 if (not self.policy.get("client_tls") or not isinstance(ports,dict)
                         or any(k not in TLS_PORTS for k in ports)):
-                    raise ValueError("政策欄位或格式不正確")
+                    raise ValueError("策略欄位或格式不正確")
                 tls = candidate["client_tls"] = dict(self.policy["client_tls"])
                 for field,value in ports.items():
                     if value is None:
@@ -373,7 +373,7 @@ class Editor:
                 or any(candidate[key].get("dial_ip") == "127.0.0.1"
                        and candidate[key].get("port") == self.web_port
                        for key in ("local", "remote", *SECONDARY) if candidate.get(key))):
-            raise ValueError("管理埠與政策衝突")
+            raise ValueError("管理埠與策略衝突")
         payload = raw if raw is not None else json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
         if len(payload) > LIMIT:
             raise ValueError("policy too large")
