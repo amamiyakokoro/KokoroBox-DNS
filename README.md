@@ -20,7 +20,7 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 
 ## Get started
 
-For the Linux x86_64 release candidate, see the [Rocky 8 verification guide](docs/ROCKY.md). MosDNS is supplied separately.
+For the Linux x86_64 package, see the [Rocky 8 verification guide](docs/ROCKY.md). MosDNS is supplied separately.
 
 Build from source with Rust 1.85 or later. You can check the [example policy](examples/policy.json) and inspect a query route offline.
 
@@ -31,7 +31,7 @@ bin=./target/debug/kokorobox-dns
 "$bin" explain examples/policy.json www.example.org A
 ```
 
-The examples use reserved addresses. Before starting DNS, create a private `runtime/policy.json` with trusted upstream IPs, matching TLS identities and your chosen proxy settings. The development build supports [IP-based DoH and opt-in LAN SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理), two parallel TLS endpoints per route and [first-match rules](docs/guide.zh-Hant.md#開發版的優先規則) with [timed fallback](docs/guide.zh-Hant.md#計時回退). Supply a verified [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) executable separately.
+The examples use reserved addresses. Before starting DNS, create a private `runtime/policy.json` with trusted upstream IPs, matching TLS identities and your chosen proxy settings. Version 0.2.0 supports [IP-based DoH and opt-in LAN SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理), two parallel TLS endpoints per route and [first-match rules](docs/guide.zh-Hant.md#開發版的優先規則) with [timed fallback](docs/guide.zh-Hant.md#計時回退). Supply a verified [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) executable separately.
 
 ```sh
 "$bin" render runtime/policy.json runtime/mosdns.json

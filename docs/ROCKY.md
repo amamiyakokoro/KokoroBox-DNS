@@ -17,7 +17,7 @@ set -eu
 umask 077
 test "$(uname -sm)" = "Linux x86_64"
 test "$(id -u)" != 0
-name=kokorobox-dns-0.1.1-linux-x86_64-musl
+name=kokorobox-dns-0.2.0-linux-x86_64-musl
 : "${EXPECTED_SHA256:?set the independently checked archive SHA-256}"
 : "${EXPECTED_COMMIT:?set the reviewed full commit SHA}"
 [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -35,9 +35,9 @@ cd "$name"
 sha256sum --check --strict SHA256SUMS
 cat BUILDINFO
 grep -Fx "commit=$EXPECTED_COMMIT" BUILDINFO
-grep -Fx "tag=0.1.1" BUILDINFO
+grep -Fx "tag=0.2.0" BUILDINFO
 grep -Fx "target=x86_64-unknown-linux-musl" BUILDINFO
-test "$(./kokorobox-dns --version)" = "kokorobox-dns 0.1.1"
+test "$(./kokorobox-dns --version)" = "kokorobox-dns 0.2.0"
 ```
 
 Files are `kokorobox-dns`, `BUILDINFO`, `LICENSE`, `cores.lock.json`, `verify_cores.py`, `rocky-smoke.json`, `ROCKY.md` and `SHA256SUMS`. The matching source is the reviewed commit of [KokoroBox-DNS](https://github.com/amamiyakokoro/KokoroBox-DNS).
@@ -86,12 +86,12 @@ An isolated GNU build with MosDNS v5.3.4 used three controlled DoH endpoints and
 
 ## Migration gates
 
-The development policy format adds optional parallel TLS endpoints, ordered rules, a gray default and reverse-zone NXDOMAIN responses. Release 0.1.1 cannot load those features. Test the exact future musl archive again before any change. The Rocky development check used a locally linked GNU executable with a separate, verified MosDNS v5.3.4 process.
+The 0.2.0 policy format adds optional parallel TLS endpoints, ordered rules, a gray default and reverse-zone NXDOMAIN responses. Release 0.1.1 cannot load those features. Test the exact future musl archive again before any change. The Rocky development check used a locally linked GNU executable with a separate, verified MosDNS v5.3.4 process.
 
 1. Inventory direct users of the backend port, including non-loopback clients. The candidate binds only to loopback. Keep AdGuard Home responsible for filtering, rewrites, client policy, private reverse lookups and reporting during a backend migration.
 2. Preserve rule order. Review exceptions ahead of broader routes and compare exact, keyword and suffix matches. Record all skipped expressions. In an isolated test the installed core did not match bare names against entries carrying a trailing `:@` annotation. Stripping it can widen policy. A sample missing all regex hits does not establish complete coverage.
 3. Check the privacy impact of sending unclassified address queries to local resolvers. Compare mixed IP responses, failures and delay against the existing timed fallback. Verify both proxy destinations and actual egress. A successful race between two encrypted endpoints provides no independent validation.
-4. Use a private independent listener. Compare UDP and TCP with both existing entry points. Separate response code, owner, record type, content, TTL and observed path. Investigate rotating answers with independent cold and warm trials. Check cache sizing and restart behavior. The candidate uses per-route memory caches without disk persistence.
+4. Use a private independent listener. Compare UDP and TCP with both existing entry points. Separate response code, owner, record type, content, TTL and observed path. Investigate rotating answers with independent cold and warm trials. Check cache sizing and restart behavior. The candidate uses per-route memory caches by default. Test optional restart snapshots separately with a private cache directory.
 5. Rehearse with a separate test front end before changing any production upstream. Verify behavior during backend and proxy outages, recovery, latency under load, permissions, readiness and rollback to the prior policy and executable. Keep the original service available and require separate cutover approval. Replacing AdGuard Home requires its own acceptance tests for filtering, client behavior, reverse lookup, logging and statistics.
 
 ## Observe existing backend clients
