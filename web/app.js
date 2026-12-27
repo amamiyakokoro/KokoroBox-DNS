@@ -473,7 +473,17 @@ function clearRule() {
 el("rule_cancel").onclick = clearRule;
 ruleDialog.oncancel = clearRule;
 el("rule_add").onclick = () => editRule(-1);
-function editRule(index, parsed) {
+function revealRule(dest) {
+  finder.value = "";
+  rulePage = Math.floor(dest / pageSize);
+  el("go_routing").click();
+  ruleMode(false);
+  el("show_priority").click();
+  const button = el("rule_rows").children[dest % pageSize]?.firstElementChild;
+  button?.focus({preventScroll:true});
+  button?.scrollIntoView({block:"nearest"});
+}
+function editRule(index, parsed, fromLog = "") {
   const lines = source.value.split("\n");
   // Positions use the same nonempty line numbers as the policy serializer.
   const slots = [];
@@ -481,7 +491,7 @@ function editRule(index, parsed) {
   const position = el("rule_position");
   const original = parsed ? slots.indexOf(index) : slots.length;
   position.max = String(slots.length + (parsed ? 0 : 1));
-  position.value = String(original + 1);
+  position.value = fromLog ? "1" : String(original + 1);
   position.disabled = !!parsed && !!finder.value.trim();
   el("rule_heading").textContent = t(parsed ? "編輯規則" : "新增規則");
   el("rule_delete").hidden = !parsed;
@@ -492,8 +502,8 @@ function editRule(index, parsed) {
   target.replaceChildren();
   for (const value of targets) target.append(new Option(value, value));
   target.value = chosen;
-  kind.value = parsed?.[2] || "domain";
-  pattern.value = parsed?.[3] || "";
+  kind.value = parsed?.[2] || (fromLog ? "full" : "domain");
+  pattern.value = parsed?.[3] || fromLog;
   rulePreview();
   function apply(remove) {
     const dest = position.disabled ? original : position.valueAsNumber - 1;
@@ -516,6 +526,7 @@ function editRule(index, parsed) {
     const reveal = !remove && !position.disabled;
     clearRule();
     updateField(source, lines.join("\n"));
+    if (fromLog) return revealRule(dest);
     if (reveal) el("rule_rows").children[dest % pageSize]?.scrollIntoView({block:"nearest"});
   }
   el("rule_form").onsubmit = e => { e.preventDefault(); rulePreview(); apply(false); };
@@ -1751,6 +1762,14 @@ function addForwardRow(target, r, compact) {
 }
 const logResult = el("log_result"), logCache = el("log_cache"), logQuery = el("search");
 let logRequest = 0;
+// Log text is untrusted. Only prefill complete ASCII hostnames, never a
+// pattern, rule fragment or the truncated tail of a long log entry.
+function logDomain(raw) {
+  const name = raw.endsWith(".") ? raw.slice(0,-1) : raw;
+  if (name.length > 253 || !/[a-zA-Z]/.test(name) || /[^a-zA-Z0-9.-]/.test(name)) return "";
+  if (name.split(".").some(s => !s || s.length > 63 || s.startsWith("-") || s.endsWith("-"))) return "";
+  return name.toLowerCase();
+}
 function rows() {
   const body = el("rows"), search = logQuery.value.toLowerCase();
   body.replaceChildren();
@@ -1769,7 +1788,17 @@ function rows() {
     for (const value of [r.time,r.name,({1:"A",28:"AAAA",12:"PTR",65:"HTTPS"})[r.kind] || r.kind,
       r.blocked ? t("已封鎖") + " · " + status : status,t(cache[r.cache] || "未記錄")]) {
       const td = document.createElement("td");
-      td.textContent = value;
+      const name = tr.children.length === 1 && logDomain(r.name);
+      if (name) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "log-rule";
+        add.textContent = value;
+        add.title = t("為 {0} 新增優先規則",name);
+        add.setAttribute("aria-label", add.title);
+        add.onclick = () => editRule(-1, null, name);
+        td.append(add);
+      } else td.textContent = value;
       tr.append(td);
     }
     body.append(tr);

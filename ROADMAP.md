@@ -55,6 +55,7 @@ Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成策略](pack
 - P0 [候選包離線檢查](packaging/release.py) 在解包前核對版本、提交、資源、鎖檔、內外摘要與靜態 ELF。另以[雙端點測試](tests/trusted.py) 分別將兩個 DoH 接受的連線與 SOCKS5 轉送來源配對，逐步中斷上游與代理。回環證據僅適用於受控端點，正式出口仍待核對。
 - P0 重驗新版 musl 成品及對應的 AGH 版本，使用代表性策略、快取和權限測試切換及回退。保留兩個現有服務，直到另行授權。
 - P0 [雙棧回覆診斷](docs/guide.zh-Hant.md#雙棧回覆診斷) 提供受管實例的 CLI 與 Web 手動檢查。分開比較 A、AAAA 的 UDP／TCP 回覆及 TTL，保留各項失敗，不讀寫系統 DNS 或自動修復。實際出口與正式策略仍待授權。
+- P1 [從查詢紀錄新增優先規則](docs/guide.zh-Hant.md#本機-web-管理) 參照 Desktop 的日誌規則操作和 CLI 的插入位置。兩套 Web 編輯器共用本機草稿，預設精確比對，可調整目標與順位。未接入雲端規則、程序條件或自動同步。
 - P1 [萬用字元固定解析](docs/guide.zh-Hant.md#本地紀錄與私有網域) 支援 Desktop 自訂 Hosts 的單層子網域子集，提供獨立欄位、雙棧位址、精確項目優先及試算，不衍生 PTR。仍不讀取系統 Hosts。
 - P1 參照 Desktop 的 nameserver-policy，支援 `wildcard:` 優先分流、清單匯入、CLI／Web 試算及批次核對。測試涵蓋整層星號、子網域、包含自身的後綴、順序與私有區保護。未直接接管 Mihomo 策略。
 - P1 [手動匯入 Hosts](docs/guide.zh-Hant.md#匯入本機-mosdns-清單) 可從 IP 在前的文字檔建立雙棧固定解析，支援 CLI、Web 差異預覽、摘要核對和來源版本復原。與 Desktop 的 `use-system-hosts` 有別，沒有讀取主機設定或自動同步。

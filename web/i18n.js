@@ -36,6 +36,7 @@ const messages = new Map([
   ["搜尋規則、類型或目標",["Search rules, types or targets","搜索规则、类型或目标"]],
   ["原文編輯",["Edit text","原文编辑"]],
   ["清單模式",["List view","列表模式"]],
+  ["為 {0} 新增優先規則",["Add an ordered rule for {0}","为 {0} 添加优先规则"]],
   ["新增規則",["Add rule","添加规则"]],
   ["編輯規則",["Edit rule","编辑规则"]],
   ["移除規則",["Remove rule","移除规则"]],

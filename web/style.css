@@ -389,6 +389,8 @@ dialog .fields{gap:12px}
 #log_table td{padding:10px 8px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 #log_table td:first-child{border-left:2px solid var(--tone);font-size:11px;color:var(--muted)}
 #log_table td:nth-child(2){white-space:normal;min-width:10em;word-break:break-word}
+#log_table .log-rule{display:inline;padding:2px 0;max-width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;font:inherit;color:var(--blue);background:transparent;border:0}
+#log_table .log-rule:hover,#log_table .log-rule:focus-visible{text-decoration:underline}
 #log_table td:nth-child(4){color:var(--tone);font-weight:600}
 #log_table td:last-child{color:var(--muted)}
 #history tbody tr:hover{background:var(--soft)}

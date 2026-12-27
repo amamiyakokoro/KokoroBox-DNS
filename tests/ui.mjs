@@ -365,7 +365,13 @@ assert.deepEqual(cleared.resolution.ddns_domains, []);
 assert.deepEqual(cleared.resolution.deny_ips, added.resolution.deny_ips);
 show("history");
 await get("refresh").onclick();
-assert.equal(get("rows").children[0].children[1].textContent, "ads.example");
+const ruleLink = get("rows").children[0].children[1].children[0];
+assert.equal(ruleLink.textContent, "ads.example");
+assert.equal(ruleLink["aria-label"], "為 ads.example 新增優先規則");
+assert.equal(context.logDomain("WWW.Example."), "www.example");
+for (const bad of ["", ".", "localhost..", "192.0.2.1", "x.test:@tag", "x.test\n", "a\rb", "*.test",
+                   "a..b", "-a.test", "a-.test", "K.test", "x".repeat(64)+".test", ("a.".repeat(127))+"a"])
+  assert.equal(context.logDomain(bad), "");
 get("log_result").value = "failed";
 get("log_result").onchange();
 assert.equal(get("rows").children.length, 0);
