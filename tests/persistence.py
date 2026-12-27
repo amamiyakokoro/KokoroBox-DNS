@@ -13,10 +13,11 @@ import time
 from advanced import answers, ready
 from loopback import CLI, HOST, ROOT, core_args, running
 from tls_upstream import Upstream, make_identity
+from trusted import loopback_only
 
 
 def exercise(root, core, openssl):
-    assert {n for _, n in socket.if_nameindex()} == {"lo"}
+    assert loopback_only()
     state = root / "cache"
     state.mkdir(mode=0o700)
     snapshot = state / "kokorobox-cache-v1"
@@ -189,7 +190,7 @@ if __name__ == "__main__":
     parser.add_argument("--core", type=Path, required=True)
     parser.add_argument("--openssl", type=Path, required=True)
     args = parser.parse_args()
-    if not __debug__ or {n for _, n in socket.if_nameindex()} != {"lo"}:
+    if not __debug__ or not loopback_only():
         parser.error("requires assertions and a private loopback-only network")
     with tempfile.TemporaryDirectory() as td:
         exercise(Path(td).resolve(), args.core, args.openssl)

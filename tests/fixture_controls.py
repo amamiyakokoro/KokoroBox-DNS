@@ -53,6 +53,21 @@ def send(tls, method, packet):
 
 
 class Controls(unittest.TestCase):
+    def test_isolation_rejects_routes_and_active_links(self):
+        import trusted
+        with patch.object(trusted.sys, "platform", "linux"), \
+                patch.object(socket, "if_nameindex", return_value=[(1, "lo"), (2, "tunl0")]), \
+                patch.object(Path, "read_text") as read:
+            for lo, tunnel, routes, allowed in [
+                ("0x9", "0x80", "Iface Destination\n", True),
+                ("0x8", "0x80", "Iface Destination\n", False),
+                ("0x9", "0x81", "Iface Destination\n", False),
+                ("0x9", "0x80", "Iface Destination\ntunl0 00000000\n", False),
+                ("0x9", "0x80", "", False),
+            ]:
+                read.side_effect = [lo, tunnel, routes]
+                self.assertEqual(trusted.loopback_only(), allowed)
+
     @classmethod
     def setUpClass(cls):
         directory = tempfile.TemporaryDirectory(dir=ROOT / "target")

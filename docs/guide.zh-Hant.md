@@ -125,7 +125,7 @@ mkdir -m 700 runtime
 
 將範例放入策略的 `remote` 後，用 `explain POLICY.json other.test A` 檢查 `lookup.upstreams` 的傳輸、路徑及顯式連線設定。Web 單筆試算和 `status SESSION.json other.test A` 也能檢查各端點。這些欄位只表示編譯結果，無法證明上游支援、實際共用連線或效能改善。
 
-[本機測試端](../tests/fixture_controls.py) 以單一 TLS 連線接收兩筆查詢後反序回覆，分別測試直連和模擬 SOCKS5。此控制測試不執行 MosDNS。另備有以下可選測試，須在只開啟回環的隔離 Linux 環境執行，使用已建置的 `target/debug/kokorobox-dns` 及已核驗核心。它會比對同一條 DoT 連線上的兩筆答案、代理連線與閒置關閉時窗。本輪尚未實測真實核心。
+[本機測試端](../tests/fixture_controls.py) 以單一 TLS 連線接收兩筆查詢後反序回覆，分別測試直連和模擬 SOCKS5。此控制測試不執行 MosDNS。另備有以下可選測試，須在只開啟回環的隔離 Linux 環境執行，使用已建置的 `target/debug/kokorobox-dns` 及已核驗核心。它會比對同一條 DoT 連線上的兩筆答案、代理連線與閒置關閉時窗。Linux ARM64 已以鎖定的 MosDNS v5.3.4 通過直連和 SOCKS5 兩組測試。每組以 UDP 及 TCP 各送一筆查詢，確認同一條 TLS 連線、SNI、亂序答案和代理對端。閒置設定為 2 秒，0.5 秒內連線仍開啟，之後 4 秒內觀察到對端關閉。此時窗無法證明精確到秒或長期穩定性。完整 `trusted.py` 也會執行這兩組案例。
 
 ```sh
 python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl --pipeline-only
@@ -1157,7 +1157,7 @@ bash tests/linux_arm64.sh --cached rust:1.85-bookworm --cached
 
 第一個 `--cached` 讀取 `target/verified-releases/v5.3.4-mosdns-linux-arm64.zip`，第三個讀取 `target/verified-releases/v1.0.3-AdGuardHome_linux_arm64.tar.gz`。兩個位置也可以分別傳入原始檔路徑。只有省略第三個參數才跳過 AGH。明確要求的檔案缺失、為符號連結或摘要不符時停止，沒有自動下載。每次都重驗官方壓縮檔大小（[MosDNS](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) 6,591,859 位元組、[AGH](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3) 11,733,598 位元組）、壓縮檔與執行檔 SHA-256。比對摘要只能確認位元組一致，沒有獨立驗證發布者簽章。快取只保留原始壓縮檔，位於 Git 忽略的私有目錄。清除整個 `target`（例如 `cargo clean`）會一併移除快取。
 
-**在已隔離的 Linux 環境直接重跑**　先完成離線建置。需獨立網路命名空間，只有回環介面啟用，且沒有其他 UDP 流量。請先自行核驗原始核心檔。[控制測試](../tests/fixture_controls.py) 只測試憑證、上游和轉送器，可單獨在 macOS 執行。
+**在已隔離的 Linux 環境直接重跑**　先完成離線建置。需獨立網路命名空間，只有回環介面啟用，IPv4 路由表為空，且沒有其他 UDP 流量。MosDNS 測試允許系統列出停用的隧道介面。請先自行核驗原始核心檔。[控制測試](../tests/fixture_controls.py) 只測試憑證、上游和轉送器，可單獨在 macOS 執行。
 
 ```sh
 python3 -B tests/fixture_controls.py --openssl "$openssl"

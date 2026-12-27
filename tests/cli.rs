@@ -594,10 +594,16 @@ fn invalid_readiness_windows_are_localized_before_loading_the_policy() {
 
 #[test]
 fn missing_bundle_has_no_path_fallback_or_implicit_agh_setup() {
-    let tmp = std::env::temp_dir().join(format!("kb-cli-no-cores-{}", std::process::id()));
+    // Keep an independent executable path without opening a new binary for
+    // writing. Parallel child launches can race copy + exec on Linux (ETXTBSY).
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_kokorobox-dns"));
+    let tmp = built
+        .parent()
+        .unwrap()
+        .join(format!("kb-cli-no-cores-{}", std::process::id()));
     std::fs::create_dir(&tmp).unwrap();
     let bin = tmp.join("kokorobox-dns");
-    std::fs::copy(env!("CARGO_BIN_EXE_kokorobox-dns"), &bin).unwrap();
+    std::fs::hard_link(built, &bin).unwrap();
     for args in [
         vec!["run", "missing", "config", "--no-web"],
         vec!["cache-check", "missing", "config", "/tmp"],

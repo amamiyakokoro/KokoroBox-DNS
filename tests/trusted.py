@@ -357,7 +357,7 @@ def ip_identity_checks(core, openssl, root):
 
 def lan_down_check(core, trusted, root, contexts):
     """Keep both resolvers reachable, but isolate the private IPv4 proxy."""
-    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    assert loopback_only()
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
             Upstream(contexts[1], "doh", "198.51.100.29") as remote, \
@@ -842,6 +842,8 @@ def pipeline_checks(core, openssl, root):
 
 
 def run(core, openssl, root, expiry):
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        pipeline_checks(core, openssl, Path(tmp))
     ip_identity_checks(core, openssl, root)
     local, local_ca = make_identity(root, openssl, "local.test")
     remote, remote_ca = make_identity(root, openssl)
@@ -872,10 +874,19 @@ def run(core, openssl, root, expiry):
             policy_checks(Path(tmp), core, trusted, (local, remote), transport)
 
 
+def loopback_only():
+    # Docker Desktop can expose inactive tunnels even with --network=none.
+    # Require loopback UP, no other link UP and an empty IPv4 routing table.
+    if sys.platform != "linux":
+        return False
+    active = {name for _, name in socket.if_nameindex()
+              if int((Path("/sys/class/net") / name / "flags").read_text(), 16) & 1}
+    routes = Path("/proc/net/route").read_text().splitlines()
+    return active == {"lo"} and len(routes) == 1 and routes[0].startswith("Iface")
+
+
 def require_isolated(parser):
-    if sys.platform != "linux" or any(
-            name != "lo" and int((Path("/sys/class/net") / name / "flags").read_text(), 16) & 1
-            for _, name in socket.if_nameindex()):
+    if not loopback_only():
         parser.error("requires a private Linux network namespace with only loopback up")
 
 

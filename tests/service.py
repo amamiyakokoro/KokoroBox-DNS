@@ -11,7 +11,7 @@ import tempfile
 
 from advanced import answers
 from loopback import CLI, HOST, ROOT, core_args, managed
-from trusted import require_isolated
+from trusted import loopback_only, require_isolated
 
 UNIT = ROOT / "packaging/systemd/kokorobox-dns@.service"
 BIN = "/opt/kokorobox-dns/kokorobox-dns"
@@ -46,7 +46,7 @@ def exercise(folder, commands, core):
     # relative to the per-version working directory throughout the rehearsal.
     from tls_draft import api
 
-    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    assert loopback_only()
     pre, run, post = [[CLI, *cmd[1:]] for cmd in commands]
     run[4:4] = core_args(core)
 
