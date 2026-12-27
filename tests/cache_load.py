@@ -62,7 +62,35 @@ def populate(remote, ttl=120):
         remote.records[name, kind] = (0, ttl, [addr])
 
 
-def trial(root, core, agh, openssl, schema=35):
+def expiry_cycles(front, remote, cycles):
+    """Observe successive versions of the same short-lived A and AAAA keys."""
+    if not 2 <= cycles <= 600:
+        raise ValueError("expected 2 to 600 cycles")
+    started = time.monotonic()
+    initial = len(remote.questions)
+    for i in range(cycles):
+        if i:
+            time.sleep(3)
+        before = len(remote.questions)
+        for name, ttl in [("rotate.remote.example", 2), ("rotate.dynamic.remote.example", 90)]:
+            for kind, addr in [(1, f"198.51.100.{1 + i % 250}"), (28, f"2001:db8::{i + 1:x}")]:
+                remote.records[name, kind] = (0, ttl, [addr])
+                remaining = 2
+                for tcp in (bool(i % 2), not bool(i % 2)):
+                    item, = answers(front, tcp, name, kind)
+                    assert item[0] == kind and item[2] == ip_address(addr).packed, (i, name, kind)
+                    assert 0 < item[1] <= remaining
+                    remaining = item[1]
+                    # A second transport must hit the front cache even for DDNS.
+                    remote.records[name, kind] = (2, 0, [])
+        assert len(remote.questions) == before + 4
+        if (i + 1) % 10 == 0 or i + 1 == cycles:
+            print(json.dumps(dict(expiry_cycles=i+1, queries=(i+1)*8,
+                                  upstream_queries=len(remote.questions)-initial,
+                                  elapsed_s=round(time.monotonic()-started, 2))), flush=True)
+
+
+def trial(root, core, agh, openssl, schema=35, cycles=None):
     if not __debug__ or {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise RuntimeError("requires a private loopback-only Linux namespace")
     initial = listeners()
@@ -90,6 +118,8 @@ def trial(root, core, agh, openssl, schema=35):
                     # Each client UDP request and reply adds two packets. Cold
                     # AGH additionally sends every lookup to the backend via UDP.
                     assert report["udp_datagrams"] == count * (3 if label.startswith("frontend_cold") else 1)
+                if cycles is not None:
+                    expiry_cycles(front, remote, cycles)
                 assert not local.questions
                 assert set(relay.targets) == {remote.addr}
                 assert sorted(remote.peers) == sorted(relay.peers)
@@ -211,12 +241,14 @@ if __name__ == "__main__":
                         help="also test frontend-only and stacked negative cache expiry and outages")
     parser.add_argument("--restart-rounds", type=int, choices=range(1, 61), metavar="1..60",
                         help="also restart both layers and issue this many 512-query bursts")
+    parser.add_argument("--expiry-cycles", type=int, choices=range(2, 601), metavar="2..600",
+                        help="repeat normal and DDNS A/AAAA checks with three seconds between cycles")
     args = parser.parse_args()
     require_isolated(parser)
     if not all(p.is_absolute() and p.is_file() for p in (args.core, args.agh, args.openssl)):
         parser.error("expected absolute paths to trusted local tools")
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
-        trial(Path(tmp), args.core, args.agh, args.openssl, args.schema)
+        trial(Path(tmp), args.core, args.agh, args.openssl, args.schema, args.expiry_cycles)
     if args.restart_rounds:
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
             restart_trial(Path(tmp), args.core, args.agh, args.openssl, args.schema, args.restart_rounds)

@@ -8,6 +8,8 @@ import ssl
 import struct
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from loopback import HOST, ROOT, frame, question, read_frame, reply
 from socks_fixture import Relay
@@ -83,6 +85,35 @@ class Controls(unittest.TestCase):
         if proxied:
             self.assertEqual(server.peers, relay.peers)
         self.assertEqual(server.errors + relay.errors, [])
+
+    def test_expiry_cycle_rejects_stale_answers_and_extra_lookups(self):
+        import cache_load
+        for count in (0, 1, 601):
+            with self.assertRaises(ValueError):
+                cache_load.expiry_cycles(None, None, count)
+        for fault in ("none", "stale", "duplicate"):
+            with self.subTest(fault=fault):
+                upstream = SimpleNamespace(records={}, questions=[])
+                cached = {}
+
+                def answer(port, tcp, name, kind):
+                    key = name, kind
+                    code, ttl, values = upstream.records[key]
+                    if not code:
+                        upstream.questions.append(key)
+                        if fault != "stale" or key not in cached:
+                            cached[key] = (kind, min(ttl, 2), cache_load.ip_address(values[0]).packed)
+                    elif fault == "duplicate":
+                        upstream.questions.append(key)
+                    return [cached[key]]
+
+                with patch.object(cache_load, "answers", answer), patch.object(cache_load.time, "sleep"):
+                    if fault == "none":
+                        cache_load.expiry_cycles(None, upstream, 2)
+                        self.assertEqual(len(upstream.questions), 8)
+                    else:
+                        with self.assertRaises(AssertionError):
+                            cache_load.expiry_cycles(None, upstream, 2)
 
     def test_dot(self):
         self.check_route("dot", False)
