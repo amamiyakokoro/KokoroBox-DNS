@@ -408,9 +408,18 @@ python3 -B tests/diagnose_series.py -v
 ```
 
 - 按代號、A／AAAA、UDP／TCP 分組，依數字輪次處理。拒絕重複輪次、計畫外樣本、混用埠或重複類型。漏輪、漏類型或漏協定記為 `missing`。
-- `address` 要求 NOERROR 且有對應位址，`empty` 要求 NOERROR 且沒有答案及 SOA，`nodata` 要求 NODATA 和 SOA，`nxdomain` 要求 NXDOMAIN。兩端需符合預期且 `comparison` 為 `same`。無法確認一致的另一端記為 `unconfirmed`。失敗、截斷、不完整、未量測均不進入耗時統計。有效回覆明列的整數 0 微秒可計入，詳見[查詢耗時驗收](#查詢耗時驗收)。
+- `address` 要求 NOERROR 且有對應位址，`empty` 要求 NOERROR 且沒有答案及 SOA，`nodata` 要求 NODATA 和 SOA，`nxdomain` 要求 NXDOMAIN。兩端需符合預期且 `comparison` 為 `same`。若宣稱一致但答案或位址筆數矛盾則拒絕輸入，TTL 可以不同。無法確認一致的另一端記為 `unconfirmed`。失敗、截斷、不完整、未量測均不進入耗時統計。有效回覆明列的整數 0 微秒可計入，詳見[查詢耗時驗收](#查詢耗時驗收)。
 - `peak_us` 是組內最大有效耗時，沒有樣本時為 `null`。`p95_us` 取由小到大第 ⌈0.95 × 有效筆數⌉ 筆，少於 20 筆時這個排名只會得到最大值，因此回報 `null`。選填的 `max_us` 及 `max_p95_us` 允許等於上限。要求 P95 但樣本不足會回報 `insufficient_p95`。
 - 退出碼 0 表示全數符合指定條件，1 表示缺測、異常或超限，2 表示輸入無效。即使尚可統計部分耗時，缺測或錯誤仍阻止通過。只輸出去識別代號、分組及統計，不證明實際出口、答案真偽或長期健康。
+
+#### 連續異常與復原
+
+每組的 `recovery` 依輪次 1 到 `rounds` 判斷。預設須在最後一次異常之後連續符合預期至少兩輪。可在計畫頂層填 `"recovery_rounds": 3` 等整數，範圍為 2 到總輪數。只計算輪次，不推算中斷或復原秒數。
+
+- 明確失敗（如 SERVFAIL、UNAVAILABLE、INVALID、截斷）、答案類別不符或單筆超過 `max_us` 算一次異常。`last_breach_round` 和 `longest_breach_run` 記錄最後異常輪次及最長連續異常次數。P95 是整組統計，獨立驗收。
+- 缺輪、未計時、不完整或無法確認一致的回覆會中斷連續計數，記入 `last_gap_round`。`trailing_ok` 是從末輪回算的連續合格次數。
+- 全程合格為 `no_breach`。只有資料缺口而無明確異常，或末輪缺證，為 `unknown`。末輪異常為 `failing`。已觀察異常、但末段合格輪數不足為 `insufficient`。
+- 只有先觀察到異常且末段連續合格達標，才標為 `confirmed`。`confirmed_at_round` 是末段首次湊足所需證據的輪次，其餘狀態為 `null`。例如第 2 輪失敗、第 3 輪合格、第 4 輪缺測，則第 5、6 輪都合格才能按預設於第 6 輪確認。若末輪又失敗，先前的確認不再有效。即使確認復原，含異常的整組仍然不通過。
 
 ### 試算草稿分流
 

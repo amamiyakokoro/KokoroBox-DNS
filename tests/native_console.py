@@ -476,44 +476,63 @@ class Native(unittest.TestCase):
                     self.assertEqual(f.request("/api/diagnose",invalid)[0],400)
                 self.assertEqual(f.request("/api/diagnose",dict(name=name),Origin="https://example.org")[0],403)
                 f.api("save",dict(revision=0,settings=dict(listen_port=21554 if port!=21554 else 21555)))
-                with subprocess.Popen([f.cli,"diagnose",f.session,"PRIVATE.test."],
-                                      stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
-                    for kind in (1,28):
-                        packet,peer=udp.recvfrom(512)
-                        self.assertEqual(packet[12:],question(name,kind)[12:])
-                        self.assertEqual(f.revision,1)
-                        udp.sendto(reply(packet,"192.0.2.1") if kind==1 else b"bad",peer)
-                        conn,_=tcp.accept()
-                        with conn:
-                            conn.settimeout(3)
-                            packet=read_frame(conn)
-                            self.assertEqual(packet[12:],question(name,kind)[12:])
-                            conn.sendall(frame(reply(packet,"192.0.2.2") if kind==1 else
-                                               packet[:2]+b"\x81\x80"+packet[4:]))
-                    out,err=child.communicate(timeout=5)
-                    self.assertEqual(child.returncode,0,err)
-                data=json.loads(out)
-                self.assertEqual(data["listen_port"],port)
-                a,aaaa=data["families"]
-                self.assertEqual(a["comparison"],"different")
-                self.assertEqual(a["udp"]["addresses"],1)
-                self.assertEqual(aaaa["comparison"],"inconclusive")
-                self.assertEqual(aaaa["udp"]["status"],"INVALID")
-                self.assertEqual(aaaa["tcp"]["addresses"],0)
-                # Feed the actual Rust report directly into the offline reader.
-                plan = f.root / "plan.json"
-                samples = f.root / "samples.json"
-                plan.write_text(json.dumps(dict(rounds=1, queries={"probe":{"A":"address","AAAA":"empty"}})))
-                samples.write_text(json.dumps([dict(round=1, query_id="probe", report=data)]))
-                check = subprocess.run([sys.executable, "-B", ROOT / "tools/diagnose_series.py", plan, samples],
-                                       capture_output=True, timeout=5)
-                self.assertEqual(check.returncode, 1, check.stderr)
-                groups = json.loads(check.stdout)["groups"]
+                def diagnose(fault):
+                    def answer(packet, kind, stream):
+                        self.assertEqual(packet[12:], question(name, kind)[12:])
+                        if kind == 1:
+                            return reply(packet, "192.0.2.2" if fault and stream else "192.0.2.1")
+                        if fault and not stream:
+                            return b"bad"
+                        return packet[:2] + b"\x81\x80" + packet[4:]
+
+                    with subprocess.Popen([f.cli, "diagnose", f.session, "PRIVATE.test."],
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                        for kind in (1, 28):
+                            packet, peer = udp.recvfrom(512)
+                            self.assertEqual(f.revision, 1)
+                            udp.sendto(answer(packet, kind, False), peer)
+                            conn, _ = tcp.accept()
+                            with conn:
+                                conn.settimeout(3)
+                                conn.sendall(frame(answer(read_frame(conn), kind, True)))
+                        out, err = child.communicate(timeout=5)
+                        self.assertEqual(child.returncode, 0, err)
+                    self.assertNotIn(name.encode(), out)
+                    self.assertNotIn(b"192.0.", out)
+                    return json.loads(out)
+
+                data = diagnose(True)
+                self.assertEqual(data["listen_port"], port)
+                a, aaaa = data["families"]
+                self.assertEqual(a["comparison"], "different")
+                self.assertEqual(a["udp"]["addresses"], 1)
+                self.assertEqual(aaaa["comparison"], "inconclusive")
+                self.assertEqual(aaaa["udp"]["status"], "INVALID")
+                self.assertEqual(aaaa["tcp"]["addresses"], 0)
+
+                def evaluate(reports, expected_exit):
+                    plan = f.root / "plan.json"
+                    samples = f.root / "samples.json"
+                    queries = {"probe": {"A": "address", "AAAA": "empty"}}
+                    plan.write_text(json.dumps(dict(rounds=len(reports), queries=queries)))
+                    series = [dict(round=i, query_id="probe", report=r) for i, r in enumerate(reports, 1)]
+                    samples.write_text(json.dumps(series[::-1]))
+                    check = subprocess.run([sys.executable, "-B", ROOT / "tools/diagnose_series.py", plan, samples],
+                                           capture_output=True, timeout=5)
+                    self.assertEqual(check.returncode, expected_exit, check.stderr)
+                    return json.loads(check.stdout)["groups"]
+
+                groups = evaluate([data], 1)
                 self.assertEqual([g["problems"] for g in groups],
                                  [{"unconfirmed":1}, {"unconfirmed":1}, {"invalid":1}, {"unconfirmed":1}])
                 self.assertTrue(all(g["peak_us"] is None for g in groups))
-                self.assertNotIn(name.encode(),out)
-                self.assertNotIn(b"192.0.",out)
+
+                # Follow the failed round with two independent, matching reports.
+                healthy = [diagnose(False), diagnose(False)]
+                self.assertTrue(all(g["passed"] for g in evaluate(healthy, 0)))
+                groups = evaluate([data, *healthy], 1)
+                self.assertTrue(all(g["usable"] == 2 and g["peak_us"] is not None for g in groups))
+                self.assertEqual([g["recovery"]["confirmed_at_round"] for g in groups], [None, None, 3, None])
 
     def test_member_errors_are_independent_and_bounded(self):
         def warning(member):

@@ -15,7 +15,8 @@ def integer(value, upper):
 
 
 def check_plan(plan):
-    require(isinstance(plan, dict) and plan.keys() - {"max_us", "max_p95_us"} == {"rounds", "queries"})
+    optional = {"max_us", "max_p95_us", "recovery_rounds"}
+    require(isinstance(plan, dict) and plan.keys() - optional == {"rounds", "queries"})
     n, queries = plan["rounds"], plan["queries"]
     require(integer(n, MAX_FAMILY_ROUNDS) and n > 0 and isinstance(queries, dict) and queries)
     require(n * len(queries) * len(FAMILIES) <= MAX_FAMILY_ROUNDS)
@@ -24,7 +25,10 @@ def check_plan(plan):
         require(isinstance(expected, dict) and expected.keys() == {"A", "AAAA"})
         for kind in expected.values():
             require(kind in ("address", "empty", "nodata", "nxdomain"))
-    return microseconds(plan, "max_us"), microseconds(plan, "max_p95_us")
+    required = plan.get("recovery_rounds", 2)
+    if "recovery_rounds" in plan:
+        require(integer(required, n) and required >= 2)
+    return microseconds(plan, "max_us"), microseconds(plan, "max_p95_us"), required
 
 
 def index_reports(plan, samples):
@@ -97,10 +101,48 @@ def paired(entry, expected):
         for transport, (problem, _) in results.items():
             if problem is None:
                 results[transport] = ("unconfirmed", None)
+    else:
+        # Rust compares the multiset of answers, including duplicate records.
+        # Equal answers cannot have different counts. TTLs may still differ.
+        for field in ("answer_count", "addresses"):
+            require(entry["udp"][field] == entry["tcp"][field])
     return results
 
 
-def summarize(events, peak_limit, p95_limit):
+def recovery(events, peak_limit, required):
+    """Evaluate the final uninterrupted run, never erase earlier breaches."""
+    longest = current = trailing = 0
+    last_breach = last_gap = None
+    for number, (problem, elapsed) in enumerate(events, 1):
+        if problem in ("missing", "unconfirmed", "incomplete", "unmeasured"):
+            current = trailing = 0
+            last_gap = number
+        elif problem is not None or (peak_limit is not None and elapsed > peak_limit):
+            current += 1
+            longest = max(longest, current)
+            last_breach = number
+            trailing = 0
+        else:
+            current = 0
+            trailing += 1
+
+    confirmed = None
+    if last_breach is None:
+        state = "unknown" if last_gap else "no_breach"
+    elif last_breach == len(events):
+        state = "failing"
+    elif last_gap == len(events):
+        state = "unknown"
+    elif trailing < required:
+        state = "insufficient"
+    else:
+        state = "confirmed"
+        confirmed = len(events) - trailing + required
+    return dict(state=state, last_breach_round=last_breach, last_gap_round=last_gap,
+                longest_breach_run=longest, trailing_ok=trailing, confirmed_at_round=confirmed)
+
+
+def summarize(events, peak_limit, p95_limit, required):
     times = sorted(us for problem, us in events if problem is None)
     problems = Counter(problem for problem, _ in events if problem is not None)
     n = len(times)
@@ -117,6 +159,7 @@ def summarize(events, peak_limit, p95_limit):
         elif p95 > p95_limit:
             violations.append("p95_limit")
     return dict(usable=n, problems=dict(problems), peak_us=peak, p95_us=p95,
+                recovery=recovery(events, peak_limit, required),
                 violations=violations, passed=not problems and not violations)
 
 
