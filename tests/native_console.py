@@ -1092,6 +1092,37 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_response_ttl_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        with f.running():
+            for bad in (0, 86401, -1, True, "3", 1.5):
+                invalid = dict(revision=0, settings=dict(resolution=dict(response_ttl_max=bad)))
+                for action in ("/api/preview", "/api/save"):
+                    self.assertEqual(f.request(action, invalid)[0], 400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action, invalid)
+            q = dict(name="other.test", qtype="A")
+            for revision, cap in enumerate((86400, 1, None)):
+                body = dict(revision=revision, settings=dict(resolution=dict(response_ttl_max=cap)))
+                result = f.api("explain", dict(body, **q))
+                self.assertEqual(result, reference.request("/api/explain", dict(body, **q)))
+                self.assertEqual(result["lookup"].get("effective_ttl_max"), cap)
+                preview = f.api("preview", body)
+                self.assertEqual(preview, reference.request("/api/preview", body))
+                self.assertEqual(preview["diff"]["changes"], [{"field":"resolution.response_ttl_max"}])
+                saved = f.api("save", body)
+                legacy = reference.request("/api/save", body)
+                left = f.workspace/saved["folder"]
+                right = reference.workspace/legacy["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(), (right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"), reference.request("/api/state", {}))
+                self.assertEqual(f.api("status")["pending"], cap is not None)
+                self.assertNotIn("response_ttl_max", f.api("explain-active", q)["lookup"])
+            self.assertNotIn("response_ttl_max", f.policy["resolution"])
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_upstream_connection_settings_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

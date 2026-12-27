@@ -75,13 +75,15 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
     let paths = run(b"secret.cn A local - via=direct\nsecret.test A remote via=socks5\nlocalhost A loopback via=none");
     assert!(paths.status.success());
     assert!(run(
-        b"secret.test A remote cache=off ddns=off\nlocalhost A loopback cache=none ddns=none"
+        b"secret.test A remote cache=off ddns=off ttl=off\nlocalhost A loopback cache=none ddns=none ttl=none"
     )
     .status
     .success());
-    let missed = run(b"secret.cn A local cache=bypass ddns=3600s");
+    let missed = run(b"secret.cn A local cache=bypass ddns=3600s ttl=86400s");
     assert_eq!(missed.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&missed.stdout).unwrap();
+    assert_eq!(report["failures"][0]["expected_ttl"], "86400s");
+    assert_eq!(report["failures"][0]["ttl"], "off");
     assert_eq!(report["failures"][0]["expected_ddns"], "3600s");
     assert_eq!(report["failures"][0]["ddns"], "off");
     assert_eq!(report["failures"][0]["cache"], "off");
@@ -343,6 +345,7 @@ fn localized_help_keeps_the_same_syntax() {
             "--answer-ips",
             "cache=eligible",
             "ddns=1s..3600s",
+            "ttl=1s..86400s",
             "localhost",
             "TLS",
         ] {

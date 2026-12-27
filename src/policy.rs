@@ -411,6 +411,10 @@ pub(crate) fn group_name(name: &str) -> bool {
 }
 
 impl Policy {
+    pub fn response_ttl_max(&self) -> Option<u32> {
+        self.resolution.response_ttl_max
+    }
+
     pub fn compile(&self) -> Result<Value, String> {
         if self.listen_port < 1024 {
             return Err("listen_port must be 1024..65535".into());

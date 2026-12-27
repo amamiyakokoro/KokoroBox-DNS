@@ -11,6 +11,7 @@ pub mod outcomes;
 
 struct Plugins<'a> {
     ordered: &'a [String],
+    response_ttl_max: Option<u32>,
     tags: BTreeMap<&'a str, &'a Value>,
     regex: BTreeMap<&'a str, regex::bytes::Regex>,
 }
@@ -43,6 +44,7 @@ impl<'a> Plugins<'a> {
             tags,
             regex,
             ordered: &policy.ordered_rules,
+            response_ttl_max: policy.response_ttl_max(),
         })
     }
 }
@@ -155,6 +157,15 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
     let ddns_enabled = p.tags.contains_key("dynamic_names");
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
     let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
+    let outer = if let Some(max) = p.response_ttl_max {
+        let (cap, rest) = outer.split_last()?;
+        if cap != &json!({"exec":format!("ttl 0-{max}")}) {
+            return None;
+        }
+        rest
+    } else {
+        outer.as_slice()
+    };
     let mut ttl_rules = outer
         .iter()
         .filter(|step| step["exec"].as_str().is_some_and(|s| s.starts_with("ttl ")));
@@ -183,7 +194,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
         Some(inner) if outer.first()?["exec"] == format!("${lookup_tag}") => {
             inner.as_array()?.first()?
         }
-        None if !ddns_enabled => outer.first()?,
+        None if !ddns_enabled && p.response_ttl_max.is_none() => outer.first()?,
         _ => return None,
     };
     let cache_tag = format!("{route}_cache");
@@ -275,6 +286,10 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let mut info = json!({"cache_enabled":cache_enabled,"cache_eligible":cache,
                 "ddns_enabled":ddns_enabled,"ddns_ttl":ttl,
                 "deny_ip_check":p.tags.contains_key("unsafe_ips"),"upstreams":steps});
+    if let Some(max) = p.response_ttl_max {
+        info["response_ttl_max"] = json!(max);
+        info["effective_ttl_max"] = json!(ttl.unwrap_or(max).min(max));
+    }
     if ["lookup", "route"].iter().any(|suffix| {
         p.tags
             .get(format!("{route}_{suffix}").as_str())

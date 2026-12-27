@@ -810,6 +810,44 @@ def group_checks(core, trusted, root, contexts):
         print(f"PASS groups: priority, batches, delayed {elapsed:.3f}s, SOCKS5 isolation, cache, DDNS, RCODE and outages", flush=True)
 
 
+def response_ttl_checks(core, trusted, root, contexts):
+    """A downstream TTL ceiling must not expire the MosDNS cache early."""
+    opts = dict(cache_entries=64, response_ttl_max=2, ddns_domains=["dynamic.example"],
+                ddns_ttl=7, gray_domains=["gray.example"], local_ips=["192.0.2.0/24"])
+    with tempfile.TemporaryDirectory(dir=root) as tmp, Upstream(contexts[0], "dot", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        for ttl in (0, 1, 2):
+            local.records[(f"ttl{ttl}.test", 1)] = (0, ttl, [local.ip])
+        remote.records[("ip6.remote.example", 28)] = (0, 90, ["2001:db8::1"])
+        with start(Path(tmp), core, trusted, local, remote, relay, True, "resolver.test", opts,
+                   records=dict(hosts=["fixed.test 192.0.2.77"])) as port:
+            def expect(name, ip, ttl, tcp=False):
+                addr = ip_address(ip)
+                kind = 1 if addr.version == 4 else 28
+                rows = answers(port, tcp, name, kind)
+                assert rows == [(kind, ttl, addr.packed)], (name, rows)
+
+            expect("warm.remote.example", remote.ip, 2)
+            expect("stay.gray.example", local.ip, 2)
+            expect("ip6.remote.example", "2001:db8::1", 2, True)
+            expect("dynamic.example", local.ip, 2)
+            for ttl in (0, 1, 2):
+                expect(f"ttl{ttl}.test", local.ip, ttl)
+            assert answers(port, True, "fixed.test")[0][1] > 2
+            time.sleep(2.3)
+            # Responses have expired downstream, but the original 30 s
+            # records should still be in the separate per-route caches.
+            expect("warm.remote.example", remote.ip, 2, True)
+            expect("stay.gray.example", local.ip, 2, True)
+            local.ip = "192.0.2.18"
+            expect("dynamic.example", local.ip, 2, True)
+            assert remote.questions == [("warm.remote.example", 1), ("ip6.remote.example", 28)]
+            assert local.questions.count(("stay.gray.example", 1)) == 1
+            assert local.questions.count(("dynamic.example", 1)) == 2
+    check_connections(local, remote, relay, True)
+    print("PASS response TTL cap, warm cache, gray, DDNS, AAAA, short/zero TTL and hosts", flush=True)
+
+
 def pipeline_checks(core, openssl, root):
     """Optional Linux-only check. Local TLS fixture controls alone cannot prove core behavior."""
     from concurrent.futures import ThreadPoolExecutor
@@ -860,6 +898,7 @@ def run(core, openssl, root, expiry):
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))
     group_checks(core, trusted, root, (local, remote))
+    response_ttl_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):
             with tempfile.TemporaryDirectory(dir=root) as tmp:

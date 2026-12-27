@@ -1564,6 +1564,56 @@ fn cache_is_per_route_and_ddns_bypasses_cache_before_ttl_cap() {
 }
 
 #[test]
+fn response_ttl_bounds_and_forwarding_scope() {
+    let mut p = policy();
+    let baseline = compile(p.clone()).unwrap();
+    p["resolution"] = json!({"response_ttl_max":null});
+    assert_eq!(compile(p.clone()).unwrap(), baseline);
+    for invalid in [
+        json!(0),
+        json!(86401),
+        json!(-1),
+        json!(true),
+        json!(1.5),
+        json!("30"),
+    ] {
+        p["resolution"]["response_ttl_max"] = invalid;
+        assert!(compile(p.clone()).is_err());
+    }
+
+    p["default"] = json!("fallback");
+    p["upstream_groups"] = json!([{"name":"media","path":"direct","upstreams":[p["remote"]]}]);
+    p["ordered_rules"] = json!(["group:media domain:media.test"]);
+    p["resolution"] = json!({"gray_domains":["gray.test"],"local_ips":["192.0.2.0/24"]});
+    for max in [1, 86400] {
+        p["resolution"]["response_ttl_max"] = json!(max);
+        let cfg = compile(p.clone()).unwrap();
+        for route in ["local", "remote", "gray", "fallback", "group_media"] {
+            assert_eq!(
+                plugin(&cfg, &format!("{route}_route"))["args"],
+                json!([
+                    {"exec":format!("${route}_lookup")},
+                    {"matches":["!has_resp"],"exec":"reject 2"},
+                    {"exec":format!("ttl 0-{max}")}
+                ])
+            );
+        }
+        let model = serde_json::from_value(p.clone()).unwrap();
+        for name in [
+            "media.test",
+            "other.test",
+            "gray.test",
+            "www.cn",
+            "remote.example",
+        ] {
+            let report = crate::explain::predict(&model, name, "AAAA").unwrap();
+            assert_eq!(report["lookup"]["effective_ttl_max"], max);
+            assert_eq!(report["lookup"]["cache_enabled"], false);
+        }
+    }
+}
+
+#[test]
 fn ttl_cap_and_caching_are_independent() {
     let mut input = policy();
     input["resolution"] = json!({"cache_entries":1_000_000});

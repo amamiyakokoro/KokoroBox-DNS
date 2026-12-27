@@ -16,6 +16,7 @@ pub struct Resolution {
     fallback_threshold_ms: Option<u16>,
     fallback_always_standby: Option<bool>,
     fallback_require_all: bool,
+    pub response_ttl_max: Option<u32>,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
     deny_ips: Vec<String>,
@@ -56,6 +57,12 @@ impl Resolution {
         }
         if self.cache_entries > 1_000_000 {
             return Err("cache_entries exceeds 1000000 per route".into());
+        }
+        if self
+            .response_ttl_max
+            .is_some_and(|n| !(1..=86_400).contains(&n))
+        {
+            return Err("response_ttl_max must be in 1..86400 seconds".into());
         }
         if self.ddns_domains.is_empty() != self.ddns_ttl.is_none()
             || self.ddns_ttl.is_some_and(|n| !(1..=3600).contains(&n))
@@ -185,7 +192,7 @@ impl Resolution {
             steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
         }
 
-        if self.ddns_ttl.is_some() || !self.deny_ips.is_empty() {
+        if self.ddns_ttl.is_some() || self.response_ttl_max.is_some() || !self.deny_ips.is_empty() {
             let lookup = format!("{name}_lookup");
             plugins.push(json!({"tag":lookup,"type":"sequence","args":steps}));
             steps = vec![
@@ -196,6 +203,11 @@ impl Resolution {
                 steps.push(
                     json!({"matches":["qname $dynamic_names"],"exec":format!("ttl 0-{max}")}),
                 );
+            }
+            // Keep the client cap outside the cache continuation. Both cache
+            // hits and misses are clamped, without shortening stored entries.
+            if let Some(max) = self.response_ttl_max {
+                steps.push(json!({"exec":format!("ttl 0-{max}")}));
             }
         }
         plugins.push(json!({"tag":format!("{name}_route"),"type":"sequence","args":steps}));

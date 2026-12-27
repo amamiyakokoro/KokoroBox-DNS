@@ -224,6 +224,10 @@ impl Language {
                 "每條路徑的 cache_entries 不得超過 1000000",
                 "每条路径的 cache_entries 不得超过 1000000",
             ),
+            "response_ttl_max must be in 1..86400 seconds" => (
+                "轉送回覆的 TTL 上限須為 1 至 86400 秒",
+                "转发响应的 TTL 上限须为 1 至 86400 秒",
+            ),
             "DDNS requires valid domain suffixes and ddns_ttl in 1..3600" => (
                 "DDNS 須指定有效網域後綴和 1..3600 的 ddns_ttl",
                 "DDNS 须指定有效域名后缀和 1..3600 的 ddns_ttl",

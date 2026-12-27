@@ -88,6 +88,7 @@ import-set checks a local text list from stdin and prints JSON. No policy is cha
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
+Use ttl=1s..86400s|off|none for the effective forwarded response cap.
 --outcomes simulates a cache miss. One line per batch, one IP=..., NXDOMAIN, NODATA, SERVFAIL, REFUSED or TIMEOUT per member. No live results.
 --answer-ips tests a hypothetical first answer against IP rules (1..32 whitespace-separated IPs, no DNS). Cannot share stdin with --proxy on.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
@@ -120,6 +121,7 @@ import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
+可用 ttl=1s..86400s|off|none 核對轉送回覆適用的上限。
 --outcomes 假設快取未命中。每批一行，每個成員填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。僅供試算。
 --answer-ips 以 1 至 32 個空白分隔的 IP 試算首批回覆，不查 DNS。無法與 --proxy on 共用標準輸入。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
@@ -151,6 +153,7 @@ import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
+可用 ttl=1s..86400s|off|none 核对转发响应适用的上限。
 --outcomes 假设缓存未命中。每批一行，每个成员填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。仅供试算。
 --answer-ips 用 1 至 32 个空白分隔的 IP 试算首批响应，不查 DNS。无法与 --proxy on 共用标准输入。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。

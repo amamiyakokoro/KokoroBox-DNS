@@ -599,7 +599,7 @@ CASES
 
 #### 批次核對快取與 DDNS
 
-`route-check`、`check-change DIR --routes` 兩側及 Web「分流試算」都可加以下兩個條件。兩者相互獨立。以 `examples/advanced.json` 為例。
+`route-check`、`check-change DIR --routes` 兩側及 Web「分流試算」都可選填以下條件。以 `examples/advanced.json` 為例。
 
 ```sh
 ./target/debug/kokorobox-dns route-check examples/advanced.json <<'CASES'
@@ -617,11 +617,34 @@ CASES
 | `ddns=20s` | 命中 DDNS 規則，指定的 TTL 上限須恰為 20 秒。使用 1 至 3600 的十進位整數加小寫 s，不加前導零。 |
 | `ddns=unmatched` | 已啟用 DDNS，該名稱未匹配後綴。 |
 | `ddns=off` | 轉送路徑未配置 DDNS。 |
-| `cache=none`、`ddns=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
+| `ttl=10s` | 開發版核對轉送回覆適用的上限，取一般和命中 DDNS 規則的較小值。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
+| `ttl=off` | 已選轉送路徑，該名稱沒有任何適用的上限。 |
+| `cache=none`、`ddns=none`、`ttl=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
 
-沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache` 或 `expected_ddns`、`ddns`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。明列 `null` 代表此查詢不套用上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
+沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache`、`expected_ddns`、`ddns` 或 `expected_ttl`、`ttl`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。`ddns_ttl` 為 `null` 代表此查詢不套用 DDNS 上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
 
 設定上限不允許 0 秒。實際 DNS 記錄的 TTL 可以是 0 秒，缺測仍屬未知。這些檢查不送出查詢，無法證明 TLS 握手、實際代理出口、快取讀寫、DDNS 更新或客戶端收到的 TTL。AGH 的前端快取另行驗證。
+
+### 轉送回覆 TTL 上限
+
+**0.4.0 之後的開發版**。在 Web「解析策略 → 快取與 DDNS」填入上限，或把下列欄位合併至既有的 `resolution`。預設留白。需要恢復舊行為時清空欄位並另存草稿。儲存不會套用至正在運行的核心。0.4.0 不支援新欄位。
+
+```json
+{
+  "resolution": {
+    "response_ttl_max": 10,
+    "cache_entries": 128,
+    "ddns_domains": ["dyn.example"],
+    "ddns_ttl": 20
+  }
+}
+```
+
+- `response_ttl_max` 接受 1 至 86400 的整數秒。這是一日以內的管理限制。MosDNS v5.3.4 的 `ttl 0-0` 不會強制清零，因此本專案拒絕 0。上游原有的零值與較短 TTL 都會保留。
+- 本地與境外上游、灰名單、計時回退及具名群組的回覆在快取查找和拒絕 IP 檢查後套用上限。快取命中也適用。未改變核心內部保存時間、負面快取規則或 DDNS 略過快取的行為。若要加快動態名稱的回源，仍須設定 DDNS。
+- 依鎖定核心的 `pkg/dnsutils` 和 `plugin/executable/ttl`，限制轉送回覆中各區段的記錄 TTL，跳過 OPT，未改寫 SOA 內的 MINIMUM。固定解析、PTR、封鎖及轉送步驟以外新增的記錄不適用。AGH 和客戶端另有快取策略。
+- 上例在 `examples/policy.json` 的預設分流下，可用 `x.dyn.example A remote cache=bypass ddns=20s ttl=10s` 和 `other.test AAAA remote cache=eligible ddns=unmatched ttl=10s` 試算。啟用一般上限後，`lookup.response_ttl_max` 是設定值，`lookup.effective_ttl_max` 是這次選中路徑的較低上限。實際 TTL 可能更短。
+- [Linux 隔離測試](../tests/trusted.py) 以本地 DoT 和經 SOCKS5 的 DoH 產生合成回答。30 秒的 A 記錄限制為 2 秒，等候 2.3 秒再用 TCP 重查，核心仍命中且未重查上游。DDNS 則重新查詢並取得新位址。測試也涵蓋灰名單、AAAA、固定解析及原始 0、1、2 秒的邊界。
 
 ### 本地紀錄與私有網域
 
