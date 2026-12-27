@@ -500,6 +500,18 @@ class Native(unittest.TestCase):
                 self.assertEqual(aaaa["comparison"],"inconclusive")
                 self.assertEqual(aaaa["udp"]["status"],"INVALID")
                 self.assertEqual(aaaa["tcp"]["addresses"],0)
+                # Feed the actual Rust report directly into the offline reader.
+                plan = f.root / "plan.json"
+                samples = f.root / "samples.json"
+                plan.write_text(json.dumps(dict(rounds=1, queries={"probe":{"A":"address","AAAA":"empty"}})))
+                samples.write_text(json.dumps([dict(round=1, query_id="probe", report=data)]))
+                check = subprocess.run([sys.executable, "-B", ROOT / "tools/diagnose_series.py", plan, samples],
+                                       capture_output=True, timeout=5)
+                self.assertEqual(check.returncode, 1, check.stderr)
+                groups = json.loads(check.stdout)["groups"]
+                self.assertEqual([g["problems"] for g in groups],
+                                 [{"unconfirmed":1}, {"unconfirmed":1}, {"invalid":1}, {"unconfirmed":1}])
+                self.assertTrue(all(g["peak_us"] is None for g in groups))
                 self.assertNotIn(name.encode(),out)
                 self.assertNotIn(b"192.0.",out)
 
