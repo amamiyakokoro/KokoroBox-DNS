@@ -27,9 +27,11 @@
 
 [原生管理頁測試](tests/native_console.py) 與[共用 HTTP 測試](tests/web.py) 核對 UI 資源、預覽、摘要、跨後端讀寫、埠衝突及權限。Chrome 159 已對兩種後端驗證匯入、鎖定、返回、跨站拒絕與 CSP。Rust 使用本身的政策編譯器，舊版可用 `--bin` 另選工具。保留 [Python 入口](web/server.py)，待跨版本流程與 Linux 實際運行確認後再評估移除。
 
+開發版加入[完整 Linux x86_64 封裝](packaging/release.py)。`run`、`cache-check` 預設解析隨包 MosDNS，`agh` 可用獨立設定啟動隨包前端。0.2.0 原發行包不變。已用官方 amd64 快取及兩份固定提交的原始碼離線驗證封裝。待驗收完整 musl 包的 Linux 啟停、AGH 串接、服務託管及升級回退，未自動遷移現有服務。
+
 [獨立上游核心](docs/guide.zh-Hant.md#獨立上游核心) 共用[版本鎖檔](packaging/cores.lock.json)。[離線測試](tests/cores.py) 檢查格式、來源限制、平台、大小、摘要與現有檔案比對。已重新核驗兩份 ARM64 快取及 Linux x86_64 執行中的 MosDNS v5.3.4。現場 AGH 未按鎖檔核驗。
 
-Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](packaging/rocky-smoke.json)。[CLI 測試](tests/cli.rs) 離線核對版本、回環位址與五種查詢路徑。[手動發行流程](.github/workflows/release.yml) 預設只建置候選包。候選包內嵌原介面，另附上游鎖檔與離線核驗工具。建立未公開草稿須另行授權兩核心的[隔離測試](packaging/test_upstreams.sh)並通過。已離線測試封裝、雜湊、版本、核心測試授權與標籤拒絕條件。已在 Rocky 8.10 驗證 0.1.1 發行包摘要、musl 執行檔、回環 UDP／TCP 就緒及內嵌管理頁權限。該版本須轉接才可測試上述兩種入口。首次以開發版 GNU 建置每組各選一個端點，曾有 SERVFAIL。第二輪每組均配置兩個端點，載入可轉換的分流與 IP 清單。補齊 PTR 後，公開樣本與後端的回覆碼全數相同，一個名稱在兩種傳輸的記錄集合仍有差異。另用無外網命名空間驗證大型合成草稿的預覽、重排、儲存及原政策持續運行。
+Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成政策](packaging/rocky-smoke.json)。[CLI 測試](tests/cli.rs) 離線核對版本、回環位址與五種查詢路徑。[手動發行流程](.github/workflows/release.yml) 預設僅編譯與測試。核准上游後才產生包含兩個核心及原始碼的完整候選包。建立未公開草稿須另行授權兩核心的[隔離測試](packaging/test_upstreams.sh)並通過。已離線測試封裝、雜湊、版本、核心測試授權與標籤拒絕條件。已在 Rocky 8.10 驗證 0.1.1 發行包摘要、musl 執行檔、回環 UDP／TCP 就緒及內嵌管理頁權限。該版本須轉接才可測試上述兩種入口。首次以開發版 GNU 建置每組各選一個端點，曾有 SERVFAIL。第二輪每組均配置兩個端點，載入可轉換的分流與 IP 清單。補齊 PTR 後，公開樣本與後端的回覆碼全數相同，一個名稱在兩種傳輸的記錄集合仍有差異。另用無外網命名空間驗證大型合成草稿的預覽、重排、儲存及原政策持續運行。
 
 **下階段以先替代後端、保留 AGH 為目標**。參考 [Rocky 遷移條件](docs/ROCKY.md#migration-gates)。以下項目均須在正式切換前評估。
 

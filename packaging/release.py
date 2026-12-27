@@ -19,6 +19,10 @@ NAME = "kokorobox-dns"
 ASSET = NAME + "-{tag}-linux-x86_64-musl"
 
 
+CORES = [name for key in verify_cores.PROJECTS for name in verify_cores.members(key)]
+EXECUTABLES = {NAME, *verify_cores.BINARIES.values()}
+
+
 def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True, env={**os.environ, "LC_ALL": "C"}).strip()
 
@@ -41,8 +45,8 @@ def build_info(tag, commit, compiler):
     return (f"tag={tag}\ncommit={commit}\ntarget={TARGET}\ncompiler={compiler}\n"
             f"cargo_lock_sha256={digest(ROOT / 'Cargo.lock')}\n"
             f"cores_lock_sha256={digest(verify_cores.LOCK)}\n"
-            f"mosdns=external-{pins['mosdns']['version']}\n"
-            f"adguardhome=optional-external-{pins['adguardhome']['version']}\n"
+            f"mosdns=bundled-{pins['mosdns']['version']}\n"
+            f"adguardhome=optional-bundled-{pins['adguardhome']['version']}\n"
             "console=embedded\n")
 
 
@@ -51,20 +55,27 @@ def resources():
             "cores.lock.json": verify_cores.LOCK,
             "verify_cores.py": ROOT / "packaging/verify_cores.py",
             "rocky-smoke.json": ROOT / "packaging/rocky-smoke.json",
+            "kokorobox-dns@.service": ROOT / "packaging/systemd/kokorobox-dns@.service",
             "ROCKY.md": ROOT / "docs/ROCKY.md"}
 
 
-def package(binary, directory, version, commit, compiler):
+def package(binary, directory, version, commit, compiler, cache):
     tag = version
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("invalid version or commit")
     name = ASSET.format(tag=tag)
+    payload = verify_cores.payload(cache)
     directory.mkdir()
     archive = directory / (name + ".tar.gz")
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         info = Path(tmp) / "BUILDINFO"
         info.write_text(build_info(tag, commit, compiler))
         files = {NAME: binary, "BUILDINFO": info, **resources()}
+        for key in CORES:
+            path = Path(tmp) / key
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(payload[key])
+            files[key] = path
         checks = Path(tmp) / "SHA256SUMS"
         checks.write_text("".join(f"{digest(path)}  {key}\n" for key, path in files.items()))
         # Do not include the wall clock, original ownership or runner paths.
@@ -77,7 +88,7 @@ def package(binary, directory, version, commit, compiler):
                     raise ValueError("package members must be regular files")
                 meta.uid = meta.gid = meta.mtime = 0
                 meta.uname = meta.gname = ""
-                meta.mode = 0o755 if key == NAME else 0o644
+                meta.mode = 0o755 if key in EXECUTABLES else 0o644
                 with path.open("rb") as stream:
                     tar.addfile(meta, stream)
     checksum = digest(archive)
@@ -90,20 +101,20 @@ def verify(archive, expected, version, commit):
     if not (re.fullmatch(r"[0-9a-f]{64}", expected) and re.fullmatch(r"[0-9a-f]{40}", commit)
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)):
         raise ValueError("invalid expectations")
-    limit = 64 * 1024 * 1024
+    limit = 128 * 1024 * 1024
     with archive.open("rb") as stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit or hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("archive digest or size mismatch")
     prefix = ASSET.format(tag=version) + "/"
     paths = resources()
-    keys = [NAME, "BUILDINFO", *paths]
+    keys = [NAME, "BUILDINFO", *paths, *CORES]
     contents = {}
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
         for key in [*keys, "SHA256SUMS"]:
             item = tar.next()
             if (item is None or item.name != prefix + key or item.type != tarfile.REGTYPE
-                    or item.mode != (0o755 if key == NAME else 0o644)
+                    or item.mode != (0o755 if key in EXECUTABLES else 0o644)
                     or not 0 < item.size <= limit):
                 raise ValueError("unexpected archive member")
             limit -= item.size
@@ -115,6 +126,7 @@ def verify(archive, expected, version, commit):
         raise ValueError("internal hash mismatch")
     if any(contents[k] != p.read_bytes() for k, p in paths.items()):
         raise ValueError("reviewed resource mismatch")
+    verify_cores.check_payload(contents)
     info = contents["BUILDINFO"].decode()
     compiler = re.search(r"^compiler=(rustc [^\r\n]+)$", info, re.M)
     if not compiler or info != build_info(version, commit, compiler[1]):
@@ -136,7 +148,8 @@ def main():
     check_elf(output("readelf", "-WhldV", binary))
     if project["name"] != NAME or output(binary, "--version") != f"{NAME} {version}":
         raise ValueError("version mismatch")
-    checksum = package(binary, ROOT / "dist", version, commit, output("rustc", "--version"))
+    checksum = package(binary, ROOT / "dist", version, commit, output("rustc", "--version"),
+                       Path(os.environ["RUNNER_TEMP"]) / "verified-releases")
     with open(os.environ["GITHUB_OUTPUT"], "a") as result:
         result.write(f"tag={version}\nsha256={checksum}\n")
 

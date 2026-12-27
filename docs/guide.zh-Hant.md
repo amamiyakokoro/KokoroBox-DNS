@@ -1,7 +1,7 @@
 # KokoroBox DNS 使用指南
 
 
-面向 Linux 無頭環境的獨立 DNS 服務。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行由使用者提供的受信任 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。各階段的完成條件與缺口見 [開發路線圖](../ROADMAP.md)。
+面向 Linux 無頭環境的獨立 DNS 服務。Rust 工具檢查分流政策、產生固定的 MosDNS 設定，再以前景模式執行隨包或明確指定的 MosDNS v5。MosDNS 負責回環 UDP／TCP、可選的本地 DoT／DoH／DoQ 監聽、分流及加密上游。支援選用 KokoroBox CLI 代理、DNS 廣告過濾、查詢摘要及[本機 Web 管理](#本機-web-管理)。無需代理訂閱即可獨立使用。各階段的完成條件與缺口見 [開發路線圖](../ROADMAP.md)。
 
 **驗證狀態**　已用官方 MosDNS v5.3.4 macOS arm64 核心驗證設定載入、本地加密查詢及上游憑證不受信任時的拒絕行為。[隔離 Linux arm64 測試](#隔離-linux-上游驗證) 已通過受信任 DoT／DoH 的直連和 SOCKS5 轉發、憑證錯誤與中斷案例。另以[測試用 AdGuard Home 前端](#隔離-agh-串接驗證)確認過濾、重寫與故障行為。已在一台 Linux x86_64 主機以少量公開樣本進行回環對照。分流、封鎖和反查仍有差異，請勿直接取代現有 DNS。
 
@@ -28,8 +28,8 @@
 
 | 固定版本 | 核心邊界 | 對應上游樹與授權 |
 |---|---|---|
-| [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) | DNS 查詢必需。只由 `run` 以指定絕對路徑執行。其他離線命令不需要它。 | [b732318](https://github.com/IrineSistiana/mosdns/tree/b7323188bab1ea742538aeccb31b692bc4967d1b) · [GPLv3](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/LICENSE) |
-| [AdGuard Home v1.0.3](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3) | 選用的獨立前端。使用者自行管理，僅隔離整合測試建立臨時前端。 | [7c3f460](https://github.com/AdguardTeam/AdGuardHome/tree/7c3f460f922741e5482748d1cfa09d2bee9623f1) · [GPLv3](https://github.com/AdguardTeam/AdGuardHome/blob/7c3f460f922741e5482748d1cfa09d2bee9623f1/LICENSE.txt) |
+| [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) | DNS 查詢必需。`run` 和 `cache-check` 預設使用 `cores/mosdns`。 | [b732318](https://github.com/IrineSistiana/mosdns/tree/b7323188bab1ea742538aeccb31b692bc4967d1b) · [GPLv3](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/LICENSE) |
+| [AdGuard Home v1.0.3](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3) | 選用的獨立前端。`agh` 以指定設定獨立執行 `cores/AdGuardHome`。 | [7c3f460](https://github.com/AdguardTeam/AdGuardHome/tree/7c3f460f922741e5482748d1cfa09d2bee9623f1) · [GPLv3](https://github.com/AdguardTeam/AdGuardHome/blob/7c3f460f922741e5482748d1cfa09d2bee9623f1/LICENSE.txt) |
 
 離線核驗已獲准取得的官方封存檔，可加 `--compare` 逐位元組比對指定的既有二進位。Python 3.10+ 標準庫即可，不會執行核心。若只核驗壓縮檔，省略 `--compare` 及其參數。需在有相應工具的可信環境完成，不要求在 Rocky 安裝 Python。核對成功不代表執行中的服務使用該檔。若只有版本字串或發行版重新打包的二進位，無法據此認定與官方位元組相同。
 
@@ -38,20 +38,33 @@ python3 -B packaging/verify_cores.py mosdns linux-amd64 "$MOSDNS_ZIP" --compare 
 python3 -B packaging/verify_cores.py adguardhome linux-amd64 "$AGH_TGZ" --compare "$AGH_FILE"
 ```
 
-`run` 本身沿用外部路徑，沒有自動驗證傳入檔案的版本或摘要。更換檔案需重新核對。官方 GitHub release API 的大小與摘要可用於檔案一致性核對，不能證實發布者身分或證明二進位由指定原始碼建置。此次兩個上游 commit 及 AGH 附註標籤的 GitHub 驗證狀態均為 unsigned，未獨立核驗二進位簽章。鎖檔中的執行檔摘要僅涵蓋 ARM64。已另外比對一台 amd64 主機的 MosDNS 磁碟檔及運行中的執行檔，未變更鎖檔。
+開發版的完整 Linux x86_64 套件包含兩個未修改的官方執行檔。已發布的 0.2.0 壓縮檔仍使用原流程。解包後請保留整個目錄。程式會從實際執行檔的位置尋找 `cores/`，依編譯時內嵌的鎖檔核對平台及 SHA-256。缺少核心、目錄或檔案可由群組或其他人寫入、符號連結、無執行位或摘要不符時拒絕使用。請由可信帳號保護整個套件和上層目錄，避免檢查後檔案被替換。不要只複製 CLI。沒有透過 PATH 尋找替代程式或執行期下載。
+
+```sh
+# 從解包目錄執行。runtime 內先備妥私人政策、AGH 設定及獨立工作目錄。
+./kokorobox-dns render runtime/policy.json runtime/mosdns.json
+./kokorobox-dns run runtime/policy.json runtime/mosdns.json
+# 在另一個終端使用同一套件。若不需要 AGH，省略以下兩行。
+./kokorobox-dns agh "$PWD/runtime/AdGuardHome.yaml" "$PWD/runtime/agh" --check-config
+./kokorobox-dns agh "$PWD/runtime/AdGuardHome.yaml" "$PWD/runtime/agh"
+```
+
+`run` 只啟動 DNS 後端及自己的管理頁。`agh` 需要已存在的設定檔與工作目錄，兩者均用絕對路徑。它以 exec 交給隨包 AGH，傳入 `-c`、`-w` 和 `--no-check-update`，可加 `--check-config` 做上游配置檢查。各程序分別管理生命週期。AGH 仍依自身設定處理 DNS、Web、帳號、清單更新與資料寫入。先備份設定，檢查所有監聽位址、管理認證和埠衝突。將 AGH 上游指向 `127.0.0.1:<listen_port>`，審核 bootstrap、備援和反查以免繞行或回圈。不要與正在執行的 AGH 共用可寫目錄。沒有自動接管、安裝或啟用 AGH。
+
+停止實例後可執行 `cache-check POLICY.json CONFIG.json DIR`。它和 `run` 都保留舊式明確指定 MosDNS 絕對路徑的用法，這種覆寫必須自行核驗二進位。鎖檔的原始檔及執行檔摘要可驗證一致性，無法單獨證明發布者身分或證明官方二進位完全由該原始碼產生。
 
 ## Linux x86_64 發行準備
 
-[Actions 工作流程](../.github/workflows/release.yml) 只接受手動觸發。版本來自 Cargo，套件版本與發行標籤都使用 `0.2.0`（不加 v）。不會因推送分支或標籤發行。只有經過核對的草稿才能另行發布。
+[Actions 工作流程](../.github/workflows/release.yml) 只接受手動觸發。版本來自 Cargo，套件版本與發行標籤都使用相同的三段數字（不加 v）。不會因推送分支或標籤發行。只有經過核對的草稿才能另行發布。
 
-1. 審查並核准將完整候選提交推到預設分支 `main` 後，在該分支手動執行工作流程。`expected_commit` 必須是該次 main 的完整 40 位 SHA。預設 `test_upstreams=false`、`create_draft=false`，僅建立保留 14 天的 Actions artifact，不建立標籤或 Release。
+1. 審查並核准將完整候選提交推到預設分支 `main` 後，在該分支手動執行工作流程。`expected_commit` 必須是該次 main 的完整 40 位 SHA。預設 `test_upstreams=false`、`create_draft=false`，只編譯和測試 CLI，不產出缺少核心的發行包。勾選 `test_upstreams` 才會取得鎖定的四份上游檔案、建立完整包並在整合測試成功後保存 14 天的 Actions artifact。
 2. 僅在授權執行時，GitHub 的 Ubuntu 24.04 runner 需取得固定版本的 Actions、Rust 1.98.1 與 musl target、Cargo.lock 指定的 crates 及固定摘要的 [Rocky 8 amd64 映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/rockylinux/remote/8.md)。使用 runner 的 gcc、binutils、Python 3、Ruby、Bash、Docker 等工具，無需在部署主機安裝 Rust。未驗證遠端依賴可用性及儲存庫 Actions 權限。
 3. 測試並編譯 `x86_64-unknown-linux-musl` 基線 CPU，避免依賴建置機的動態 glibc。[封裝程式](../packaging/release.py) 以 readelf 檢查 64 位元 x86 ELF，拒絕 INTERP、NEEDED 或 GLIBC 版本依賴。封裝後在無外網、非 root、唯讀 Rocky 容器核對 OS 版本、CLI 版本及 render、check、explain，並以空工具搜尋路徑測試 `web` 的頁面及正常結束。另在 runner 用解包的單一執行檔跑 `tests/native_console.py`。容器共用 runner 核心，無法代替現場驗收。
-4. 預期檔案為 `kokorobox-dns-0.2.0-linux-x86_64-musl.tar.gz` 及 `SHA256SUMS`。從該次可信執行摘要獨立取得壓縮檔 SHA-256。包內另有執行檔等各檔摘要、BUILDINFO、授權、合成政策和說明。管理頁隨執行檔提供，附上 `cores.lock.json` 和選用的離線 `verify_cores.py`，不含獨立 Python 編輯器、外部核心或主機資料。摘要比對無法認證發布者。封裝固定檔案順序、時間戳、權限及擁有者。相同輸入在本機重封裝已核對一致，尚未證實不同環境的工具鏈、二進位或壓縮結果相同。
+4. 預期檔案為 `kokorobox-dns-<版本>-linux-x86_64-musl.tar.gz` 及 `SHA256SUMS`。從該次可信執行摘要獨立取得壓縮檔 SHA-256。包內另有執行檔等各檔摘要、BUILDINFO、授權、合成政策和說明。管理頁隨執行檔提供，附上 `cores.lock.json` 和選用的離線 `verify_cores.py`，另含 `cores/`、`licenses/`、`sources/` 和 systemd 範本。不含 Python 編輯器、主機資料或實際 AGH 設定。摘要比對無法認證發布者。封裝固定檔案順序、時間戳、權限及擁有者。相同輸入在本機重封裝已核對一致，尚未證實不同環境的工具鏈、二進位或壓縮結果相同。
 5. 如另獲建立標籤及 Release 草稿的授權，先核對既有標籤或由維護者另建標籤指向同一提交，再於 main 以同一 SHA、`test_upstreams=true` 及 `create_draft=true` 執行。缺少核心測試授權時拒絕建立草稿。獨立的寫入工作只驗證重建包和遠端標籤，執行 [gh release create](https://cli.github.com/manual/gh_release_create) 的 `--verify-tag --draft --prerelease`。不修改標籤或覆寫舊資產。公開前另行確認最終 SHA、校驗值、標籤及對應完整原始碼並人工審核。未公開草稿的存取受限。
-6. 按 [Rocky 核驗手冊](ROCKY.md) 使用獨立目錄與已核驗的現有 MosDNS v5.3.4。先核實空閒回環埠，只查詢新程序。保留原 AGH 53 和 MosDNS 2053。這輪不切換服務、不接入線上流量。真實上游、代理與正式政策需另行驗收。
+6. 按 [Rocky 核驗手冊](ROCKY.md) 使用獨立目錄與已核驗的隨包 MosDNS v5.3.4。先核實空閒回環埠，只查詢新程序。保留原 AGH 53 和 MosDNS 2053。這輪不切換服務、不接入線上流量。真實上游、代理與正式政策需另行驗收。
 
-只有另行授權勾選 `test_upstreams` 才會在 Actions 使用[整合測試腳本](../packaging/test_upstreams.sh)，取得鎖定的 Linux amd64 官方壓縮檔及固定摘要的 [Python 測試映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/python/remote/3.12-bookworm.md)。先核對大小、SHA-256 與架構，再將測試副本和解包的 CLI 送入非 root、無外網容器，執行進階政策、受信任上游與 AGH 合成案例。任何失敗會阻止後續草稿。更新版本時先以候選鎖檔跑此關卡，另重驗 ARM64，再審核升版。本輪主機回環測試未重新執行 Actions。
+只有另行授權勾選 `test_upstreams` 才會在 Actions 使用[整合測試腳本](../packaging/test_upstreams.sh)，取得鎖定的 Linux amd64 官方壓縮檔及固定摘要的 [Python 測試映像](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/python/remote/3.12-bookworm.md)。封裝前核對大小、SHA-256、架構、源碼提交與授權檔 Git blob，將同一套解包後的 CLI 與核心送入非 root、無外網容器，執行進階政策、受信任上游與 AGH 合成案例。任何失敗會阻止後續草稿。更新版本時先以候選鎖檔跑此關卡，另重驗 ARM64，再審核升版。本輪主機回環測試未重新執行 Actions。
 
 本機離線測試 `python3 -B tests/release.py -v` 使用 Python、Ruby YAML、Bash 和 sha256sum，需先有 `target/` 工作目錄。只使用合成資料，不會執行 GitHub CLI、拉取映像或啟動服務。
 
@@ -681,6 +694,8 @@ cat drafts/session.json
 
 ## 啟動自己核實的核心
 
+以下是開發建置或舊版的明確覆寫方式。完整包請參閱[獨立上游核心](#獨立上游核心)。
+
 以官方 [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) 的插件及命令介面為參照。需要含 [標準插件](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/enabled_plugins.go) 的核心。使用前自行核實來源、版本、架構及完整性。工具不搜尋 PATH、不驗證二進位簽章或版本，也不會替你取得核心。
 
 以下只適用於已準備好可信核心與自訂政策的隔離環境。請使用無特權帳號，並控制政策、核心、設定檔及其父目錄的寫入權限。
@@ -706,7 +721,7 @@ bin=./target/debug/kokorobox-dns
 | 項目 | 範本約定 |
 |---|---|
 | 執行身分 | 專用的非特權使用者及群組 `kokorobox-dns`，只用回環高埠。 |
-| 執行檔 | `/usr/local/bin/kokorobox-dns` 與自行核驗的 `/usr/local/bin/mosdns`。服務帳號不得修改程式、政策或其父目錄。 |
+| 執行檔 | 完整套件放在 `/opt/kokorobox-dns/`，保留 CLI 與 `cores/` 的相對位置。服務帳號不得修改程式、政策或其父目錄。 |
 | 管理 | `StateDirectory` 提供 `/var/lib/kokorobox-dns-%i`（0700）存放工作階段與草稿，政策目錄維持唯讀。 |
 | 版本 | 例如 `kokorobox-dns@blue.service` 使用 `/etc/kokorobox-dns/blue/` 中的 `policy.json` 和 `mosdns.json`。一個版本一個目錄。只使用可信管理者指定的簡短英數代號。 |
 | 檔案 | 兩份 JSON 需能由服務帳號讀取，可由管理者持有並授予專用群組唯讀權。TLS 檔案使用絕對路徑，私鑰需由服務帳號讀取且群組及其他人無權限，例如由服務帳號持有且模式為 0400。不要放在家目錄或臨時目錄。 |
@@ -953,4 +968,4 @@ bash tests/linux_arm64.sh /absolute/path/to/mosdns-linux-arm64.zip rust:1.85-boo
 
 網站標誌與分頁圖示沿用 KokoroBox Desktop 的 `resources/icon.png`（來源版本 `3af0a71e7c0b78ff08061579d3cdb8a5fb111e4d`，與其 `build/icon.png` 相同），以 [web/icon.png](../web/icon.png) 提供本機副本。
 
-本倉庫採用 [GPL-3.0-only](../LICENSE)。MosDNS 為使用者另行提供的 [GPLv3 外部核心](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/LICENSE)，本倉庫未綁定其二進位或複製其原始碼。可選的 AdGuard Home 同樣獨立提供。公開候選前需核對對應提交的完整原始碼、內嵌資源、建置腳本、依賴與授權聲明能隨二進位取得。鎖檔與摘要只供核對。若日後另行分發上游二進位，需另行準備其授權及對應原始碼。
+本倉庫採用 [GPL-3.0-only](../LICENSE)。發行包以獨立執行檔形式附上兩個 GPLv3 核心，保留各自的授權檔和對應提交的上游原始碼快照。發布前仍需核對完整對應原始碼、內嵌資源、建置腳本、第三方依賴與授權聲明的可取得性。若原始碼封存檔重產後摘要不同，必須重新審核，不可略過驗證。

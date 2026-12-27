@@ -10,12 +10,11 @@ import subprocess
 import tempfile
 
 from advanced import answers
-from loopback import CLI, HOST, ROOT, managed
+from loopback import CLI, HOST, ROOT, core_args, managed
 from trusted import require_isolated
 
 UNIT = ROOT / "packaging/systemd/kokorobox-dns@.service"
-BIN = "/usr/local/bin/kokorobox-dns"
-CORE = "/usr/local/bin/mosdns"
+BIN = "/opt/kokorobox-dns/kokorobox-dns"
 
 
 def read_unit():
@@ -37,7 +36,7 @@ def read_unit():
     pair = ["policy.json", "mosdns.json"]
     commands = [service[key].split() for key in ("ExecStartPre", "ExecStart", "ExecStartPost")]
     assert service["StateDirectory"] == "kokorobox-dns-%i" and service["StateDirectoryMode"] == "0700"
-    assert commands == [[BIN, "check", *pair], [BIN, "run", *pair, CORE, "--web-dir", "/var/lib/kokorobox-dns-%i"],
+    assert commands == [[BIN, "check", *pair], [BIN, "run", *pair, "--web-dir", "/var/lib/kokorobox-dns-%i"],
                         [BIN, "doctor", pair[0], "--wait", "8"]]
     return commands
 
@@ -48,7 +47,8 @@ def exercise(folder, commands, core):
     from tls_draft import api
 
     assert {name for _, name in socket.if_nameindex()} == {"lo"}
-    pre, run, post = [[{BIN: CLI, CORE: core}.get(word, word) for word in cmd] for cmd in commands]
+    pre, run, post = [[CLI, *cmd[1:]] for cmd in commands]
+    run[4:4] = core_args(core)
 
     def state_dir(work):
         return folder / ("state-" + work.name)

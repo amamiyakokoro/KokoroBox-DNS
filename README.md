@@ -20,25 +20,24 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 
 ## Get started
 
-For the Linux x86_64 package, see the [Rocky 8 verification guide](docs/ROCKY.md). MosDNS is supplied separately.
+The next [Linux x86_64 package](docs/ROCKY.md) includes [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) and [AdGuard Home v1.0.3](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3). Verify the archive and keep `cores/` beside `kokorobox-dns`. No separate core installation or runtime download is needed. The published 0.2.0 archive predates this change.
 
-Build from source with Rust 1.85 or later. You can check the [example policy](examples/policy.json) and inspect a query route offline.
-
-```sh
-cargo build --locked
-bin=./target/debug/kokorobox-dns
-"$bin" check examples/policy.json
-"$bin" explain examples/policy.json www.example.org A
-```
-
-The examples use reserved addresses. Before starting DNS, create a private `runtime/policy.json` with trusted upstream IPs, matching TLS identities and your chosen proxy settings. Version 0.2.0 supports [IP-based DoH and opt-in LAN SOCKS5](docs/guide.zh-Hant.md#開發版的-ip-doh-與區網代理), two parallel TLS endpoints per route and [first-match rules](docs/guide.zh-Hant.md#開發版的優先規則) with [timed fallback](docs/guide.zh-Hant.md#計時回退). Supply a verified [MosDNS v5.3.4](https://github.com/IrineSistiana/mosdns/releases/tag/v5.3.4) executable separately.
+Use a private policy with trusted upstream IPs and matching TLS identities. The examples use reserved addresses.
 
 ```sh
+bin=./kokorobox-dns
 "$bin" render runtime/policy.json runtime/mosdns.json
-"$bin" run runtime/policy.json runtime/mosdns.json /absolute/path/to/mosdns
+"$bin" run runtime/policy.json runtime/mosdns.json
 ```
 
-`run` checks the configuration, supervises MosDNS and serves the built-in web console. It leaves system DNS settings unchanged. TLS protects the connection to the resolver. The resolver can still return incorrect answers.
+`run` verifies the bundled MosDNS, supervises it and serves the built-in console. System DNS stays unchanged. TLS protects the connection to the resolver. The resolver can still return incorrect answers.
+
+AdGuard Home is an optional, separate front end. Point its upstream at the policy's loopback listener and review its own listeners and access controls. Start it separately with an existing configuration and private work directory.
+
+```sh
+"$bin" agh "$PWD/runtime/AdGuardHome.yaml" "$PWD/runtime/agh" --check-config
+"$bin" agh "$PWD/runtime/AdGuardHome.yaml" "$PWD/runtime/agh"
+```
 
 Use `"$bin" doctor runtime/policy.json --wait 8` to check local readiness from another terminal. An optional [systemd template](packaging/systemd/kokorobox-dns@.service) is available for review.
 
@@ -48,7 +47,7 @@ Use `"$bin" doctor runtime/policy.json --wait 8` to check local readiness from a
 
 ```sh
 # Preview the same UI without starting DNS
-"$bin" web examples/policy.json --web-dir "$PWD/drafts"
+"$bin" web rocky-smoke.json --web-dir "$PWD/drafts"
 # From a second private terminal
 cat drafts/session.json
 ```
@@ -56,6 +55,14 @@ cat drafts/session.json
 The console needs no Python or separate web files. Saving creates a validated draft and leaves live DNS unchanged. See the [console guide](docs/guide.zh-Hant.md#本機-web-管理) for settings and the optional Python editor.
 
 ## Development
+
+Build with Rust 1.85+. A source build produces the CLI alone. For development, pass an absolute path to a trusted MosDNS after the configuration path or use the complete package layout.
+
+```sh
+cargo build --locked
+./target/debug/kokorobox-dns check examples/policy.json
+./target/debug/kokorobox-dns explain examples/policy.json www.example.org A
+```
 
 ```sh
 cargo test --locked --offline

@@ -40,6 +40,10 @@ def load(path=LOCK):
             require(re.fullmatch("[a-f0-9]{40}", item[field]))
         base = "https://github.com/" + repo
         require(item["source"] == base + "/tree/" + item["commit"])
+        snapshot = item["source_archive"]
+        require(snapshot["url"] == f"https://codeload.github.com/{repo}/tar.gz/{item['commit']}")
+        require(type(snapshot["size"]) is int and 0 < snapshot["size"] <= LIMIT)
+        require(re.fullmatch("[a-f0-9]{64}", snapshot["sha256"]))
         require(item["assets"].keys() == MACHINES.keys())
         for target, asset in item["assets"].items():
             filename = (f"mosdns-{target}.zip" if key == "mosdns"
@@ -47,8 +51,7 @@ def load(path=LOCK):
             require(asset["url"] == base + "/releases/download/" + item["version"] + "/" + filename)
             require(type(asset["size"]) is int and 0 < asset["size"] <= LIMIT)
             require(re.fullmatch("[a-f0-9]{64}", asset["sha256"]))
-            if "binary_sha256" in asset:
-                require(re.fullmatch("[a-f0-9]{64}", asset["binary_sha256"]))
+            require(re.fullmatch("[a-f0-9]{64}", asset["binary_sha256"]))
     return pins
 
 
@@ -80,9 +83,61 @@ def verify(key, target, path, asset):
             binary = archive.extractfile(member).read()
     require(binary[:6] == b"\x7fELF\x02\x01" and
             int.from_bytes(binary[18:20], "little") == MACHINES[target], "wrong ELF architecture")
-    if "binary_sha256" in asset:
-        require(hashlib.sha256(binary).hexdigest() == asset["binary_sha256"], "binary digest mismatch")
+    require(hashlib.sha256(binary).hexdigest() == asset["binary_sha256"], "binary digest mismatch")
     return binary
+
+
+def inputs(key, item):
+    """The exact input pair used by both the offline packager and opt-in CI."""
+    asset = item["assets"]["linux-amd64"]
+    return ((item["version"] + "-" + asset["url"].split("/")[-1], asset),
+            (key + "-" + item["commit"] + ".tar.gz", item["source_archive"]))
+
+
+def source_license(item, data):
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as source:
+        require(source.pax_headers.get("comment") == item["commit"], "source revision mismatch")
+        root = item["repository"].split("/")[1] + "-" + item["commit"]
+        member = source.getmember(root + "/" + item["license_file"])
+        require(member.isfile() and 0 < member.size <= 1024 * 1024, "missing upstream license")
+        raw = source.extractfile(member).read()
+        blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+        require(blob == item["license_blob"], "upstream license mismatch")
+        return raw
+
+
+BINARIES = {"mosdns": "cores/mosdns", "adguardhome": "cores/AdGuardHome"}
+
+
+def members(key):
+    return BINARIES[key], "sources/" + key + ".tar.gz", "licenses/" + key + ".txt"
+
+
+def payload(cache):
+    pins = load()
+    files = {}
+    for key, item in pins.items():
+        binary, source, license_name = members(key)
+        (archive, asset), (name, snapshot) = inputs(key, item)
+        files[binary] = verify(key, "linux-amd64", cache / archive, asset)
+        data = read_regular(cache / name, snapshot["size"], "source size mismatch")
+        require(hashlib.sha256(data).hexdigest() == snapshot["sha256"], "source digest mismatch")
+        files[source] = data
+        files[license_name] = source_license(item, data)
+    return files
+
+
+def check_payload(files):
+    """Check extracted members against the reviewed checkout, independent of internal sums."""
+    for key, item in load().items():
+        binary, source, license_name = members(key)
+        expected = item["assets"]["linux-amd64"]["binary_sha256"]
+        require(hashlib.sha256(files[binary]).hexdigest() == expected, "bundled binary mismatch")
+        archive = item["source_archive"]
+        data = files[source]
+        require(len(data) == archive["size"] and hashlib.sha256(data).hexdigest() == archive["sha256"],
+                "bundled source mismatch")
+        require(files[license_name] == source_license(item, data), "bundled license mismatch")
 
 
 def main():

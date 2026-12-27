@@ -1,10 +1,10 @@
 # Rocky Linux 8.10 x86_64 preflight
 
-Run only after the archive, commit and separate core have been approved. The package contains the static musl CLI, build metadata, a synthetic policy, license and checksums. It excludes MosDNS, AdGuard Home, proxy software and the Python Web console. The original console is embedded in the CLI. No separate web files, Python, Cargo or Rust toolchain are required at runtime. DNS queries require a trusted MosDNS v5.3.4 executable. The test uses Bash, tar/gzip, coreutils, ss, dig and a private executable directory. Stop if a prerequisite is missing. Do not change SELinux, mounts, firewall or system settings to make this work.
+This guide targets the next full package. The published 0.2.0 archive requires an external MosDNS. For that release use its tagged guide. The new archive includes the static musl CLI with its console, MosDNS v5.3.4 and AdGuard Home v1.0.3. The two upstream programs keep separate processes. No Python, Rust or separate DNS core installation is needed at runtime. The test uses Bash, tar/gzip, coreutils, ss, dig and a private executable directory. Stop if a prerequisite is missing. Do not change SELinux, mounts, firewall or system settings to make this work.
 
 ## Verify before execution
 
-For a **new candidate** use a reviewed checkout of the exact commit on a machine with Python 3.10+ and GNU readelf. Supply the version and full commit independently of the archive. The offline check reads the package in memory, checks the eight regular files and modes, recomputes both layers of checksums, compares resources and lock hashes with the checkout, and inspects a temporary non-executable copy of the CLI. It cannot authenticate the build or prove which static libc was used. CI also checks the build target and runs the unpacked program. Never use this development checkout to validate resources from an older release.
+For a **new candidate** use a reviewed checkout of the exact commit on a machine with Python 3.10+ and GNU readelf. Supply the version and full commit independently of the archive. The offline check reads the package in memory, checks the exact regular files, modes and upstream pins, recomputes both layers of checksums, compares resources and lock hashes with the checkout, and inspects a temporary non-executable copy of the CLI. It cannot authenticate the build or prove which static libc was used. CI also checks the build target and runs the unpacked program. Never use this development checkout to validate resources from an older release.
 
 ```sh
 python3 -B packaging/release.py --verify "$ARCHIVE" --sha256 "$EXPECTED_SHA256" --version "$VERSION" --commit "$EXPECTED_COMMIT"
@@ -17,7 +17,8 @@ set -eu
 umask 077
 test "$(uname -sm)" = "Linux x86_64"
 test "$(id -u)" != 0
-name=kokorobox-dns-0.2.0-linux-x86_64-musl
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+name=kokorobox-dns-$VERSION-linux-x86_64-musl
 : "${EXPECTED_SHA256:?set the independently checked archive SHA-256}"
 : "${EXPECTED_COMMIT:?set the reviewed full commit SHA}"
 [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -26,7 +27,7 @@ printf '%s  %s\n' "$EXPECTED_SHA256" "$name.tar.gz" | sha256sum --check --strict
 tar -tzf "$name.tar.gz"
 ```
 
-Expect only the eight files below under the versioned directory. Do not proceed on errors, unexpected files or links.
+Expect only the 15 files below under the versioned directory. Do not proceed on errors, unexpected files or links.
 
 ```bash
 test ! -e "$name"
@@ -35,22 +36,22 @@ cd "$name"
 sha256sum --check --strict SHA256SUMS
 cat BUILDINFO
 grep -Fx "commit=$EXPECTED_COMMIT" BUILDINFO
-grep -Fx "tag=0.2.0" BUILDINFO
+grep -Fx "tag=$VERSION" BUILDINFO
 grep -Fx "target=x86_64-unknown-linux-musl" BUILDINFO
-test "$(./kokorobox-dns --version)" = "kokorobox-dns 0.2.0"
+test "$(./kokorobox-dns --version)" = "kokorobox-dns $VERSION"
 ```
 
-Files are `kokorobox-dns`, `BUILDINFO`, `LICENSE`, `cores.lock.json`, `verify_cores.py`, `rocky-smoke.json`, `ROCKY.md` and `SHA256SUMS`. The matching source is the reviewed commit of [KokoroBox-DNS](https://github.com/amamiyakokoro/KokoroBox-DNS).
+Files are `kokorobox-dns`, `BUILDINFO`, `LICENSE`, `cores.lock.json`, `verify_cores.py`, `rocky-smoke.json`, `ROCKY.md`, `kokorobox-dns@.service`, `SHA256SUMS`, `cores/mosdns`, `cores/AdGuardHome`, `licenses/{mosdns,adguardhome}.txt` and `sources/{mosdns,adguardhome}.tar.gz`. Only the CLI and two cores have execute bits. The matching source is the reviewed commit of [KokoroBox-DNS](https://github.com/amamiyakokoro/KokoroBox-DNS).
 
-The lock records the separately supplied MosDNS and optional AdGuard Home versions, sources and archive hashes. On a trusted verification machine with Python 3.10+, use `python3 -B verify_cores.py mosdns linux-amd64 ARCHIVE --compare EXECUTABLE` with approved local files. The verifier does not fetch or run either file. Version output alone cannot establish provenance.
+The lock records the bundled MosDNS and optional AdGuard Home versions, sources and archive hashes. On a trusted verification machine with Python 3.10+, use `python3 -B verify_cores.py mosdns linux-amd64 ARCHIVE --compare EXECUTABLE` with approved local files. The verifier does not fetch or run either file. Version output alone cannot establish provenance.
+
+The service template expects the complete tree in `/opt/kokorobox-dns/`. It starts the backend alone. To use the optional AGH front end, review an existing configuration with a separate working directory, listener ports, access controls and a loopback upstream pointing to the policy port. Run `./kokorobox-dns agh /absolute/AdGuardHome.yaml /absolute/work --check-config` before launching in the foreground without the final flag. The launcher disables version checks. Filter updates and network exposure follow AGH's own configuration. Do not reuse a live instance's configuration or data directory.
 
 ## Isolated test after separate host approval
 
-Leave the existing services on 53 and 2053 alone. Confirm the path, provenance, version and permissions of the installed core before running it. Never use the running service's configuration or working directory. Check UDP and TCP on all interfaces. Any existing binding, ambiguous result or startup error means stop. Choose other unused high ports in a fresh **copy** of the policy if necessary and adjust the test commands. A free-port check cannot reserve a port.
+Leave the existing services on 53 and 2053 alone. Keep the full tree together under trusted ownership. The CLI checks the bundled binary against its compiled-in SHA-256. Group or world writable cores and core directories are rejected. Never use the running service's configuration or working directory. Check UDP and TCP on all interfaces. Any existing binding, ambiguous result or startup error means stop. Choose other unused high ports in a fresh **copy** of the policy if necessary and adjust the test commands. A free-port check cannot reserve a port.
 
 ```bash
-: "${CORE:?set the verified absolute MosDNS v5.3.4 path}"
-[[ "$CORE" == /* && -f "$CORE" && -x "$CORE" ]] || exit 1
 ports=$(ss -H -aunt '( sport = :31553 or sport = :31554 or sport = :31555 )')
 test -z "$ports"
 mkdir -m 700 probe
@@ -58,7 +59,7 @@ cp rocky-smoke.json probe/policy.json
 cd probe
 ../kokorobox-dns render policy.json mosdns.json
 ../kokorobox-dns check policy.json mosdns.json
-../kokorobox-dns run policy.json mosdns.json "$CORE"
+../kokorobox-dns run policy.json mosdns.json
 ```
 
 Keep this process in the foreground. The CLI supervises the separate MosDNS process and serves its own console on a random 127.0.0.1 TCP port. Read `policy.web/session.json` privately for the URL and token. Never copy the token into logs or URLs. Verify the console opens, then lock it. Avoid saving changes during this probe. If it exits, do not send queries. From a second terminal in that same `probe` directory, verify the new process owns both loopback listeners at 127.0.0.1:31553 using `ss -lnutp`. The unused DoH and DoT endpoints point at loopback ports 31554 and 31555. No real upstream or proxy should be running there. Query only the cases below.
