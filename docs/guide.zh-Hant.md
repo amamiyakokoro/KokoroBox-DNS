@@ -480,6 +480,32 @@ bin=./target/debug/kokorobox-dns
 - 需轉送時，`lookup` 列出快取資格、DDNS TTL 上限、拒絕 IP 檢查及可能上游的協定和代理方式。灰名單 A／AAAA 的第二條 `local_answer_rejected` 表示本地回覆未通過接受條件才重查，本地連線失敗仍會失敗。其他灰名單類型直接使用境外路徑。
 - 不查 DNS、不讀取 TLS 檔案、不測試連線或快取，也看不到 AGH 前端。請另以 `check` 檢查策略和設定。預測結果不能當成遷移樣本中的實測 `route`。輸出省略查詢名稱、上游及代理位址，但命令列參數可能出現在 shell 歷史或程序清單。
 
+### 離線試算回覆 IP
+
+開發版可在「分流與代理 → 分流試算」填寫「首批回覆 IP」，然後按「試算」核對未儲存的策略。受管實例也可按「試算運行中策略」核對啟動版本。留白沿用原本的路徑預測。此欄只在手動試算時送到本機管理端，不加入策略、草稿或批次驗收。鎖定時會清空。
+
+CLI 在原有單筆指令後加上 `--answer-ips`，從標準輸入讀取樣本。例如以下指令只使用[範例策略](../examples/advanced.json)與文件用位址，無需啟動服務。
+
+```sh
+printf '%s\n' '192.0.2.1 192.0.2.128' |
+  ./target/debug/kokorobox-dns explain examples/advanced.json cdn.gray.example A --answer-ips
+```
+
+兩筆都在本地網段，其中一筆也符合偏好境外清單。輸出的 `answer_sample` 為 `{"count":2,"decision":"remote_backup","denied":0,"local":2,"prefer_remote":1,"require":"all"}`。數字表示命中的回答筆數。每個位置在同一份清單至多計一次，跨清單可同時命中。未參與判斷的清單省略欄位，零表示已核對但沒有命中。
+
+| `decision` | 對首批樣本的判斷 |
+|---|---|
+| `eligible` | 符合這條路徑的 IP 條件。灰名單要求全部命中本地清單，計時回退依 `require` 要求任一或全部命中。 |
+| `remote_backup` | 灰名單或計時回退的本地回答未達條件，或有位址命中 `remote_ips` 或 `deny_ips`。境外備援能否回覆仍未知。 |
+| `next_batch` | 具名群組首批回答命中拒絕清單，仍有下一批可用。 |
+| `drop` | 回答命中拒絕清單，該路徑沒有後續批次。 |
+| `unchecked` | 這條轉送路徑沒有啟用回覆 IP 檢查。 |
+| `not_forwarded` | 本機處理或阻擋，樣本不適用。 |
+
+- 限 1–32 個 IPv4（A）或 IPv6（AAAA）位址，以 ASCII 空白分隔，總長最多 2048 位元組。拒絕混合位址族、IPv4 映射 IPv6、CIDR 和空樣本。回報不含樣本 IP。CLI 查詢名稱與手動輸入的指令仍可能出現在本機歷史紀錄。
+- `status SESSION.json NAME A --answer-ips` 使用同樣的輸入，經本機管理 API 試算啟動策略。可改用 AAAA。檔案模式的 `explain` 可在最後加 `--proxy off` 或明確回環代理位址。`--proxy on` 也需要標準輸入，無法併用。
+- 僅假設快取未命中，首批回傳正向 IN／NOERROR 回覆，Answer 中的位址均與查詢類型相符。依已編譯的 IP 集合和 [MosDNS 回覆比對](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/matcher/resp_ip/resp_ip.go#L49-L64)試算。不發 DNS 查詢，不模擬空答案、負面回覆、網路錯誤、競速、計時門檻或後續上游的實際答案。結果無法證明回覆真偽、代理出口或服務健康。
+
 ### 批次驗收分流
 
 `route-check` 以一份策略離線核對多筆預期，適合在更新清單前後或準備候選與回退設定時重跑。Web 在「分流與代理 → 分流試算」貼上同一段純文字。「驗收草稿」讀取尚未儲存的表單，`run` 另可選「驗收運行中策略」使用啟動時的策略。兩者都不向 DNS 發出查詢。鎖定時清除輸入與結果。

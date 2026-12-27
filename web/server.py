@@ -287,6 +287,10 @@ class Editor:
             fields = {"revision", "settings"}
             if action == "/api/explain":
                 fields.update(("name", "qtype"))
+                if "answer_ips" in body:
+                    fields.add("answer_ips")
+                    if not isinstance(body["answer_ips"], str):
+                        raise ValueError("invalid request")
                 if not all(isinstance(body.get(k), str) and len(body[k]) <= 254 for k in ("name", "qtype")):
                     raise ValueError("invalid query")
             if action == "/api/route-check":
@@ -388,8 +392,11 @@ class Editor:
                 return json.loads(self.render("route-check", policy.absolute(), language=language,
                                               content=body["cases"].encode()))
             if action == "/api/explain":
+                sample = body.get("answer_ips")
+                flags = ["--answer-ips"] if sample is not None else []
                 return json.loads(self.render("explain", policy.absolute(), body["name"],
-                                              body["qtype"], language=language))
+                                              body["qtype"], *flags, language=language,
+                                              content=sample.encode() if sample is not None else None))
             self.render("render", policy.absolute(), config.absolute(), language=language)
             self.render("check", policy.absolute(), config.absolute(), language=language)
             plugins = json.loads(config.read_bytes())["plugins"]

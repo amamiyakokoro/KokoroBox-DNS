@@ -2,6 +2,19 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["首批回覆 IP（選填）",["First-batch answer IPs (optional)","首批响应 IP（选填）"]],
+  ["僅限 A 或 AAAA。輸入 1–32 個同類型 IP，以空白分隔。假設快取未命中且首批回覆成功，僅核對 IP 規則，不預測競速或實際出口。",["For A or AAAA, enter 1–32 matching IPs separated by whitespace. Assumes a cache miss and a positive first answer. Checks IP rules only, not timing or actual egress.","仅限 A 或 AAAA。输入 1–32 个同类型 IP，以空白分隔。假设缓存未命中且首批响应成功，仅核对 IP 规则，不预测竞速或实际出口。"]],
+  ["假設回覆 · {0} 筆 IP",["Hypothetical answer · {0} IPs","假设响应 · {0} 条 IP"]],
+  ["未轉送，樣本不適用",["No forwarding. Sample does not apply.","未转发，样本不适用"]],
+  ["此路徑未啟用回覆 IP 檢查",["No answer IP checks enabled for this route","此路径未启用响应 IP 检查"]],
+  ["符合首批 IP 條件，未驗證實際回覆",["First answer meets IP criteria. Actual response unverified.","符合首批 IP 条件，未验证实际响应"]],
+  ["本地回覆不符，改用境外備援",["Local answer rejected. Use the remote backup.","本地响应不符，改用境外备用上游"]],
+  ["首批回覆遭拒，進入下一批",["First answer rejected. Try the next batch.","首批响应被拒绝，进入下一批"]],
+  ["捨棄回覆，無後續批次",["Drop answer. No later batch.","丢弃响应，无后续批次"]],
+  ["本地清單命中 {0} / {1}",["Local list matches {0} / {1}","本地列表命中 {0} / {1}"]],
+  ["偏好境外清單命中 {0} / {1}",["Prefer-remote list matches {0} / {1}","优先境外列表命中 {0} / {1}"]],
+  ["拒絕清單命中 {0} / {1}",["Deny list matches {0} / {1}","拒绝列表命中 {0} / {1}"]],
+  ["無法判定回覆 IP 條件",["Answer IP checks unavailable","无法判断响应 IP 条件"]],
   ["無法判定上游路徑",["Upstream path unknown","无法判断上游路径"]],
   ["可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。只核對設定。",["Use cache=eligible, bypass, off or none (no forwarding). Use ddns=20s for a cap in seconds, unmatched for a nonmatching name, off or none. Configuration only.","可加 cache=eligible（可用）、bypass（跳过）、off（停用）或 none（不转发）。ddns=20s 核对秒数上限，另可用 unmatched（未命中）、off 或 none。仅核对配置。"]],
   ["快取預期 {0}，設定為 {1}",["Expected cache {0}, configured {1}","缓存预期 {0}，配置为 {1}"]],

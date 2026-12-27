@@ -480,15 +480,290 @@ fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
     Ok((query, kind))
 }
 
+pub const ANSWER_LIMIT: usize = 2048;
+pub const INVALID_ANSWER: &str = "expected 1..32 answer IPs matching A or AAAA within 2048 bytes";
+
+fn answer_ips(text: &str, kind: u16) -> Result<Vec<std::net::IpAddr>, &'static str> {
+    if text.len() > ANSWER_LIMIT || !matches!(kind, 1 | 28) {
+        return Err(INVALID_ANSWER);
+    }
+    let mut ips = Vec::new();
+    for token in text.split_ascii_whitespace() {
+        let ip: std::net::IpAddr = token.parse().map_err(|_| INVALID_ANSWER)?;
+        if ips.len() == 32 || ip.is_ipv4() != (kind == 1) || ip.to_canonical() != ip {
+            return Err(INVALID_ANSWER);
+        }
+        ips.push(ip);
+    }
+    if ips.is_empty() {
+        return Err(INVALID_ANSWER);
+    }
+    Ok(ips)
+}
+
+// One hypothetical positive IN answer from the first batch on a cache miss.
+// An eligible response can still lose a timed race. Never predict the winner.
+fn assess_answer(p: &Plugins, report: &Value, ips: &[std::net::IpAddr]) -> Option<Value> {
+    let route = report["route"].as_str()?;
+    let mut sample = json!({"count":ips.len(), "decision":"not_forwarded"});
+    match route {
+        "static" | "loopback" | "blocked" | "refused" | "nxdomain" | "empty" => {
+            return Some(sample)
+        }
+        "local" | "remote" | "group" | "gray" | "fallback" => {}
+        _ => return None,
+    }
+    let lookup = &report["lookup"];
+    let count =
+        |tag: &str| crate::networks::count_matches(p.tags.get(tag)?["ips"].as_array()?, ips);
+    // A missing referenced set must not look like a disabled filter.
+    let branch = if route == "group" {
+        format!("group_{}", lookup["group"].as_str()?)
+    } else {
+        route.to_owned()
+    };
+    let sequence = p
+        .tags
+        .get(format!("{branch}_lookup").as_str())
+        .or_else(|| p.tags.get(format!("{branch}_route").as_str()))?
+        .as_array()?;
+    let references = |steps: &[Value], rule: &str| {
+        steps.iter().any(|s| {
+            s["matches"]
+                .as_array()
+                .is_some_and(|terms| terms.iter().any(|v| v == rule))
+        })
+    };
+    let deny_enabled = references(sequence, "resp_ip $unsafe_ips");
+    if deny_enabled != lookup["deny_ip_check"].as_bool()? {
+        return None;
+    }
+    let denied = if deny_enabled {
+        let hits = count("unsafe_ips")?;
+        sample["denied"] = json!(hits);
+        hits > 0
+    } else {
+        false
+    };
+    let decision = if matches!(route, "gray" | "fallback") {
+        let strict = route == "gray"
+            || match lookup["fallback"]["primary_match"].as_str()? {
+                "all_local_ips" => true,
+                "any_local_ip" => false,
+                _ => return None,
+            };
+        let local = if route == "gray" {
+            ips.len().checked_sub(count("outside_local")?)?
+        } else {
+            let n = count("fallback_local")?;
+            if strict && n + count("outside_local")? != ips.len() {
+                return None;
+            }
+            n
+        };
+        sample["local"] = json!(local);
+        sample["require"] = json!(if strict { "all" } else { "any" });
+        let prefer_enabled = if route == "gray" {
+            references(sequence, "!resp_ip $prefer_remote")
+        } else {
+            references(
+                p.tags.get("fallback_primary")?.as_array()?,
+                "resp_ip $prefer_remote",
+            )
+        };
+        if prefer_enabled != p.tags.contains_key("prefer_remote") {
+            return None;
+        }
+        let prefer_remote = if prefer_enabled {
+            let hits = count("prefer_remote")?;
+            sample["prefer_remote"] = json!(hits);
+            hits > 0
+        } else {
+            false
+        };
+        if denied || prefer_remote || local == 0 || (strict && local != ips.len()) {
+            "remote_backup"
+        } else {
+            "eligible"
+        }
+    } else if denied {
+        if route == "group" && lookup["upstreams"].as_array()?.len() > 1 {
+            "next_batch"
+        } else {
+            "drop"
+        }
+    } else if deny_enabled {
+        "eligible"
+    } else {
+        "unchecked"
+    };
+    sample["decision"] = json!(decision);
+    Some(sample)
+}
+
 pub fn predict(policy: &Policy, query: &str, kind: &str) -> Result<Value, &'static str> {
+    predict_sample(policy, query, kind, None)
+}
+
+pub fn predict_sample(
+    policy: &Policy,
+    query: &str,
+    kind: &str,
+    sample: Option<&str>,
+) -> Result<Value, &'static str> {
     let (query, kind) = parse_query(query, kind)?;
+    let ips = sample.map(|s| answer_ips(s, kind)).transpose()?;
     let compiled = policy.compile().map_err(|_| "invalid policy, run check")?;
-    dispatch(&Plugins::load(&compiled, policy)?, &query, kind).ok_or("unsupported compiled policy")
+    let plugins = Plugins::load(&compiled, policy)?;
+    let mut report = dispatch(&plugins, &query, kind).ok_or("unsupported compiled policy")?;
+    if let Some(ips) = ips {
+        report["answer_sample"] =
+            assess_answer(&plugins, &report, &ips).ok_or("unsupported compiled policy")?;
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answer_sample_mixed_lists_and_compiled_priority() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        p["ordered_rules"] = json!([
+            "local full:keep.gray.example",
+            "gray domain:gray.example",
+            "fallback domain:trial.test"
+        ]);
+        p["records"]["redirects"] = json!(["alias.test cdn.gray.example"]);
+        let test = |p: &Value, name, kind, ips| {
+            let model = serde_json::from_value(p.clone()).unwrap();
+            let mut report = predict_sample(&model, name, kind, Some(ips)).unwrap();
+            let sample = report
+                .as_object_mut()
+                .unwrap()
+                .remove("answer_sample")
+                .unwrap();
+            assert_eq!(report, predict(&model, name, kind).unwrap());
+            assert!(!sample.to_string().contains(name));
+            sample
+        };
+        let mix = "192.0.2.1 198.51.100.1";
+        assert_eq!(
+            test(&p, "alias.test", "A", mix),
+            json!({"count":2,"require":"all","local":1,
+            "denied":0,"prefer_remote":0,"decision":"remote_backup"})
+        );
+        assert_eq!(
+            test(&p, "keep.gray.example", "A", mix),
+            json!({"count":2,"denied":0,"decision":"eligible"})
+        );
+        assert_eq!(
+            test(&p, "a.trial.test", "1", mix),
+            json!({"count":2,"require":"any","local":1,
+            "denied":0,"prefer_remote":0,"decision":"eligible"})
+        );
+        for (ips, outcome) in [
+            ("192.0.2.0 192.0.2.127", "eligible"),
+            ("192.0.2.128", "remote_backup"),
+            ("192.0.2.40", "remote_backup"),
+            ("198.51.100.1", "remote_backup"),
+        ] {
+            assert_eq!(test(&p, "a.trial.test", "A", ips)["decision"], outcome);
+        }
+        let hit = test(&p, "a.trial.test", "A", "192.0.2.40\n192.0.2.255");
+        assert_eq!(
+            hit,
+            json!({"count":2,"require":"any","local":2,"denied":1,"prefer_remote":1,"decision":"remote_backup"})
+        );
+        p["resolution"]["fallback_require_all"] = json!(true);
+        assert_eq!(
+            test(&p, "a.trial.test", "A", mix)["decision"],
+            "remote_backup"
+        );
+        let v6 = "2001:db8:0:ffff:ffff:ffff:ffff:ffff";
+        assert_eq!(test(&p, "a.trial.test", "28", v6)["decision"], "eligible");
+        assert_eq!(
+            test(&p, "a.trial.test", "AAAA", "2001:db8:1::")["decision"],
+            "remote_backup"
+        );
+        assert_eq!(
+            test(&p, "gray.example", "AAAA", "2001:db8:ffff::1")["denied"],
+            1
+        );
+        assert_eq!(
+            test(&p, "other.test", "AAAA", "2001:db8:ffff::1")["decision"],
+            "drop"
+        );
+        for name in ["localhost", "nas.home.arpa", "private.home.arpa"] {
+            assert_eq!(test(&p, name, "A", mix)["decision"], "not_forwarded");
+        }
+        p["resolution"]["suppress_upstream_aaaa"] = json!(true);
+        assert_eq!(
+            test(&p, "gray.example", "AAAA", v6)["decision"],
+            "not_forwarded"
+        );
+    }
+
+    #[test]
+    fn answer_sample_groups_distinguish_retry_drop_and_no_filter() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["default"] = json!("group:media");
+        p["upstream_groups"] =
+            json!([{"name":"media","path":"remote","upstreams":[p["local"],p["remote"]]}]);
+        let test = |p: &Value| {
+            let model = serde_json::from_value(p.clone()).unwrap();
+            predict_sample(&model, "cdn.test", "A", Some("192.0.2.1 192.0.2.2")).unwrap()
+                ["answer_sample"]
+                .clone()
+        };
+        assert_eq!(test(&p), json!({"count":2,"decision":"unchecked"}));
+        p["resolution"] = json!({"deny_ips":["192.0.2.1","192.0.2.0/31","::/0"]});
+        assert_eq!(
+            test(&p),
+            json!({"count":2,"denied":1,"decision":"next_batch"})
+        );
+        p["upstream_groups"][0]["concurrent"] = json!(2);
+        assert_eq!(test(&p), json!({"count":2,"denied":1,"decision":"drop"}));
+        p["resolution"]["deny_ips"] = json!(["0.0.0.0/0"]);
+        assert_eq!(test(&p)["denied"], 2);
+    }
+
+    #[test]
+    fn answer_sample_rejects_invalid_inputs_and_missing_evidence() {
+        let full = "192.0.2.1 ".repeat(32);
+        assert_eq!(answer_ips(&full, 1).unwrap().len(), 32);
+        assert!(answer_ips(&(full + "192.0.2.2"), 1).is_err());
+        let exact = format!("{:2048}", "2001:db8::1");
+        assert!(answer_ips(&exact, 28).is_ok());
+        assert!(answer_ips(&(exact + " "), 28).is_err());
+        for (text, kind) in [
+            ("", 1),
+            (" \t\n", 28),
+            ("192.0.2.1/32", 1),
+            ("192.0.2.1 2001:db8::2", 1),
+            ("::ffff:192.0.2.1", 28),
+            ("192.0.2.1", 28),
+            ("::1", 16),
+            ("<img>", 1),
+        ] {
+            assert_eq!(answer_ips(text, kind), Err(INVALID_ANSWER));
+        }
+        let policy: Policy =
+            serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        let config = policy.compile().unwrap();
+        let plugins = Plugins::load(&config, &policy).unwrap();
+        let report = dispatch(&plugins, "gray.example", 1).unwrap();
+        let ips = answer_ips("192.0.2.1", 1).unwrap();
+        for tag in ["outside_local", "unsafe_ips", "prefer_remote"] {
+            let bad = json!({"ips":["192.0.2.1/32",null]});
+            let mut broken = Plugins::load(&config, &policy).unwrap();
+            broken.tags.insert(tag, &bad);
+            assert!(assess_answer(&broken, &report, &ips).is_none());
+            broken.tags.remove(tag);
+            assert!(assess_answer(&broken, &report, &ips).is_none());
+        }
+    }
 
     fn example(name: &str, kind: &str) -> Value {
         let mut input: Value =

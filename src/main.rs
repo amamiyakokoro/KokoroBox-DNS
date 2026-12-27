@@ -49,7 +49,9 @@ kokorobox-dns upstream-stats < LOG_WINDOW
 kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR udp|tcp
 kokorobox-dns diagnose SESSION.json NAME
 kokorobox-dns status SESSION.json [NAME QTYPE]
+kokorobox-dns status SESSION.json NAME A|AAAA --answer-ips < IPS.txt
 kokorobox-dns explain POLICY.json NAME QTYPE
+kokorobox-dns explain POLICY.json NAME A|AAAA --answer-ips < IPS.txt
 kokorobox-dns route-check POLICY.json < CASES.txt
 kokorobox-dns import-set domain_set|ip_set|hosts [SHA256] < FILE
 kokorobox-dns source-add DIR ID TARGET [SHA256] < FILE
@@ -84,6 +86,7 @@ import-set checks a local text list from stdin and prints JSON. No policy is cha
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
+--answer-ips tests a hypothetical first answer against IP rules (1..32 whitespace-separated IPs, no DNS). Cannot share stdin with --proxy on.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
 web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web disables the console.
@@ -114,6 +117,7 @@ import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
+--answer-ips 以 1 至 32 個空白分隔的 IP 試算首批回覆，不查 DNS。無法與 --proxy on 共用標準輸入。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
 run 和 cache-check 預設使用隨附的 MosDNS。agh 獨立啟動隨附的 AdGuard Home。
@@ -143,6 +147,7 @@ import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
+--answer-ips 用 1 至 32 个空白分隔的 IP 试算首批响应，不查 DNS。无法与 --proxy on 共用标准输入。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
 run 和 cache-check 默认使用随附的 MosDNS。agh 独立启动随附的 AdGuard Home。
@@ -227,6 +232,19 @@ fn write_config(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+fn read_answer() -> Result<String, &'static str> {
+    use std::io::Read;
+    let mut text = String::new();
+    io::stdin()
+        .take(explain::ANSWER_LIMIT as u64 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| explain::INVALID_ANSWER)?;
+    if text.len() > explain::ANSWER_LIMIT {
+        return Err(explain::INVALID_ANSWER);
+    }
+    Ok(text)
+}
+
 fn read_cases() -> Result<String, &'static str> {
     use std::io::Read;
     let mut text = String::new();
@@ -249,6 +267,11 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
                     Some("check" | "cache-check" | "explain" | "render" | "run")
                 ) =>
         {
+            if value == "on"
+                && matches!(rest, [cmd, _, _, _, opt] if cmd == "explain" && opt == "--answer-ips")
+            {
+                return Err("--answer-ips and --proxy on both require stdin".into());
+            }
             (rest, Some(proxy::parse(value)?))
         }
         _ => (args, None),
@@ -366,6 +389,13 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             management::print(file, "metrics", serde_json::json!({}))?
         }
         [cmd, file] if cmd == "status" => management::print(file, "status", serde_json::json!({}))?,
+        [cmd, file, name, kind, flag] if cmd == "status" && flag == "--answer-ips" => {
+            management::print(
+                file,
+                "explain-active",
+                serde_json::json!({"name":name,"qtype":kind,"answer_ips":read_answer()?}),
+            )?
+        }
         [cmd, file, name, kind] if cmd == "status" => management::print(
             file,
             "explain-active",
@@ -429,6 +459,13 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             if report["total"] != report["passed"] {
                 return Err("route expectations failed".into());
             }
+        }
+        [cmd, policy, name, kind, flag] if cmd == "explain" && flag == "--answer-ips" => {
+            let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;
+            println!(
+                "{}",
+                explain::predict_sample(&policy, name, kind, Some(&read_answer()?))?
+            );
         }
         [cmd, policy, name, kind] if cmd == "explain" => {
             let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;

@@ -213,7 +213,7 @@ def check_overview(tab, lang, managed):
     tab.click("[data-view=overview]")
     tab.click("#go_routing")
     assert tab.js("!el('routing').hidden")
-    for key in ("search", "test_name", "route_cases", "sourceId", "rules"):
+    for key in ("search", "test_name", "answer_ips", "route_cases", "sourceId", "rules"):
         tab.fill(key, "invalid")
         tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
         assert bool(tab.text("edit_state")) == (key == "rules"), key
@@ -298,6 +298,11 @@ def check_rule_links(tab, editor):
     tab.click("#test_result button")
     assert "重新試算" in tab.text("test_result") and tab.js("el('route_test').checkVisibility()")
     assert tab.js("el('ordered_rules').value") == raw
+    delay()
+    tab.fill("answer_ips", "192.0.2.8")
+    tab.js("window.resumeRoute(); window.oldRoute")
+    assert "重新試算" in tab.text("test_result") and not tab.js("el('test_result').querySelector('button')")
+    enter("answer_ips", "")
     delay()
     tab.fill("listen_port", "24553")
     tab.js("window.resumeRoute(); window.oldRoute")
@@ -662,6 +667,55 @@ def check_series(tab, tmp, lang):
     print("PASS local-only offline series, evidence gaps, keyboard, stale reads and lock", lang)
 
 
+def check_answer_sample(tab, lang, managed):
+    def enter(key, value):
+        tab.fill(key, value)
+        tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
+
+    assert tab.js("""el('answer_ips').labels.length === 1 &&
+        el('answer_ips').getAttribute('aria-describedby') === 'answer_help' &&
+        el('test_result').getAttribute('aria-live') === 'polite' &&
+        el('active_result').getAttribute('aria-live') === 'polite'""")
+    label, backup, disabled, error = {
+        "en": ("First-batch answer IPs", "Local answer rejected", "No answer IP checks", "answer IPs"),
+        "zh-Hant": ("首批回覆 IP", "本地回覆不符", "未啟用回覆 IP", "回覆 IP"),
+        "zh-Hans": ("首批响应 IP", "本地响应不符", "未启用响应 IP", "响应 IP"),
+    }[lang]
+    assert label in tab.js("el('answer_ips').labels[0].textContent")
+    assert tab.js("""[undefined, {}, {count:2,decision:'eligible',require:'all',local:1},
+                        {count:1,decision:'eligible',require:'any',local:1,denied:1}]
+        .every(answer_sample => {
+            try { describeSample({route:'gray', answer_sample}); return false; }
+            catch(e) { return e.message === t('無法判定回覆 IP 條件'); }
+        })""")
+    tab.js("el('answer_ips').focus()")
+    assert tab.js("document.activeElement === el('answer_ips')")
+    enter("test_name","trial.test")
+    enter("test_qtype","A")
+    enter("gray_domains","trial.test")
+    enter("local_ips","192.0.2.0/24")
+    enter("remote_ips","192.0.2.128/25")
+    enter("answer_ips","192.0.2.1\n192.0.2.129")
+    tab.click("#explain")
+    tab.wait("!el('workspace').inert")
+    text = tab.text("test_result")
+    assert backup in text and "2 / 2" in text and "1 / 2" in text and "192.0.2." not in text, text
+    if managed:
+        tab.click("#explain_active")
+        tab.wait("!el('workspace').inert")
+        assert disabled in tab.text("active_result") and tab.text("test_result") == text
+    enter("answer_ips","<img src=x>")
+    assert not tab.text("test_result") and not tab.text("active_result")
+    tab.click("#explain")
+    tab.wait("!el('workspace').inert")
+    assert error in tab.text("test_result") and backup not in tab.text("test_result"), tab.text("test_result")
+    assert tab.js("el('test_result').classList.contains('bad') && !el('test_result').querySelector('img')")
+    assert tab.js("!('answer_ips' in settings()) && el('listen_port').value === '21553'")
+    for key in ("answer_ips","gray_domains","local_ips","remote_ips"):
+        enter(key,"")
+    enter("test_qtype","AAAA")
+
+
 def check_languages(tab, editor, tmp):
     # Switch only on the lock screen. Never persist a token or language.
     digest = None
@@ -739,6 +793,7 @@ def check_languages(tab, editor, tmp):
         tab.click("[data-view=routing]")
         tab.fill("listen_port", "21553")
         tab.click("#show_route_test")
+        check_answer_sample(tab, lang, hasattr(editor, "pid"))
         tab.fill("test_name", "nas.home.arpa")
         tab.fill("test_qtype", "AAAA")
         tab.click("#explain")
@@ -851,7 +906,9 @@ def check_languages(tab, editor, tmp):
         assert tab.js("!el('comparison').hidden")
         assert "remote-2-" in tab.text("member_warnings") and "secret.detail" not in tab.text("forwards")
         assert all(s in tab.text("forward_rows") for s in ("local-1-", "100%", "3.00 ms"))
+        tab.fill("answer_ips","192.0.2.8")
         check_series(tab, tmp, lang)
+        assert not tab.js("el('answer_ips').value")
         assert tab.text("version") == draft
         assert not tab.text("forward_rows") and not tab.text("forward_info") and not tab.text("member_warnings")
         assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"

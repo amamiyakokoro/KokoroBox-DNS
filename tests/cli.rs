@@ -205,6 +205,60 @@ fn import_set_uses_stdin_without_echoing_partial_invalid_data() {
 }
 
 #[test]
+fn answer_samples_use_stdin_without_echoing_or_querying() {
+    let run = |locale: &str, extra: &[&str], sample: &[u8]| {
+        let mut child = cli()
+            .args([
+                "--lang",
+                locale,
+                "explain",
+                "examples/advanced.json",
+                "secret.gray.example",
+                "A",
+                "--answer-ips",
+            ])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if !sample.is_empty() {
+            child.stdin.take().unwrap().write_all(sample).unwrap();
+        }
+        child.wait_with_output().unwrap()
+    };
+    for (lang, msg) in [
+        ("en", "answer IPs"),
+        ("zh-Hant", "回覆 IP"),
+        ("zh-Hans", "响应 IP"),
+    ] {
+        let output = run(lang, &["--proxy", "off"], b"192.0.2.1 192.0.2.128\n");
+        assert!(output.status.success() && output.stderr.is_empty());
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["answer_sample"]["decision"], "remote_backup");
+        assert_eq!(result["mode"], "offline");
+        for text in ["secret", "192.0.2.", "127.0.0.1"] {
+            assert!(!result.to_string().contains(text));
+        }
+        for invalid in [b"".as_slice(), b"\xff", b"private.test", &[b' '; 2049]] {
+            let err = run(lang, &[], invalid);
+            assert!(!err.status.success() && err.stdout.is_empty());
+            let reason = String::from_utf8(err.stderr).unwrap();
+            assert!(
+                reason.contains(msg) && !reason.contains("private.test"),
+                "{reason}"
+            );
+        }
+    }
+    let err = run("en", &["--proxy", "on"], b"");
+    assert!(
+        !err.status.success()
+            && String::from_utf8_lossy(&err.stderr).contains("both require stdin")
+    );
+}
+
+#[test]
 fn localized_help_keeps_the_same_syntax() {
     let default = cli().arg("--help").output().unwrap();
     let en = cli().args(["-h", "en"]).output().unwrap();
@@ -227,6 +281,7 @@ fn localized_help_keeps_the_same_syntax() {
             "--wait",
             "kokorobox status --json",
             "transport=SET",
+            "--answer-ips",
             "cache=eligible",
             "ddns=1s..3600s",
             "localhost",

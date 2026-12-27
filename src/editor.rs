@@ -324,6 +324,21 @@ fn conflicts(v: &Value, port: u16) -> bool {
             .iter()
             .any(|k| v[k]["dial_ip"] == "127.0.0.1" && same(&v[k]["port"]))
 }
+
+fn explain_request(policy: &Policy, req: &Value, lang: Language) -> Result<Value, String> {
+    let sample = req
+        .get("answer_ips")
+        .map(|v| v.as_str().ok_or(INVALID))
+        .transpose()?;
+    crate::explain::predict_sample(
+        policy,
+        req["name"].as_str().ok_or(INVALID)?,
+        req["qtype"].as_str().ok_or(INVALID)?,
+        sample,
+    )
+    .map_err(|e| lang.message(e))
+}
+
 impl Editor {
     pub fn open(
         path: &str,
@@ -472,14 +487,13 @@ impl Editor {
             )
             .map_err(|e| lang.message(&e));
         }
-        if action == "/api/explain-active" && req.as_object().is_some_and(|obj| obj.len() == 2) {
+        let query_fields = 2 + usize::from(req.get("answer_ips").is_some());
+        if action == "/api/explain-active"
+            && req.as_object().is_some_and(|obj| obj.len() == query_fields)
+        {
             let running = self.runtime.as_ref().ok_or("run required")?;
-            return crate::explain::predict(
-                &serde_json::from_value(running.policy.clone()).map_err(|_| INVALID)?,
-                req["name"].as_str().ok_or(INVALID)?,
-                req["qtype"].as_str().ok_or(INVALID)?,
-            )
-            .map_err(|e| lang.message(e));
+            let policy = serde_json::from_value(running.policy.clone()).map_err(|_| INVALID)?;
+            return explain_request(&policy, &req, lang);
         }
         if req == json!({}) {
             if action == "/api/status" {
@@ -568,7 +582,7 @@ impl Editor {
         let fields = match action {
             "/api/preview" | "/api/save" => 2,
             "/api/route-check" => 3,
-            "/api/explain" => 4,
+            "/api/explain" => 2 + query_fields,
             _ => return Err(INVALID.into()),
         };
         if req.as_object().map(|m| m.len()) != Some(fields) {
@@ -638,12 +652,7 @@ impl Editor {
                 .map_err(|e| lang.message(&e));
         }
         if action == "/api/explain" {
-            return crate::explain::predict(
-                &model,
-                req["name"].as_str().ok_or(INVALID)?,
-                req["qtype"].as_str().ok_or(INVALID)?,
-            )
-            .map_err(|e| lang.message(e));
+            return explain_request(&model, &req, lang);
         }
         let config = model.compile().map_err(|e| {
             if e.starts_with("overlapping suffixes:") {

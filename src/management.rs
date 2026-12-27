@@ -65,6 +65,7 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
         && matches!(
             action,
             "query"
+                | "explain-active"
                 | "diagnose"
                 | "cache-next"
                 | "plan"
@@ -83,6 +84,7 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
                 "invalid DNS reply"
                     | "DNS listener unavailable or timed out"
                     | "invalid query name"
+                    | crate::explain::INVALID_ANSWER
                     | "invalid DNS query"
                     | "run required"
                     | "cache persistence required"

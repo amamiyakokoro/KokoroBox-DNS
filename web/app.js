@@ -1666,6 +1666,30 @@ el("set_apply").onclick = () => {
   note(t("已更新草稿中的來源，請檢查差異。"));
 };
 el("reset").onclick = () => { fill(); note(t("已還原至{0}。", el("version").textContent)); };
+function describeSample(result) {
+  const s = result.answer_sample;
+  const invalid = () => { throw Error(t("無法判定回覆 IP 條件")); };
+  const decisions = new Map([
+    ["not_forwarded","未轉送，樣本不適用"], ["unchecked","此路徑未啟用回覆 IP 檢查"],
+    ["eligible","符合首批 IP 條件，未驗證實際回覆"], ["remote_backup","本地回覆不符，改用境外備援"],
+    ["next_batch","首批回覆遭拒，進入下一批"], ["drop","捨棄回覆，無後續批次"]
+  ]);
+  if (!Number.isInteger(s?.count) || s.count < 1 || s.count > 32 || !decisions.has(s.decision)) invalid();
+  const primary = ["gray","fallback"].includes(result.route);
+  if ((primary && (!["any","all"].includes(s.require) || s.local === undefined)) ||
+      (result.lookup?.deny_ip_check && s.denied === undefined) ||
+      (s.decision === "eligible" && ((!primary && s.denied !== 0) || s.denied || s.prefer_remote ||
+        (primary && (s.local === 0 || (s.require === "all" && s.local !== s.count)))))) invalid();
+  const lines = [t("假設回覆 · {0} 筆 IP",s.count) + " · " + t(decisions.get(s.decision))];
+  for (const [key,label] of [["local","本地清單命中 {0} / {1}"],["prefer_remote","偏好境外清單命中 {0} / {1}"],
+                             ["denied","拒絕清單命中 {0} / {1}"]]) {
+    if (s[key] === undefined) continue;
+    if (!Number.isInteger(s[key]) || s[key] < 0 || s[key] > s.count) invalid();
+    lines.push(t(label,s[key],s.count));
+  }
+  if (result.route === "gray") lines.push(t("要求全部 IP 符合本地清單"));
+  return lines.join("\n");
+}
 function describeRoute(result) {
   const routes = {empty:"空答案", gray:"灰名單", local:"本地上游", remote:"境外上游", fallback:"計時回退",
     blocked:"已封鎖", loopback:"本機回環", static:"固定解析", static_ptr:"反向解析",
@@ -1747,7 +1771,7 @@ el("explain_active").onclick = () => explain(true);
 // alone. Check raw values too, including edits that did not fire input.
 function routeGuard(active, batch, output) {
   const session = generation, revision = data.revision;
-  const query = () => batch ? [el("route_cases").value] : [el("test_name").value, el("test_qtype").value];
+  const query = () => batch ? [el("route_cases").value] : [el("test_name").value, el("test_qtype").value, el("answer_ips").value];
   const fields = () => active ? query() : query().concat(draftValues());
   const original = fields();
   return node => {
@@ -1795,6 +1819,7 @@ async function explain(active, batch = false) {
   try {
     const action = batch ? "route-check" : "explain";
     const query = batch ? {cases:el("route_cases").value} : {name:el("test_name").value.trim(), qtype:el("test_qtype").value};
+    if (!batch && el("answer_ips").value) query.answer_ips = el("answer_ips").value;
     const result = active ? await api(action + "-active",query)
       : await api(action, {revision:data.revision, settings:settings(), ...query});
     if (!valid(pending)) return;
@@ -1807,7 +1832,10 @@ async function explain(active, batch = false) {
           (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : "") +
           (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
           (r.expected_ddns && r.expected_ddns !== r.ddns ? " · " + t("DDNS 預期 {0}，設定為 {1}",r.expected_ddns,r.ddns) : ""))].join("\n");
-    } else output.textContent = title + "\n" + describeRoute(result);
+    } else {
+      const sample = query.answer_ips ? "\n" + describeSample(result) : "";
+      output.textContent = title + "\n" + describeRoute(result) + sample;
+    }
     if (!active) routeLinks(output, result, batch, valid);
   } catch (e) {
     if (valid(pending)) {
@@ -1834,7 +1862,7 @@ el("workspace").oninput = e => {
   if (e.target.id !== "set_file" && pendingSet) discardSet();
   if (lastSet && e.target.id === lastSet.field) forgetSet();
   el("test_result").textContent = "";
-  if (["test_name", "test_qtype"].includes(e.target.id)) {
+  if (["test_name", "test_qtype", "answer_ips"].includes(e.target.id)) {
     el("active_result").textContent = "";
     return;
   }

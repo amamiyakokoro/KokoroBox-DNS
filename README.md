@@ -14,6 +14,7 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 
 - Loopback UDP and TCP with optional DNS over TLS, HTTPS and QUIC
 - [Local MosDNS text list imports](docs/guide.zh-Hant.md#匯入本機-mosdns-清單), domain and IP rules, static hosts with optional reverse records, ad blocking and per-route caching with optional [restart snapshots](docs/guide.zh-Hant.md#開發版的快取持久化)
+- [Offline answer simulation](docs/guide.zh-Hant.md#離線試算回覆-ip) for A and AAAA samples against IP filters and fallback rules (development build)
 - [Named upstream groups](docs/guide.zh-Hant.md#具名上游群組) with ordered failover and parallel queries
 - Direct DoQ and opt-in [DoH3 configuration](docs/guide.zh-Hant.md#直連-doh3-上游) (development build, handshake unverified), plus DoT and DoH with optional SOCKS5 through [KokoroBox CLI](https://github.com/amamiyakokoro/KokoroBox-CLI)
 - Local web console for offline route comparison, [live DNS queries](docs/guide.zh-Hant.md#實際-dns-查詢) and [candidate and rollback files](docs/guide.zh-Hant.md#準備候選與回退檔) without reloading DNS

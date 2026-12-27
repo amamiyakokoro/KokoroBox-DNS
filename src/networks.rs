@@ -102,6 +102,27 @@ fn collect(out: &mut Vec<String>, width: u32, mut ranges: Vec<Range>, complement
     }
 }
 
+/// Count answer entries in a compiled ip_set. Parse each prefix once and
+/// retain entry positions so overlapping prefixes cannot double count.
+pub fn count_matches(blocks: &[serde_json::Value], ips: &[IpAddr]) -> Option<usize> {
+    if blocks.is_empty() {
+        return None;
+    }
+    let mut matched = vec![false; ips.len()];
+    for block in blocks {
+        let (width, (start, end)) = parse(block.as_str()?).ok()?;
+        for (hit, ip) in matched.iter_mut().zip(ips) {
+            let value = match ip {
+                IpAddr::V4(v) if width == 32 => u128::from(u32::from(*v)),
+                IpAddr::V6(v) if width == 128 => u128::from(*v),
+                _ => continue,
+            };
+            *hit |= (start..=end).contains(&value);
+        }
+    }
+    Some(matched.into_iter().filter(|hit| *hit).count())
+}
+
 /// Canonical IPv4 then IPv6 CIDRs for the union, or for all addresses outside it.
 pub fn cidrs(input: &[String], complement: bool) -> Result<Vec<String>, String> {
     let (mut v4, mut v6) = (Vec::new(), Vec::new());

@@ -272,6 +272,48 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("status")["active"]["listen_port"],15353)
             self.assertTrue(f.api("status")["pending"])
 
+    def test_answer_samples_draft_active_and_python_editor(self):
+        f = self.f
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        original = f.source.read_bytes(), f.config.read_bytes()
+        settings = dict(ordered_rules=["gray full:private.test"],
+                        resolution=dict(local_ips=["192.0.2.0/24"], remote_ips=["192.0.2.128/25"],
+                                        deny_ips=["192.0.2.12"]))
+        q = dict(name="private.test", qtype="A", answer_ips="192.0.2.12 192.0.2.128")
+        draft = dict(settings=settings, revision=0, **q)
+        with f.running():
+            result = f.api("explain", draft)
+            self.assertEqual(result, reference.request("/api/explain", draft))
+            self.assertEqual(result["answer_sample"], dict(count=2, decision="remote_backup",
+                             local=2, require="all", prefer_remote=1, denied=1))
+            self.assertNotIn("private.test", json.dumps(result))
+            self.assertNotIn("192.0.2.", json.dumps(result))
+            active = f.api("explain-active", q)
+            self.assertEqual(active["answer_sample"], dict(count=2, decision="unchecked"))
+            cmd = [f.cli,"status",f.session,q["name"],q["qtype"],"--answer-ips"]
+            self.assertEqual(json.loads(subprocess.check_output(cmd, input=q["answer_ips"].encode())),active)
+            err = subprocess.run(cmd, input=b"2001:db8::1", capture_output=True, timeout=5)
+            self.assertNotEqual(err.returncode,0)
+            self.assertIn(b"answer IPs",err.stderr)
+            self.assertNotIn(b"2001:",err.stderr)
+            for invalid in [None,False,{},[],1,""," ","<img>", "192.0.2.0/24","192.0.2.1 "*33," "*2049]:
+                body = dict(draft,answer_ips=invalid)
+                self.assertEqual(f.request("/api/explain",body)[0],400)
+                self.assertEqual(f.request("/api/explain-active",dict(q,answer_ips=invalid))[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/explain",body)
+            for path,body in [("explain",draft),("explain-active",q)]:
+                self.assertEqual(f.request("/api/"+path,dict(body,port=53))[0],400)
+            for path in ["/api/preview","/api/save"]:
+                extra = dict(revision=0,settings=settings,answer_ips=q["answer_ips"])
+                self.assertEqual(f.request(path,extra)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request(path,extra)
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            self.assertFalse(list(reference.workspace.iterdir()))
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_managed_status_and_active_prediction(self):
         from hashlib import sha256
         f = self.f
