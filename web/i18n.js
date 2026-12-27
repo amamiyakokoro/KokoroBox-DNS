@@ -2,6 +2,21 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["管理金鑰",["Management key","管理密钥"]],
+  ["外觀",["Appearance","外观"]],
+  ["跟隨系統",["System theme","跟随系统"]],
+  ["淺色",["Light","浅色"]],
+  ["深色",["Dark","深色"]],
+  ["關閉導覽",["Close navigation","关闭导航"]],
+  ["切換導覽",["Toggle navigation","切换导航"]],
+  ["DNS 管理",["DNS management","DNS 管理"]],
+  ["規則與例外",["Rules and exceptions","规则与例外"]],
+  ["上游、群組與分流",["Upstreams and groups","上游、分组与分流"]],
+  ["Hosts、PTR 與轉址",["Hosts, PTR and redirects","Hosts、PTR 与重定向"]],
+  ["IP、TTL 與快取",["IP, TTL and caching","IP、TTL 与缓存"]],
+  ["系統",["System","系统"]],
+  ["核心、診斷與草稿",["Core, diagnostics and drafts","核心、诊断与草稿"]],
+  ["日誌與上游統計",["Logs and upstreams","日志与上游统计"]],
   ["核對啟動與已儲存政策",["Check startup and saved policies","核对启动与已保存策略"]],
   ["啟動政策符合 {0} 處，已儲存草稿符合 {1} 處。只核對內容，不代表來源歸屬。",["Matches in startup policy: {0}. Matches in saved draft: {1}. This compares content only, not provenance.","启动策略匹配 {0} 处，已保存草稿匹配 {1} 处。只核对内容，不代表来源归属。"]],
   ["{0}（第 {1} 筆）",["{0} (entry {1})","{0}（第 {1} 条）"]],
@@ -380,6 +395,13 @@ function t(key, ...args) {
   return text.replace(/\{(\d+)\}/g, (match, i) => args[i] ?? match);
 }
 
+function labelAppearance() {
+  for (const mode of ["system", "light", "dark"]) {
+    const button = document.getElementById("theme_" + mode);
+    button.title = button.getAttribute("aria-label");
+  }
+}
+
 function setupLanguage() {
   const labels = [];
   const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
@@ -399,10 +421,12 @@ function setupLanguage() {
     document.documentElement.lang = language.value;
     document.getElementById("error").textContent = "";
     for (const update of labels) update();
+    labelAppearance();
     // Locking replaces these two original text nodes.
     document.getElementById("endpoint").textContent = t("本機管理");
     document.getElementById("version").textContent = t("政策草稿");
   };
   language.value = "zh-Hant";
+  labelAppearance();
 }
 setupLanguage();

@@ -11,7 +11,7 @@ const html = await (await fetch(origin + "/")).text();
 const translations = await (await fetch(origin + "/i18n.js")).text();
 const script = await (await fetch(origin + "/app.js")).text();
 const element = () => ({
-  value: "", children: [], dataset: {}, classList: {toggle() {}},
+  value: "", children: [], dataset: {}, focus() {}, getAttribute(key) { return this[key]; }, classList: {toggle() {}},
   append(node) { this.children.push(node); },
   replaceChildren() { this.children = []; },
   setAttribute(key, value) { this[key] = value; }
@@ -31,7 +31,7 @@ const current = async () => {
   return (await response.json()).settings;
 };
 const document = {
-  documentElement: {}, createTreeWalker: () => ({nextNode: () => false}),
+  documentElement: {dataset:{}}, createTreeWalker: () => ({nextNode: () => false}),
   getElementById:get, createElement:element,
   querySelectorAll(selector) {
     if (selector === "[placeholder],[aria-label]") return [];
@@ -49,7 +49,7 @@ const document = {
 };
 const context = {
   document, NodeFilter:{SHOW_TEXT:4}, TextDecoder, crypto:webcrypto,
-  window: {addEventListener(name, handler) { this[name] = handler; }},
+  window: {matchMedia: () => ({matches:false,addEventListener() {}}), addEventListener(name, handler) { this[name] = handler; }},
   fetch(path, opts) {
     assert.match(path, /^\/api\/[a-z]+$/);
     opts.headers.Origin = origin;

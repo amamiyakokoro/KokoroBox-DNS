@@ -140,12 +140,31 @@ def login(tab, editor):
 
 
 def check_layout(tab):
+    tab.call("Emulation.setDeviceMetricsOverride", width=1100, height=800, deviceScaleFactor=1, mobile=False)
+    tab.click("#toggle_nav")
+    assert tab.js("document.getElementById('rail').offsetWidth === 70")
+    tab.click("#toggle_nav")
+    assert tab.js("document.getElementById('rail').offsetWidth === 250")
+    for mode in ("dark", "light", "system"):
+        tab.click("#theme_" + mode)
+        assert tab.js("document.documentElement.dataset.theme") == mode
+        assert tab.js("document.querySelectorAll('#appearance button[aria-pressed=true]').length === 1")
+    print("PASS desktop rail and three appearance modes")
     assert tab.js("document.querySelector('.app-icon').naturalWidth === 512")
     for width in (360, 1100):
         tab.call("Emulation.setDeviceMetricsOverride", width=width, height=800,
                  deviceScaleFactor=1, mobile=False)
         for view in ("routing", "records", "resolution", "history", "filters"):
+            if width == 360:
+                tab.wait("document.getElementById('rail').inert")
+                tab.click("#toggle_nav")
+                assert tab.js("document.getElementById('stage').inert")
+                tab.click("#close_nav")
+                assert tab.js("!document.getElementById('stage').inert")
+                tab.click("#toggle_nav")
             tab.click(f"[data-view={view}]")
+            assert tab.js("!document.getElementById('stage').inert")
+            assert tab.text("page_title")
             assert tab.js(f"!document.getElementById('{view}').hidden")
             overflow = tab.js("document.documentElement.scrollWidth - innerWidth")
             assert overflow == 0, (view, width, overflow)

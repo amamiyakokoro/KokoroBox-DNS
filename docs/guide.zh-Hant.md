@@ -653,6 +653,8 @@ python3 -B tests/query_metrics.py -v
 
 ## 本機 Web 管理
 
+開發版沿用 Desktop 圖示與側欄設計。解鎖前可選語言，外觀可在跟隨系統、淺色與深色間切換。寬螢幕以標題旁的按鈕收合側欄，窄螢幕以同一按鈕開啟導覽，點選頁面、遮罩或按 Escape 關閉。切換頁面及外觀保留表單，鎖定則清除這次工作階段的資料。偏好僅保留在當前頁面。
+
 日常 `run` 自動提供 KokoroBox DNS 自己的管理頁。Rust 直接內嵌 [HTML](../web/index.html)、[樣式](../web/style.css)、[操作](../web/app.js)、[翻譯](../web/i18n.js) 和[圖示](../web/icon.png)，不需 Python、額外的 Web 檔案或 AGH。AGH 仍是選用的獨立 DNS 過濾前端，不會由此啟動或管理。
 
 如只需編輯器，可從可信目錄執行以下命令，不會啟動 DNS。請用私有終端讀取 `session.json` 的 `url` 和 `token`，複製金鑰到解鎖頁。勿分享輸出。

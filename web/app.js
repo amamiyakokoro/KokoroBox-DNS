@@ -315,6 +315,7 @@ async function loadStatus() {
     const state = await api("status");
     if (session !== generation || id !== statusSequence) return;
     const active = state.active;
+    el("core_dot").classList.toggle("online", !!active);
     el("archive_check").hidden = !active;
     el("live_panel").hidden = el("explain_active").hidden = el("verify_active").hidden = !active;
     el("change_panel").hidden = !active;
@@ -431,8 +432,7 @@ el("login").onsubmit = async e => {
     fill();
     await loadStatus();
     if (session !== generation) return;
-    el("login").hidden = true;
-    el("workspace").hidden = el("logout").hidden = false;
+    workspaceVisible(true);
   } catch {
     if (session !== generation) return;
     token = "";
@@ -447,8 +447,7 @@ function lock() {
   forgetImport();
   data = undefined;
   recent = [];
-  el("workspace").hidden = el("logout").hidden = true;
-  el("login").hidden = false;
+  workspaceVisible(false);
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
   el("archive_check").hidden = true;
@@ -479,17 +478,65 @@ function lock() {
                     "top", "test_result", "active_result", "batch_result", "batch_active", "process_status", "cache_state", "live_result", "notice", "hashes", "before", "after"]) el(id).textContent = "";
   el("endpoint").textContent = t("本機管理");
   el("version").textContent = t("政策草稿");
-  document.querySelectorAll("nav button")[0].onclick();
+  el("core_dot").classList.toggle("online", false);
 }
 el("logout").onclick = lock;
 window.addEventListener("pagehide", lock);
-document.querySelectorAll("nav button").forEach(button => {
-  button.onclick = () => {
-    document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
-    if (button.dataset.view === "runtime") loadStatus();
-    document.querySelectorAll("section").forEach(s => { s.hidden = s.id !== button.dataset.view; });
-  };
+// Theme and layout live only in this tab. Navigation never rebuilds form fields.
+const shell = el("shell"), narrow = window.matchMedia("(max-width: 760px)");
+const tabs = document.querySelectorAll("nav button");
+let compact = false;
+function drawer(open) {
+  const mobile = narrow.matches;
+  const shown = mobile && open;
+  shell.classList.toggle("compact", compact && !mobile);
+  shell.classList.toggle("menu", shown);
+  el("rail").inert = mobile && !shown;
+  el("stage").inert = shown;
+  el("scrim").hidden = !shown;
+  el("toggle_nav").setAttribute("aria-expanded", String(mobile ? shown : !compact));
+  if (shown) el("close_nav").focus();
+}
+function dismiss() {
+  drawer(false);
+  el("toggle_nav").focus();
+}
+el("toggle_nav").onclick = () => {
+  if (!narrow.matches) compact = !compact;
+  drawer(narrow.matches);
+};
+el("close_nav").onclick = el("scrim").onclick = dismiss;
+narrow.addEventListener("change", () => drawer(false));
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !el("scrim").hidden) dismiss();
 });
+const themes = ["system", "light", "dark"];
+for (const mode of themes) {
+  const option = el("theme_" + mode);
+  option.onclick = () => {
+    document.documentElement.dataset.theme = mode;
+    for (const value of themes) el("theme_" + value).setAttribute("aria-pressed", String(value === mode));
+  };
+}
+function openView(button, refresh = true) {
+  const view = button.dataset.view;
+  for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab === button));
+  for (const page of document.querySelectorAll("section")) page.hidden = page.id !== view;
+  el("page_title").textContent = button.getAttribute("aria-label");
+  el("pages").scrollTop = 0;
+  drawer(false);
+  if (!shell.hidden) el("page_title").focus();
+  if (refresh && view === "runtime") loadStatus();
+}
+for (const tab of tabs) tab.onclick = () => openView(tab);
+function workspaceVisible(show) {
+  shell.hidden = el("workspace").hidden = el("logout").hidden = !show;
+  el("login").hidden = show;
+  el(show ? "rail_options" : "login_options").append(el("appearance"));
+  for (const tab of tabs) tab.title = tab.getAttribute("aria-label");
+  openView(tabs[0], false);
+  if (!show) el("secret").focus();
+}
 el("proxy").onchange = () => {
   el("lanProxy").disabled = el("address").disabled = !el("proxy").checked;
   if (!el("proxy").checked) el("lanProxy").checked = false;
