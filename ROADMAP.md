@@ -1,6 +1,6 @@
 # KokoroBox DNS 開發路線圖
 
-以兩台 Linux 主機的分流、廣告過濾及管理需求為基準。以下狀態針對本倉庫原始碼及隔離測試，沒有接管實機。可重現命令見 [使用指南](docs/guide.zh-Hant.md#測試)。
+以兩台 Linux 主機的分流、廣告過濾及管理需求為基準。以下區分已發行版本、開發中的功能與隔離驗證。可重現命令見 [使用指南](docs/guide.zh-Hant.md#測試)。
 
 | 階段 | 已實作與證據 | 下一個完成條件 |
 |---|---|---|
@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [上游連線設定](docs/guide.zh-Hant.md#上游連線設定)（0.4.0 之後的開發版）可逐端點設定閒置秒數與 DoT 查詢管線。 | CLI、雙 Web 編輯器與試算已涵蓋主、並行及備援成員。一般 DoT 的自訂閒置值會被拒絕。[測試端](tests/fixture_controls.py) 已在回環驗證兩筆 DoT 查詢亂序回覆。待用 [Linux 隔離測試](tests/trusted.py) 的 `--pipeline-only` 驗證真實 MosDNS 的管線、連線重用與閒置關閉。 |
 | P1 | [具名上游群組](docs/guide.zh-Hant.md#具名上游群組) 已可按規則或預設選組、分批並行及按需備援，保留原雙組策略。 | [隔離測試](tests/trusted.py) 已驗證多批故障、負面回答、快取、DDNS 和 SOCKS5。[上游轉送統計](docs/guide.zh-Hant.md#上游轉送統計) 可選擇記錄單節點或整批成功率、平均耗時、P95 和故障。Rocky 私有回環驗證兩種加密傳輸、快取、代理故障及並行批次。並行成員的轉送警告獨立計數。在 Rocky 雙 DoH 先停一個再停兩個測試端點，確認單端故障時批次仍成功。仍缺並行成員個別的成功率和延遲、實際網路驗收。 |
 | P1 | [本機 domain_set／ip_set 匯入](docs/guide.zh-Hant.md#匯入本機-mosdns-清單) 已支援 CLI、Web、原始檔 SHA-256、行號回報、草稿預覽及指定群組。 | 已用合成清單驗證 19,920 筆網域（含 147 條正規式和 1,260 筆標記）與 92,349 個 IP 網段的本機匯入和預覽，Rocky 用小型合成清單驗證查詢。Web 可對照兩份原檔更新唯一匹配的清單區段，保留前後規則，支援單步復原與反向更新。仍須重驗現場檔案及各來源的更新復原。 |
 | P1 | 服務運行狀態與調整 | [運行狀態](docs/guide.zh-Hant.md#運行狀態與啟動策略) 已區分啟動策略、已儲存及未儲存草稿，CLI 和 Web 可用啟動策略試算，另提供[實際 DNS 查詢](docs/guide.zh-Hant.md#實際-dns-查詢)核對回覆、TTL 及耗時。[快取分支統計](docs/guide.zh-Hant.md#觀察快取命中) 可選擇記錄命中、未命中和 DDNS 略過，支援 Web、CLI 與離線統計。[重啟快取](docs/guide.zh-Hant.md#開發版的快取持久化) 可指定本次冷啟動或取消下次存檔。[即時清除](docs/guide.zh-Hant.md#即時清除快取的限制) 受限於 v5.3.4 共用且未驗證身分的核心 API，維持停用。已支援[跨工作階段復原草稿](docs/guide.zh-Hant.md#跨工作階段復原草稿)，先重驗舊配對和比較，確認後另存新草稿。已支援[另存候選與回退檔](docs/guide.zh-Hant.md#準備候選與回退檔)、[重讀驗證和雙版本試算](docs/guide.zh-Hant.md#核對變更目錄)。`check-change --routes` 可同時驗收回退與候選的共同預期和計畫內分流變更，任一側不符即失敗。[隔離演練](tests/tls_draft.py) 依序啟動候選和回退版本，尚未提供線上套用與回退。Web 已可編輯[本地加密入口](docs/guide.zh-Hant.md#本地客戶端的加密入口)的草稿埠，保留預先配置的憑證。TLS 憑證和快取持久化目錄仍需由主機管理。 |
@@ -35,7 +36,7 @@
 
 [原生管理頁測試](tests/native_console.py) 與[共用 HTTP 測試](tests/web.py) 核對 UI 資源、預覽、摘要、跨後端讀寫、埠衝突及權限。Chrome 159 已對兩種後端驗證匯入、鎖定、返回、跨站拒絕與 CSP。Rust 使用本身的策略編譯器，舊版可用 `--bin` 另選工具。保留 [Python 入口](web/server.py)，待跨版本流程與 Linux 實際運行確認後再評估移除。
 
-0.3.0 加入[完整 Linux x86_64 封裝](packaging/release.py)。`run`、`cache-check` 預設解析隨包 MosDNS，`agh` 可用獨立設定啟動隨包前端。0.2.0 原發行包不變。已用官方 amd64 快取及兩份固定提交的原始碼離線驗證封裝。待驗收完整 musl 包的 Linux 啟停、AGH 串接、服務託管及升級回退，未自動遷移現有服務。
+0.3.0 加入[完整 Linux x86_64 封裝](packaging/release.py)。`run`、`cache-check` 預設解析隨包 MosDNS，`agh` 可用獨立設定啟動隨包前端。0.2.0 原發行包不變。已用官方 amd64 快取及兩份固定提交的原始碼離線驗證封裝。[0.4.0 建置](https://github.com/amamiyakokoro/KokoroBox-DNS/actions/runs/52102065756) 已通過 Rocky 8.10 容器啟動、雙核心串接及隔離回退測試。長期穩定性與重新開機仍須另驗。
 
 [獨立上游核心](docs/guide.zh-Hant.md#獨立上游核心) 共用[版本鎖檔](packaging/cores.lock.json)。[離線測試](tests/cores.py) 檢查格式、來源限制、平台、大小、摘要與現有檔案比對。已重新核驗兩份 ARM64 快取及 Linux x86_64 執行中的 MosDNS v5.3.4。現場 AGH 未按鎖檔核驗。
 
@@ -43,7 +44,7 @@ Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成策略](pack
 
 **下階段以先替代後端、保留 AGH 為目標**。參考 [Rocky 遷移條件](docs/ROCKY.md#migration-gates)。以下項目均須在正式切換前評估。
 
-本輪 [Rocky 回環驗證](docs/ROCKY.md#development-rehearsal) 已涵蓋 19,920 筆名稱表達式、TYPE65、92,349 個 IP 網段與 87 個反查後綴。1,260 條帶標記的名稱及 147 條正規式均保留，檔案與內嵌的隔離樣本相符。後端公開樣本 UDP、TCP 各 10 組的回覆碼與記錄集合相符，TTL 有差異。兩個本地上游的白名單樣本可得到不同的 A 記錄。無外網測試另通過常備回退及獨立 AGH 前端 A → B → A。尚未切換正式服務。
+早期 [Rocky 回環驗證](docs/ROCKY.md#development-rehearsal) 已涵蓋 19,920 筆名稱表達式、TYPE65、92,349 個 IP 網段與 87 個反查後綴。1,260 條帶標記的名稱及 147 條正規式均保留，檔案與內嵌的隔離樣本相符。後端公開樣本 UDP、TCP 各 10 組的回覆碼與記錄集合相符，TTL 有差異。兩個本地上游的白名單樣本可得到不同的 A 記錄。無外網測試另通過常備回退及獨立 AGH 前端 A → B → A。該輪僅進行平行測試。
 
 **後端驗收進度**　[2053 觀察工具](tools/port_observer.py) 在 180 秒、61 次取樣中只看到回環 UDP，尚無法排除低頻客戶端。[公開代理驗證](docs/ROCKY.md#public-proxy-checks) 有兩組有效的 Cloudflare DNS 與同代理 HTTPS 出口比對，均一致，另一次 DNS 未取得有效出口。兩個端點單獨測試各有一次 SERVFAIL，雙端本輪均成功。另一次短間隔及閒置後複測 36 次均通過，不能據此排除偶發故障。
 
@@ -51,7 +52,7 @@ Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成策略](pack
 
 - P0 [優先規則試算](docs/guide.zh-Hant.md#離線解釋查詢策略) 已列出優先命中、後續符合條件的規則及僅去掉 `:@` 才會符合的字面項目，保留原標記。CLI 和 Web [批次驗收分流](docs/guide.zh-Hant.md#批次驗收分流) 可用同一組樣本核對路徑、具名群組與優先規則位置，支援草稿與啟動策略。仍需依授權樣本複核清單來源的標記意圖、正規式邊界與分流例外。延長不同時段的客戶端觀察、上游及快取壽命驗證。
 - P0 [計時回退](docs/guide.zh-Hant.md#計時回退) 已支援逐條指定 gray／fallback、調整門檻、按需啟動備援及全部 IP 比對。每個 DoH 端點可指定路徑。Web 與離線解釋已同步。[隔離測試](tests/trusted.py) 在 Rocky x86_64 GNU 開發版和 MosDNS v5.3.4 觀察兩組 DoH 與 SOCKS5，驗證 250 ms 按需回退、快速命中不查境外、混合 A／AAAA 及中斷。正式策略仍須確認雙路查詢的隱私與混合 IP 接受條件。補驗另一個端點的最終出口、長時穩定性、尖峰延遲及恢復，核對非回環客戶端與正式 AGH 快取、前端封鎖和反查。
-- P0 [負面回答與故障試算](docs/guide.zh-Hant.md#負面回答與故障試算) 已支援 CLI、雙 Web 編輯器及啟動策略。0.4.0 開發版依 MosDNS v5.3.4 逐成員混合試算 IP、NXDOMAIN、NODATA、SERVFAIL、REFUSED 與逾時，區分缺測、條件式觸發及不可抵達的備援。[合成對照](tests/native_console.py) 枚舉 258 組並行輸入及 1,374 種完成順序。未模擬整體截止或實際競速，正式回覆與出口仍待驗收。
+- P0 [負面回答與故障試算](docs/guide.zh-Hant.md#負面回答與故障試算) 已支援 CLI、雙 Web 編輯器及啟動策略。0.4.0 依 MosDNS v5.3.4 逐成員混合試算 IP、NXDOMAIN、NODATA、SERVFAIL、REFUSED 與逾時，區分缺測、條件式觸發及不可抵達的備援。[合成對照](tests/native_console.py) 枚舉 258 組並行輸入及 1,374 種完成順序。未模擬整體截止或實際競速，正式回覆與出口仍待驗收。
 - P0 [離線試算回覆 IP](docs/guide.zh-Hant.md#離線試算回覆-ip) 已支援 CLI、兩套 Web 編輯器及受管啟動策略。以合成 A／AAAA 首批樣本核對灰名單、計時回退、拒絕清單與群組備援，涵蓋混合命中、嚴格模式、非轉送及未啟用。[測試](src/explain.rs) 只驗證編譯後規則，實際競速、出口與污染情況仍待現場驗收。
 - P0 [批次核對上游方式](docs/guide.zh-Hant.md#批次驗收分流) 支援 CLI、Web 草稿、啟動策略及變更目錄的雙版本檢查。可區分全部直連、全部 SOCKS5、混合和不轉送，缺少必要資料時拒絕。僅驗證策略可能的轉送路徑，實際出口需另測。
 - P1 開發版可逐端點選用[直連 DoH3](docs/guide.zh-Hant.md#直連-doh3-上游)。CLI、Web、單筆和批次試算區分普通 DoH 與 DoH3。[合成配置測試](src/policy_tests.rs) 涵蓋主上游、並行和後續備援，沿用 SOCKS5 的路徑拒絕 DoH3。尚待隔離驗證真實核心的 HTTP/3、錯誤憑證、UDP 故障時的連線和出口。

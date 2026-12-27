@@ -124,6 +124,104 @@ fn no_core_management_listener_for_caches() {
 }
 
 #[test]
+fn upstream_connection_options_are_explicit_and_transport_specific() {
+    let mut p = policy();
+    let original = compile(p.clone()).unwrap();
+    for key in ["local", "remote"] {
+        p[key]["enable_pipeline"] = json!(false);
+        p[key]["idle_timeout"] = Value::Null;
+    }
+    assert_eq!(compile(p.clone()).unwrap(), original);
+    for transport in ["doh", "doh3", "doq", "dot"] {
+        p["local"]["transport"] = json!(transport);
+        p["local"]["enable_pipeline"] = json!(transport == "dot");
+        for seconds in [1, 30, 3600] {
+            p["local"]["idle_timeout"] = json!(seconds);
+            let c = compile(p.clone()).unwrap();
+            let node = &plugin(&c, "local_tls")["args"]["upstreams"][0];
+            assert_eq!(node["idle_timeout"], seconds);
+            assert_eq!(node["enable_pipeline"] == true, transport == "dot");
+            assert_eq!(node["insecure_skip_verify"], false);
+            assert!(node.get("socks5").is_none());
+        }
+        for bad in [
+            json!(0),
+            json!(3601),
+            json!(65536),
+            json!(1.5),
+            json!(-1),
+            json!(true),
+            json!("5"),
+        ] {
+            p["local"]["idle_timeout"] = bad;
+            assert!(compile(p.clone()).is_err());
+        }
+        p["local"]["idle_timeout"] = json!(20);
+        p["local"]["enable_pipeline"] = json!(transport != "dot");
+        let error = compile(p.clone()).unwrap_err();
+        assert!(error.contains(if transport == "dot" {
+            "DoT idle_timeout requires enable_pipeline"
+        } else {
+            "enable_pipeline requires DoT"
+        }));
+    }
+    let mut p = policy();
+    for bad in [Value::Null, json!(1), json!("true")] {
+        p["remote"]["enable_pipeline"] = bad;
+        assert!(compile(p.clone()).is_err());
+    }
+}
+
+#[test]
+fn upstream_connection_options_follow_parallel_members_and_later_batches() {
+    let mut p = policy();
+    p["remote"]["enable_pipeline"] = json!(true);
+    p["remote"]["idle_timeout"] = json!(9);
+    p["local"]["idle_timeout"] = json!(45);
+    p["local_secondary"] = p["remote"].clone();
+    p["remote_secondary"] = p["local"].clone();
+    let c = compile(p.clone()).unwrap();
+    for (tag, first) in [("local_tls", 0), ("remote_tls", 1)] {
+        let servers = &plugin(&c, tag)["args"]["upstreams"];
+        assert_eq!(servers[first]["idle_timeout"], 45);
+        assert!(servers[first].get("enable_pipeline").is_none());
+        assert_eq!(servers[1 - first]["enable_pipeline"], true);
+        assert_eq!(servers[1 - first]["idle_timeout"], 9);
+        for server in servers.as_array().unwrap() {
+            assert_eq!(server.get("socks5").is_some(), tag == "remote_tls");
+        }
+    }
+    let mut third = p["remote"].clone();
+    third["dial_ip"] = json!("203.0.113.3");
+    third["idle_timeout"] = json!(77);
+    p["upstream_groups"] = json!([{"name":"edge","path":"remote","concurrent":2,"upstreams":[p["local"],p["remote"],third]}]);
+    p["default"] = json!("group:edge");
+    p["query_log"] = json!(true);
+    p["resolution"] = json!({"upstream_log":true});
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let r = crate::explain::predict(&model, "other.test", "AAAA").unwrap();
+    let steps = &r["lookup"]["upstreams"];
+    assert_eq!(
+        steps[0]["parallel"],
+        json!([
+            {"transport":"doh","path":"socks5","idle_timeout":45},
+            {"transport":"dot","path":"socks5","enable_pipeline":true,"idle_timeout":9}
+        ])
+    );
+    assert_eq!(steps[1]["idle_timeout"], 77);
+    assert_eq!(steps[1]["enable_pipeline"], true);
+    assert_eq!(steps[1]["path"], "socks5");
+    assert!(!r.to_string().contains("203.0.113."));
+    for slot in ["local_secondary", "remote_secondary"] {
+        let mut bad = p.clone();
+        bad[slot]["enable_pipeline"] = json!(slot == "remote_secondary");
+        assert!(compile(bad).is_err());
+    }
+    p["upstream_groups"][0]["upstreams"][2]["enable_pipeline"] = json!(false);
+    assert!(compile(p).unwrap_err().contains("upstreams[2]"));
+}
+
+#[test]
 fn doh3_is_explicit_pinned_and_reserves_udp() {
     let mut p = policy();
     let local = |p| plugin(&compile(p).unwrap(), "local_tls")["args"]["upstreams"][0].clone();

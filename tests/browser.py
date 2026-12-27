@@ -937,6 +937,38 @@ def check_languages(tab, editor, tmp):
         })""")
         hint = {"en":"direct UDP", "zh-Hans":"UDP 直连", "zh-Hant":"UDP 直連"}[lang]
         assert all(hint in tab.text(id_) for id_ in ("upstream_udp_hint", "group_udp_hint"))
+        tab.click("#show_connection")
+        pipeline, idle = {"en":("DoT query pipelining","Idle 19 s"),
+                          "zh-Hans":("DoT 查询流水线","空闲 19 秒"),
+                          "zh-Hant":("DoT 查詢管線","閒置 19 秒")}[lang]
+        assert tab.js("""['local','remote','local_secondary','remote_secondary'].every(k =>
+          ['_enable_pipeline','_idle_timeout'].every(s => {
+            const f = el(k+s);
+            return f.labels.length === 1 && f.getAttribute('aria-describedby') === 'upstream_connection_hint';
+          }))""")
+        assert pipeline in tab.text("remote_pipeline_field")
+        assert tab.js("el('local_pipeline_field').hidden && el('remote_enable_pipeline').checkVisibility()")
+        tab.js("el('remote_enable_pipeline').focus()")
+        assert tab.js("document.activeElement === el('remote_enable_pipeline')")
+        tab.fill("remote_idle_timeout","19")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert {"en":"Leave the DoT", "zh-Hans":"普通 DoT", "zh-Hant":"一般 DoT"}[lang] in tab.text("notice")
+        tab.click("#remote_enable_pipeline")
+        for bad in ("0","3601","3.5","1e3"):
+            tab.fill("remote_idle_timeout",bad)
+            tab.click("#preview")
+            tab.wait("!el('workspace').inert")
+            assert "3600" in tab.text("notice")
+        tab.fill("remote_idle_timeout","19")
+        tab.fill("test_name","dynamic.example")
+        tab.click("#show_route_test")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert all(v in tab.text("test_result") for v in (pipeline,idle,"SOCKS5")), tab.text("test_result")
+        tab.click("#remote_enable_pipeline")
+        tab.fill("remote_idle_timeout","")
+        assert tab.js("!('idle_timeout' in settings().remote) && !('enable_pipeline' in settings().remote)")
         tab.fill("local_transport", "doh3")
         tab.js("el('local_transport').dispatchEvent(new Event('change', {bubbles:true}))")
         assert not tab.js("el('local_path_field').hidden")
@@ -1920,6 +1952,9 @@ def exercise(tab, tmp):
         tab.fill("remote_secondary_dial_ip", "198.51.100.21")
         tab.fill("remote_secondary_port", "443")
         tab.fill("remote_secondary_doh_path", "/group/two")
+        tab.fill("remote_secondary_idle_timeout","48")
+        tab.click("#remote_enable_pipeline")
+        tab.fill("remote_idle_timeout","11")
         tab.click("#show_route_test")
         tab.click("[data-view=history]")
         tab.click("#show_logging")
@@ -1938,6 +1973,7 @@ def exercise(tab, tmp):
         for value in ("將記錄快取判定", "轉送統計 remote-2-", "計時回退", "第 6 行", "250 ms", "本地失敗或超過門檻", "SOCKS5", "DoH", "DoT"):
             assert value in route, route
         assert "stream.example" not in route and "group/two" not in route
+        assert all(v in route for v in ("DoT 查詢管線","閒置 11 秒","閒置 48 秒")), route
         assert native.revision == 1
         tab.click("#explain_active")
         tab.wait("!document.getElementById('workspace').inert")
@@ -1972,6 +2008,8 @@ def exercise(tab, tmp):
         tab.wait("document.getElementById('notice').textContent.includes('未套用')")
         tab.click("#logout")
         assert not tab.text("batch_active") and not tab.text("batch_result")
+        assert tab.js("""!el('remote_enable_pipeline').checked && !el('remote_idle_timeout').value &&
+            !el('remote_secondary_idle_timeout').value && !document.querySelector('[data-explicit-off]')""")
         assert not tab.js("document.getElementById('route_cases').value")
         login(tab, native)
         assert tab.js("document.getElementById('remote_server_name').value") == "new.remote.example"
@@ -1989,6 +2027,11 @@ def exercise(tab, tmp):
         assert not tab.js("document.getElementById('fallback_always_standby').checked")
         assert tab.js("document.getElementById('local_doh_path').value") == "/group/one"
         assert tab.js("document.getElementById('remote_secondary_doh_path').value") == "/group/two"
+        assert tab.js("el('remote_enable_pipeline').checked && el('remote_idle_timeout').value==='11'")
+        assert tab.js("el('remote_secondary_idle_timeout').value==='48'")
+        tab.click("#remote_enable_pipeline")
+        tab.fill("remote_idle_timeout","")
+        assert tab.js("settings().remote.enable_pipeline===null && settings().remote.idle_timeout===null")
         assert tab.js("document.getElementById('remote_path_field').hidden")
         assert tab.js("document.getElementById('local_ips').value") == "192.0.2.0/24"
         assert tab.js("document.getElementById('remote_secondary_enabled').checked")
@@ -2020,6 +2063,12 @@ def exercise(tab, tmp):
         group_field("server_name", "second.test", 1)
         group_field("transport", "dot", 1)
         group_field("port", "853", 1)
+        group_field("idle_timeout","12",1)
+        tab.js("""(() => {
+            const f = el('group_list').querySelectorAll('[data-field=enable_pipeline]')[1];
+            if (f.labels.length!==1 || f.getAttribute('aria-describedby')!=='group_connection_hint') throw Error();
+            f.click();
+        })()""")
         group_field("dial_ip", "192.0.2.32", 1)
         tab.click('[data-action="down"]')
         tab.fill("fallback", "group:media")
@@ -2028,10 +2077,13 @@ def exercise(tab, tmp):
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
         assert all(k in tab.text("test_result") for k in ["group:media", "第 2 批", "280", "DoT", "DoH"]), tab.text("test_result")
+        assert "DoT 查詢管線" in tab.text("test_result") and "閒置 12 秒" in tab.text("test_result")
         group_field("path", "direct")
         group_field("transport","doq")
         group_field("transport", "doh3", 1)
         group_field("doh_path", "/backup/h3", 1)
+        group_field("idle_timeout","3600",1)
+        assert tab.js("!('enable_pipeline' in settings().upstream_groups[0].upstreams[0])")
         assert tab.js("""[...el('group_list').querySelectorAll('[data-field=transport]')].every(
             node => node.getAttribute('aria-describedby') === 'group_udp_hint')""")
         tab.click("#explain")
@@ -2047,6 +2099,8 @@ def exercise(tab, tmp):
         assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
         backup = native.policy["upstream_groups"][0]["upstreams"][1]
         assert backup["transport"] == "doh3" and backup["doh_path"] == "/backup/h3"
+        assert backup["idle_timeout"] == 3600 and native.policy["upstream_groups"][0]["upstreams"][0]["idle_timeout"] == 12
+        assert "enable_pipeline" not in native.policy["remote"] and "idle_timeout" not in native.policy["remote"]
         assert tab.js("""el('group_list').querySelectorAll('[data-field=doh_path]')[1].value""") == "/backup/h3"
         tab.click('[data-action="delete"]')
         tab.click("#save")

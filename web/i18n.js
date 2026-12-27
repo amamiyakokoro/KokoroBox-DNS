@@ -2,6 +2,12 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["連線閒置逾時（秒）",["Connection idle timeout (seconds)","连接空闲超时（秒）"]],
+  ["DoT 查詢管線",["DoT query pipelining","DoT 查询流水线"]],
+  ["留白沿用核心預設。一般 DoT 請留白，僅在確認上游支援時啟用管線。管線失敗不會自動改用一般 DoT。",["Leave blank for the core default. For DoT, a custom timeout requires pipelining. Enable it only on a compatible server. There is no automatic fallback to ordinary DoT.","留空使用核心默认值。普通 DoT 请留空，仅在确认上游支持时启用流水线。流水线失败时不会自动改用普通 DoT。"]],
+  ["閒置逾時須為 1 至 3600 秒",["Idle timeout must be 1–3600 seconds.","空闲超时须为 1 至 3600 秒"]],
+  ["一般 DoT 請將閒置逾時留白。僅在上游支援時啟用查詢管線",["Leave the DoT idle timeout blank unless the server supports pipelining and you enable it.","普通 DoT 请将空闲超时留空。仅在上游支持时启用查询流水线"]],
+  ["閒置 {0} 秒",["Idle {0} s","空闲 {0} 秒"]],
   ["並行與備援情境（選填）",["Parallel and backup scenarios (optional)","并行与备用情境（选填）"]],
   ["與首批回覆 IP 擇一。每批一行，依成員順序填 IP=192.0.2.1、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT，以空白分隔。可省略後續批次。",["Leave first-batch IPs blank. Enter one line per batch in member order. Separate IP=192.0.2.1, NXDOMAIN, NODATA, SERVFAIL, REFUSED or TIMEOUT with spaces. Later batches may be omitted.","与首批响应 IP 二选一。每批一行，按成员顺序填 IP=192.0.2.1、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT，以空格分隔。可省略后续批次。"]],
   ["IP= 僅限 A 或 AAAA，每個成員可填 1–32 個同類位址，以半形逗號分隔。TIMEOUT 指單一成員逾時。總計限 512 位元組。",["For A or AAAA, use IP= with 1–32 comma-separated addresses of the same family per member. TIMEOUT applies to one member. Limit 512 bytes total.","IP= 仅限 A 或 AAAA，每个成员可填 1–32 个同类地址，以英文逗号分隔。TIMEOUT 指单个成员超时。总计限 512 字节。"]],

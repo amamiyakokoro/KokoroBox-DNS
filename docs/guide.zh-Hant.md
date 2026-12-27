@@ -99,6 +99,38 @@ mkdir -m 700 runtime
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
 | `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。開發版另提供 `lan_socks5`。local 永遠不指定 SOCKS5。 |
 
+### 上游連線設定
+
+**僅限 0.4.0 之後的開發版**。發行版 0.4.0 不接受這兩個新欄位。若要沿用舊策略，省略兩者即可。範例中的位址只供離線試算。
+
+```json
+{
+  "transport": "dot",
+  "server_name": "resolver.example",
+  "dial_ip": "192.0.2.20",
+  "port": 853,
+  "enable_pipeline": true,
+  "idle_timeout": 20
+}
+```
+
+在「分流與代理 → 監聽與上游」或「上游群組」設定每個端點。主上游、第二上游與各批備援成員各自獨立。可先預覽變更，再另存草稿。清空秒數可恢復核心預設。若同時停用 DoT 管線，也要清空自訂秒數。儲存不會改動執行中的服務。
+
+| 欄位 | 行為 |
+|---|---|
+| `idle_timeout` | 本專案接受 1–3600 的整數秒。適用於 DoH、DoH3、DoQ 和已啟用管線的 DoT。控制連線閒置時間，與單次查詢期限及備援等待毫秒數分開。 |
+| `enable_pipeline` | 預設關閉。僅 DoT 可設為 `true`，允許同一條 TLS 連線有多筆尚未收到回覆的查詢。須先確認伺服器支援。此選項不會啟動額外上游，失敗時核心不會自動切回一般 DoT。原有群組備援仍按策略執行。 |
+
+鎖定的 [MosDNS v5.3.4 轉送外掛](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/forward/forward.go#L142-L159) 將秒數交給傳輸層。[一般 DoT 連線重用分支](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/pkg/upstream/upstream.go#L382-L407) 沒有傳入自訂閒置值，因此編譯時拒絕這個組合。管線 DoT 的預設值為 10 秒，DoH、DoH3、DoQ 為 30 秒。實際關閉時機也受對端與傳輸狀態影響。啟用管線不會放寬 TLS 驗證，DoH3 和 DoQ 仍拒絕 SOCKS5。
+
+將範例放入策略的 `remote` 後，用 `explain POLICY.json other.test A` 檢查 `lookup.upstreams` 的傳輸、路徑及顯式連線設定。Web 單筆試算和 `status SESSION.json other.test A` 也能檢查各端點。這些欄位只表示編譯結果，無法證明上游支援、實際共用連線或效能改善。
+
+[本機測試端](../tests/fixture_controls.py) 以單一 TLS 連線接收兩筆查詢後反序回覆，分別測試直連和模擬 SOCKS5。此控制測試不執行 MosDNS。另備有以下可選測試，須在只開啟回環的隔離 Linux 環境執行，使用已建置的 `target/debug/kokorobox-dns` 及已核驗核心。它會比對同一條 DoT 連線上的兩筆答案、代理連線與閒置關閉時窗。本輪尚未實測真實核心。
+
+```sh
+python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/openssl --pipeline-only
+```
+
 ### 直連 DoH3 上游
 
 開發版可在 Web 的「監聽與上游」或「上游群組」選 DoH3，指定 DNS over HTTPS 使用 HTTP/3。以下是保留位址的離線範例。

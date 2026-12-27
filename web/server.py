@@ -327,8 +327,10 @@ class Editor:
                 if not isinstance(settings[group], dict):
                     raise ValueError(f"{group} must be an object")
                 candidate[group] = {**self.policy.get(group, {}), **settings[group]}
-                if group in ("local", "remote") and candidate[group].get("doh_path") is None:
-                    candidate[group].pop("doh_path", None)
+                if group in ("local", "remote"):
+                    for key in ("doh_path", "enable_pipeline", "idle_timeout"):
+                        if key in settings[group] and settings[group][key] is None:
+                            candidate[group].pop(key, None)
                 if group == "resolution":
                     for key in ("suppress_upstream_aaaa", "ddns_ttl", "cache_entries", "fallback_threshold_ms",
                                 "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):

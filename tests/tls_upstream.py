@@ -220,3 +220,23 @@ class Upstream(ThreadingTCPServer):
 
     def __exit__(self, *args):
         self.stop()
+
+
+class PipelineServer(Upstream):
+    """Withhold both replies until two distinct IDs arrive on one TLS stream."""
+    def __init__(self, context):
+        super().__init__(context, "dot", "192.0.2.11")
+        self.records["two.pipe.test", 1] = (0, 30, ["192.0.2.22"])
+        self.closed_by_peer = threading.Event()
+
+    def finish_request(self, tls, peer):
+        tls.do_handshake()
+        first, second = read_frame(tls), read_frame(tls)
+        if first[:2] == second[:2]:
+            raise ValueError("overlapping DNS IDs")
+        a, b = (self.answer(wire, peer, "dot") for wire in (first, second))
+        tls.sendall(frame(b) + frame(a))
+        # Keep the server open past the client's test idle timeout.
+        if tls.recv(1):
+            raise ValueError("unexpected third query")
+        self.closed_by_peer.set()

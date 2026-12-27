@@ -1092,6 +1092,59 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_upstream_connection_settings_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        dot = dict(p["remote"],enable_pipeline=True,idle_timeout=7)
+        doh = dict(p["local"],idle_timeout=3600)
+        group = dict(name="edge",path="remote",upstreams=[doh,dot])
+        with f.running():
+            for settings in [dict(remote=dict(idle_timeout=8)),dict(local=dict(enable_pipeline=True)),
+                             dict(remote=dict(enable_pipeline="false")),dict(local=dict(idle_timeout=0)),
+                             dict(remote_secondary=dict(doh,idle_timeout=3601)),
+                             dict(upstream_groups=[dict(group,upstreams=[doh,dict(dot,enable_pipeline=False)])])]:
+                body = dict(revision=0, settings=settings)
+                for action in ["/api/preview","/api/save"]:
+                    self.assertEqual(f.request(action,body)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action,body)
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            body = dict(revision=0, settings=dict(remote=dict(enable_pipeline=True,idle_timeout=7),
+                        local=dict(idle_timeout=3600),remote_secondary=doh,local_secondary=dot,
+                        upstream_groups=[group],default="group:edge"))
+            q = dict(name="other.test",qtype="A")
+            predicted = f.api("explain",dict(body,**q))
+            self.assertEqual(predicted,reference.request("/api/explain",dict(body,**q)))
+            first,last = predicted["lookup"]["upstreams"]
+            self.assertEqual(first["idle_timeout"],3600)
+            self.assertTrue(last["enable_pipeline"])
+            self.assertEqual((last["idle_timeout"],last["path"]),(7,"socks5"))
+            preview = f.api("preview",body)
+            self.assertEqual(preview,reference.request("/api/preview",body))
+            self.assertEqual({c["field"] for c in preview["diff"]["changes"]},
+                             {"default","local.idle_timeout","remote.enable_pipeline","remote.idle_timeout",
+                              "local_secondary","remote_secondary","upstream_groups"})
+            for i in range(2):
+                saved = f.api("save",body)
+                legacy = reference.request("/api/save",body)
+                left = f.workspace/saved.pop("folder")
+                right = reference.workspace/legacy.pop("folder")
+                self.assertEqual(saved,legacy)
+                self.assertEqual((left/"mosdns.json").read_bytes(),(right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual(f.api("status")["pending"],i==0)
+                active = f.api("explain-active",q)["lookup"]["upstreams"][0]
+                self.assertNotIn("enable_pipeline",active)
+                self.assertNotIn("idle_timeout",active)
+                body = dict(revision=1,settings=dict(local=dict(idle_timeout=None),
+                            remote=dict(enable_pipeline=None,idle_timeout=None),
+                            local_secondary=None,remote_secondary=None,upstream_groups=[],default="remote"))
+            self.assertEqual(f.policy["remote"],p["remote"])
+            self.assertEqual(f.policy["local"],p["local"])
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_doh3_proxy_conflicts_rejected_even_without_form_validation(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

@@ -412,6 +412,47 @@ fn explanation_is_offline_and_never_echoes_status_or_query() {
 }
 
 #[test]
+fn upstream_connection_cli_rejects_ignored_dot_timeout() {
+    let dir = std::env::temp_dir().join(format!("kokorobox-pipeline-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("policy.json");
+    let dest = dir.join("mosdns.json");
+    let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+    p["remote"]["idle_timeout"] = 20.into();
+    std::fs::write(&source, p.to_string()).unwrap();
+    for (lang, reason) in [
+        ("en", "requires enable_pipeline"),
+        ("zh-Hant", "查詢管線"),
+        ("zh-Hans", "查询流水线"),
+    ] {
+        let r = cli()
+            .args(["--lang", lang, "render"])
+            .arg(&source)
+            .arg(&dest)
+            .output()
+            .unwrap();
+        assert!(!r.status.success() && !dest.exists());
+        let error = String::from_utf8(r.stderr).unwrap();
+        assert!(error.contains(reason), "{error}");
+    }
+    p["remote"]["enable_pipeline"] = true.into();
+    std::fs::write(&source, p.to_string()).unwrap();
+    let r = cli()
+        .arg("explain")
+        .arg(&source)
+        .args(["other.test", "AAAA"])
+        .output()
+        .unwrap();
+    assert!(r.status.success());
+    let report: Value = serde_json::from_slice(&r.stdout).unwrap();
+    let step = &report["lookup"]["upstreams"][0];
+    assert_eq!(step["path"], "socks5");
+    assert_eq!(step["idle_timeout"], 20);
+    assert_eq!(step["enable_pipeline"], true);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn doh3_proxy_overrides_fail_before_render() {
     let dir = std::env::temp_dir().join(format!("kokorobox-h3-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

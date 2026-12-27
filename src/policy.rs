@@ -46,6 +46,9 @@ pub enum RemotePath {
 struct Upstream {
     transport: Transport,
     doh_path: Option<String>,
+    idle_timeout: Option<u16>,
+    #[serde(default)]
+    enable_pipeline: bool,
     server_name: String,
     dial_ip: IpAddr,
     port: u16,
@@ -202,6 +205,23 @@ impl Upstream {
         let mut upstream = json!({
             "addr": addr, "dial_addr": dial.to_string(), "insecure_skip_verify": false
         });
+        // v5.3.4 applies IdleTimeout to DoT only in the pipeline branch.
+        // Never silently enable a protocol feature to satisfy a timeout.
+        if self.enable_pipeline {
+            if !matches!(self.transport, Transport::Dot) {
+                return Err(format!("{tag}: enable_pipeline requires DoT"));
+            }
+            upstream["enable_pipeline"] = json!(true);
+        }
+        if let Some(seconds) = self.idle_timeout {
+            if !(1..=3600).contains(&seconds) {
+                return Err(format!("{tag}: idle_timeout must be in 1..3600 seconds"));
+            }
+            if matches!(self.transport, Transport::Dot) && !self.enable_pipeline {
+                return Err(format!("{tag}: DoT idle_timeout requires enable_pipeline"));
+            }
+            upstream["idle_timeout"] = json!(seconds);
+        }
         if let Some(proxy) = proxy {
             upstream["socks5"] = json!(proxy.to_string());
         }

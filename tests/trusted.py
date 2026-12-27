@@ -15,7 +15,7 @@ import time
 from advanced import answers, ready
 from loopback import CLI, HOST, ROOT, running
 from socks_fixture import Relay
-from tls_upstream import Upstream, make_identity
+from tls_upstream import PipelineServer, Upstream, make_identity
 
 
 def udp_counter(field):
@@ -810,6 +810,37 @@ def group_checks(core, trusted, root, contexts):
         print(f"PASS groups: priority, batches, delayed {elapsed:.3f}s, SOCKS5 isolation, cache, DDNS, RCODE and outages", flush=True)
 
 
+def pipeline_checks(core, openssl, root):
+    """Optional Linux-only check. Local TLS fixture controls alone cannot prove core behavior."""
+    from concurrent.futures import ThreadPoolExecutor
+    local, local_ca = make_identity(root, openssl, "local.test")
+    remote, remote_ca = make_identity(root, openssl)
+    trusted = root / "trusted.pem"
+    trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
+    for proxied in (False, True):
+        with tempfile.TemporaryDirectory(dir=root) as tmp, Upstream(local,"dot","192.0.2.99") as unused, \
+                PipelineServer(remote) as server, Relay(server.addr) as relay:
+            node = dict(transport="dot",server_name="resolver.test",dial_ip=HOST,
+                        port=server.addr[1],enable_pipeline=True,idle_timeout=2)
+            groups = [dict(name="pipe",path="remote",upstreams=[node])]
+            with start(Path(tmp),core,trusted,unused,server,relay,proxied,"resolver.test",
+                       ordered=["group:pipe domain:pipe.test"],groups=groups) as port:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    a = pool.submit(answers,port,False,"one.pipe.test")
+                    b = pool.submit(answers,port,True,"two.pipe.test")
+                    assert a.result()==[(1,30,socket.inet_aton("192.0.2.11"))]
+                    assert b.result()==[(1,30,socket.inet_aton("192.0.2.22"))]
+                # The fixture has a six-second read deadline. An ordinary
+                # ten-second DoT connection cannot satisfy this window.
+                assert not server.closed_by_peer.wait(0.5)
+                assert server.closed_by_peer.wait(4)
+                assert len(server.peers)==1 and not unused.peers
+                assert server.snis==[(server.peers[0],"resolver.test")]
+                assert relay.peers==(server.peers if proxied else [])
+                assert not (server.errors or relay.errors)
+        print("PASS DoT pipeline, reversed pair and idle close", "SOCKS5" if proxied else "direct")
+
+
 def run(core, openssl, root, expiry):
     ip_identity_checks(core, openssl, root)
     local, local_ca = make_identity(root, openssl, "local.test")
@@ -852,11 +883,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--core", type=Path, required=True)
     parser.add_argument("--openssl", type=Path, required=True)
-    parser.add_argument("--expiry", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pipeline-only", action="store_true", help="only test DoT pipelining and idle close")
+    mode.add_argument("--expiry", action="store_true",
                         help="also wait for proxied NXDOMAIN and NODATA expiry (62 extra seconds)")
     args = parser.parse_args()
     if not __debug__ or not all(p.is_absolute() and p.is_file() for p in (args.core, args.openssl)):
         parser.error("enable assertions and supply absolute paths to trusted binaries")
     require_isolated(parser)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
-        run(args.core, args.openssl, Path(tmp), args.expiry)
+        if args.pipeline_only:
+            pipeline_checks(args.core, args.openssl, Path(tmp))
+        else:
+            run(args.core, args.openssl, Path(tmp), args.expiry)

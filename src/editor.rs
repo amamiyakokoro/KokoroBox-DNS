@@ -258,7 +258,15 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "fallback_always_standby",
                     "fallback_require_all",
                 ],
-                _ => &["dial_ip", "doh_path", "port", "server_name", "transport"],
+                _ => &[
+                    "dial_ip",
+                    "doh_path",
+                    "enable_pipeline",
+                    "idle_timeout",
+                    "port",
+                    "server_name",
+                    "transport",
+                ],
             };
             for &sub in fields {
                 compare(format!("{k}.{sub}"), &a[k][sub], &b[k][sub]);
@@ -634,7 +642,11 @@ impl Editor {
                                     | "fallback_always_standby"
                                     | "fallback_require_all"
                             ))
-                            || (matches!(key.as_str(), "local" | "remote") && field == "doh_path"))
+                            || (matches!(key.as_str(), "local" | "remote")
+                                && matches!(
+                                    field.as_str(),
+                                    "doh_path" | "enable_pipeline" | "idle_timeout"
+                                )))
                     {
                         if let Some(m) = next[key].as_object_mut() {
                             m.remove(field);

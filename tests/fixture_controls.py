@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from loopback import HOST, ROOT, frame, question, read_frame, reply
 from socks_fixture import Relay
-from tls_upstream import Upstream, make_identity
+from tls_upstream import PipelineServer, Upstream, make_identity
 
 
 def connect(proxy, target):
@@ -114,6 +114,22 @@ class Controls(unittest.TestCase):
                     else:
                         with self.assertRaises(AssertionError):
                             cache_load.expiry_cycles(None, upstream, 2)
+
+    def test_dot_pipeline_reverse_pair(self):
+        for proxied in (False, True):
+            with self.subTest(proxied=proxied), PipelineServer(self.ctx) as server, Relay(server.addr) as relay:
+                with connect(relay.addr if proxied else None,server.addr) as sock, self.trusted.wrap_socket(
+                        sock,server_hostname="resolver.test") as tls:
+                    first = question("one.pipe.test")
+                    second = b"\x12\x34" + question("two.pipe.test")[2:]
+                    tls.sendall(frame(first) + frame(second))
+                    self.assertEqual(read_frame(tls),reply(second,"192.0.2.22"))
+                    self.assertEqual(read_frame(tls),reply(first,"192.0.2.11"))
+                self.assertTrue(server.closed_by_peer.wait(2))
+                self.assertEqual(len(server.peers),1)
+                self.assertEqual(server.snis,[(server.peers[0],"resolver.test")])
+                self.assertEqual(relay.peers,server.peers if proxied else [])
+                self.assertEqual(server.errors + relay.errors,[])
 
     def test_dot(self):
         self.check_route("dot", False)

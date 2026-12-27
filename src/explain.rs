@@ -113,7 +113,22 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
         } else {
             "direct"
         };
-        Some(json!({"transport":transport,"path":path}))
+        let mut node = json!({"transport":transport,"path":path});
+        if let Some(enabled) = server.get("enable_pipeline") {
+            if transport != "dot" || enabled != true {
+                return None;
+            }
+            node["enable_pipeline"] = json!(true);
+        }
+        if let Some(value) = server.get("idle_timeout") {
+            if !(1..=3600).contains(&value.as_u64()?)
+                || (transport == "dot" && node["enable_pipeline"] != true)
+            {
+                return None;
+            }
+            node["idle_timeout"] = value.clone();
+        }
+        Some(node)
     };
     let mut step = json!({"route":route, "when":when});
     if wire.is_some() {

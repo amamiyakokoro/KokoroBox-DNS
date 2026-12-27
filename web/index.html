@@ -336,6 +336,7 @@
       </div>
       <p>在優先規則填入群組代號，或從未分類網域選擇。更名時請同步更新引用。</p>
       <p id="group_udp_hint">DoH3（HTTP/3）與 DoQ 僅支援 UDP 直連。啟用 SOCKS5 時請選 DoH 或 DoT。不會為 DoH3 自動加入降級路徑。</p>
+      <p id="group_connection_hint">留白沿用核心預設。一般 DoT 請留白，僅在確認上游支援時啟用管線。管線失敗不會自動改用一般 DoT。</p>
       <div id="group_list"></div>
       <p id="no_groups">尚無群組，可新增一組專用上游。</p>
       <details><summary>群組設定說明</summary>
@@ -360,6 +361,7 @@
         </div>
       </div>
       <p id="upstream_udp_hint">DoH3（HTTP/3）與 DoQ 僅支援 UDP 直連。啟用 SOCKS5 時請選 DoH 或 DoT。不會為 DoH3 自動加入降級路徑。</p>
+      <p id="upstream_connection_hint">留白沿用核心預設。一般 DoT 請留白，僅在確認上游支援時啟用管線。管線失敗不會自動改用一般 DoT。</p>
       <div class="fields">
         <div>
           <h2>本地上游</h2>
@@ -371,6 +373,9 @@
           <input id="local_dial_ip" autocomplete="off" spellcheck="false">
           <label for="local_port">上游埠</label>
           <input id="local_port" autocomplete="off" inputmode="numeric">
+          <label for="local_idle_timeout">連線閒置逾時（秒）</label>
+          <input id="local_idle_timeout" aria-describedby="upstream_connection_hint" inputmode="numeric" autocomplete="off" placeholder="1–3600">
+          <label id="local_pipeline_field" class="switch" hidden>DoT 查詢管線<input id="local_enable_pipeline" type="checkbox" role="switch" aria-describedby="upstream_connection_hint" autocomplete="off"></label>
           <div id="local_path_field" hidden>
             <label for="local_doh_path">DoH 路徑</label>
             <input id="local_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
@@ -386,6 +391,9 @@
           <input id="remote_dial_ip" autocomplete="off" spellcheck="false">
           <label for="remote_port">上游埠</label>
           <input id="remote_port" autocomplete="off" inputmode="numeric">
+          <label for="remote_idle_timeout">連線閒置逾時（秒）</label>
+          <input id="remote_idle_timeout" aria-describedby="upstream_connection_hint" inputmode="numeric" autocomplete="off" placeholder="1–3600">
+          <label id="remote_pipeline_field" class="switch" hidden>DoT 查詢管線<input id="remote_enable_pipeline" type="checkbox" role="switch" aria-describedby="upstream_connection_hint" autocomplete="off"></label>
           <div id="remote_path_field" hidden>
             <label for="remote_doh_path">DoH 路徑</label>
             <input id="remote_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
@@ -406,6 +414,9 @@
             <input id="local_secondary_dial_ip" autocomplete="off" spellcheck="false">
             <label for="local_secondary_port">上游埠</label>
             <input id="local_secondary_port" autocomplete="off" inputmode="numeric">
+            <label for="local_secondary_idle_timeout">連線閒置逾時（秒）</label>
+            <input id="local_secondary_idle_timeout" aria-describedby="upstream_connection_hint" inputmode="numeric" autocomplete="off" placeholder="1–3600">
+            <label id="local_secondary_pipeline_field" class="switch" hidden>DoT 查詢管線<input id="local_secondary_enable_pipeline" type="checkbox" role="switch" aria-describedby="upstream_connection_hint" autocomplete="off"></label>
             <div id="local_secondary_path_field" hidden>
               <label for="local_secondary_doh_path">DoH 路徑</label>
               <input id="local_secondary_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
@@ -424,6 +435,9 @@
             <input id="remote_secondary_dial_ip" autocomplete="off" spellcheck="false">
             <label for="remote_secondary_port">上游埠</label>
             <input id="remote_secondary_port" autocomplete="off" inputmode="numeric">
+            <label for="remote_secondary_idle_timeout">連線閒置逾時（秒）</label>
+            <input id="remote_secondary_idle_timeout" aria-describedby="upstream_connection_hint" inputmode="numeric" autocomplete="off" placeholder="1–3600">
+            <label id="remote_secondary_pipeline_field" class="switch" hidden>DoT 查詢管線<input id="remote_secondary_enable_pipeline" type="checkbox" role="switch" aria-describedby="upstream_connection_hint" autocomplete="off"></label>
             <div id="remote_secondary_path_field" hidden>
               <label for="remote_secondary_doh_path">DoH 路徑</label>
               <input id="remote_secondary_doh_path" autocomplete="off" spellcheck="false" placeholder="/dns-query">
