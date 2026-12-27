@@ -329,6 +329,7 @@ function selectPanel(nav, selected) {
     el(button.getAttribute("aria-controls")).hidden = !current;
   }
   panes.set(view,selected.getAttribute("aria-controls"));
+  if (view === "runtime") el("refresh_status").hidden = selected.id === "show_series";
   if (selected.id === "show_priority") drawRules();
   if (selected.id === "show_ad_import") listSources();
   fitTabs(nav);
@@ -733,7 +734,7 @@ let baseline = [], metricsSequence = 0;
 function draftValues() {
   const fields = document.querySelectorAll("#pages input,#pages textarea,#pages select");
   return Array.from(fields)
-    .filter(f => f.type !== "file" && !f.closest("#live_panel,#route_test,#set_import,#saved_drafts")
+    .filter(f => f.type !== "file" && !f.closest("#live_panel,#series,#route_test,#set_import,#saved_drafts")
       && !["sourceId","expectedHash","search","rule_search","ad_search","log_result","log_cache"].includes(f.id))
     .map(f => f.type === "checkbox" ? f.checked : f.value);
 }
@@ -968,6 +969,179 @@ function describeDiagnostic(result) {
   lines.push(t("只比較回覆內容。相同的回覆仍可能是空答案或拒絕。"));
   return lines.join("\n");
 }
+// This is a viewer for tools/diagnose_series.py output. It never sends samples
+// or re-runs the plan. Even a consistent report cannot authenticate its source.
+const seriesGaps = new Map([["missing","缺測"],["incomplete","回覆不完整"],
+  ["unconfirmed","雙協定未確認一致"],["unmeasured","未計時"]]);
+const seriesFailures = new Map([["unexpected_answer","答案類別不符"],
+  ...["invalid","unavailable","truncated","servfail","refused","formerr","notimp","other"]
+    .map(key => [key,key.toUpperCase()])]);
+const seriesLimits = new Map([["peak_limit","尖峰超限"],["p95_limit","P95 超限"],
+  ["insufficient_p95","P95 樣本不足"]]);
+const seriesRecovery = new Map([["unknown","復原未明"],["no_breach","未記錄異常"],
+  ["insufficient","復原證據不足"],["failing","末輪異常"],["confirmed","第 {0} 輪確認復原"]]);
+
+function parseSeries(text) {
+  const check = valid => { if (!valid) throw Error(); };
+  const record = obj => obj !== null && typeof obj === "object" && !Array.isArray(obj);
+  const shape = (obj, fields) => check(record(obj) && Object.keys(obj).length === fields.length &&
+    fields.every(field => Object.hasOwn(obj, field)));
+  const count = (n, max, min = 0) => Number.isSafeInteger(n) && n >= min && n <= max;
+  const report = JSON.parse(text);
+  shape(report, ["rounds","groups","passed"]);
+  const {rounds, groups} = report;
+  check(count(rounds, 50000, 1) && Array.isArray(groups) && groups.length &&
+    groups.length * rounds <= 200000);
+  const queries = new Map();
+  for (const group of groups) {
+    shape(group, ["query_id","qtype","transport","usable","problems","peak_us","p95_us",
+      "recovery","violations","passed"]);
+    const {query_id:id, qtype, transport, usable, problems, peak_us:peak, p95_us:p95,
+      recovery:r, violations, passed} = group;
+    check(typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id));
+    check(["A","AAAA"].includes(qtype) && ["udp","tcp"].includes(transport));
+    if (!queries.has(id)) queries.set(id, new Map());
+    const rows = queries.get(id), key = qtype + " · " + transport.toUpperCase();
+    check(!rows.has(key));
+    rows.set(key, group);
+    check(count(usable, rounds) && record(problems));
+    let gaps = 0, failures = 0;
+    for (const [problem, n] of Object.entries(problems)) {
+      check(count(n, rounds, 1));
+      if (seriesGaps.has(problem)) gaps += n;
+      else {
+        check(seriesFailures.has(problem));
+        failures += n;
+      }
+    }
+    check(usable + gaps + failures === rounds);
+    check(usable ? count(peak, Number.MAX_SAFE_INTEGER) : peak === null);
+    check(usable >= 20 ? count(p95, peak) : p95 === null);
+    check(Array.isArray(violations) && new Set(violations).size === violations.length);
+    for (const v of violations) {
+      check(seriesLimits.has(v));
+      if (v === "peak_limit") check(peak > 0);
+      if (v === "p95_limit") check(p95 > 0);
+      if (v === "insufficient_p95") check(p95 === null);
+    }
+    check(passed === (usable === rounds && violations.length === 0));
+
+    shape(r, ["state","last_breach_round","last_gap_round","longest_breach_run","trailing_ok","confirmed_at_round"]);
+    const {state,last_breach_round:b,last_gap_round:g,longest_breach_run:run,
+      trailing_ok:tail,confirmed_at_round:at} = r;
+    const slow = violations.includes("peak_limit");
+    check(gaps ? count(g, rounds, gaps) : g === null);
+    check(failures || slow ? count(b, rounds, failures + Number(slow)) : b === null);
+    check(!b || b !== g);
+    check(b ? count(run, Math.min(b, failures + (slow ? usable : 0)), 1) : run === 0);
+    check(count(tail, usable) && tail === rounds - Math.max(b ?? 0, g ?? 0));
+    if (state === "confirmed") check(b && count(at, rounds, rounds - tail + 2));
+    else {
+      check(at === null);
+      const expected = !b ? (g ? "unknown" : "no_breach") :
+        b === rounds ? "failing" : g === rounds ? "unknown" : "insufficient";
+      check(state === expected);
+    }
+  }
+  check(report.passed === groups.every(g => g.passed));
+  check(Array.from(queries.values()).every(rows => rows.size === 4));
+  // The writer emits only ASCII tokens and unsigned integers. Comparing its
+  // representation also rejects duplicate JSON keys and rounded fractions.
+  check(JSON.stringify(report) === text.replace(/[ \t\n\r]/g, ""));
+  return {queries, rounds, failed:groups.filter(g => !g.passed).length,
+    short:groups.filter(g => g.p95_us === null).length};
+}
+
+let seriesReport, seriesRead = 0;
+function clearSeries(message = "") {
+  ++seriesRead;
+  seriesReport = undefined;
+  el("series_result").hidden = true;
+  el("series_clear").disabled = true;
+  el("series_file").value = "";
+  el("series_query").replaceChildren();
+  el("series_groups").replaceChildren();
+  el("series_status").textContent = message;
+  el("series_status").classList.toggle("bad", false);
+}
+function drawSeries() {
+  const list = el("series_groups");
+  list.replaceChildren();
+  const rows = seriesReport?.queries.get(el("series_query").value);
+  if (!rows) return;
+  function add(parent, tag, text) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  for (const [key, g] of rows) {
+    const item = add(list,"article"), title = add(item,"div");
+    title.className = "row";
+    add(title,"h3",key);
+    const verdict = g.passed ? (g.p95_us === null ? "P95 樣本不足" : "符合報告條件，來源未驗證") : "報告未通過";
+    add(title,"strong",t(verdict)).classList.toggle("bad", !g.passed);
+    const numbers = add(item,"dl"), r = g.recovery;
+    function metric(label, value) {
+      const pair = add(numbers,"div");
+      add(pair,"dt",label);
+      add(pair,"dd",value ?? "—");
+    }
+    metric(t("有效樣本"), g.usable + " / " + seriesReport.rounds);
+    metric(t("尖峰"), g.peak_us === null ? t("無測量值") : g.peak_us + " μs");
+    metric("P95", g.p95_us === null ? t("樣本不足") : g.p95_us + " μs");
+    metric(t("復原紀錄"), t(seriesRecovery.get(r.state),r.confirmed_at_round));
+    metric(t("最後異常輪次"),r.last_breach_round);
+    metric(t("最後缺證輪次"),r.last_gap_round);
+    metric(t("最長連續異常"),r.longest_breach_run);
+    metric(t("末段連續合格"),r.trailing_ok);
+    const issues = Object.entries(g.problems).map(([problem,n]) =>
+      t("{0} × {1}",t(seriesGaps.get(problem) || seriesFailures.get(problem)),n));
+    for (const limit of g.violations) issues.push(t(seriesLimits.get(limit)));
+    if (issues.length) add(item,"p",issues.join(" · ")).className = "bad";
+  }
+}
+el("series_query").onchange = drawSeries;
+el("series_clear").onclick = () => {
+  clearSeries(t("已清除本頁報告。"));
+  el("series_open").focus();
+};
+el("series_open").onclick = () => {
+  clearSeries();
+  el("series_file").click();
+};
+el("series_file").onchange = async () => {
+  const file = el("series_file").files[0];
+  clearSeries();
+  if (!file || !data) return;
+  const request = seriesRead, status = el("series_status");
+  el("series_clear").disabled = false;
+  status.textContent = t("讀取中…");
+  try {
+    if (!file.size || file.size > 4 * 1024 * 1024) throw Error();
+    const bytes = await file.arrayBuffer();
+    if (request !== seriesRead) return;
+    if (bytes.byteLength !== file.size) throw Error();
+    seriesReport = parseSeries(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    const {queries,rounds,failed,short} = seriesReport;
+    const select = el("series_query");
+    for (const id of queries.keys()) {
+      const option = document.createElement("option");
+      option.value = option.textContent = id;
+      select.append(option);
+    }
+    drawSeries();
+    el("series_result").hidden = false;
+    status.textContent = t("來源未驗證 · 每組 {0} 輪 · 共 {1} 組 · {2} 組未通過 · {3} 組 P95 樣本不足",
+      rounds,queries.size*4,failed,short);
+    status.classList.toggle("bad", failed > 0);
+  } catch {
+    if (request !== seriesRead) return;
+    clearSeries(t("無法讀取報告。請確認檔案大小、格式及各組資料是否完整一致。"));
+    status.classList.toggle("bad", true);
+  }
+};
+
 el("live_send").onclick = () => sendLive(false);
 el("live_diagnose").onclick = () => sendLive(true);
 async function sendLive(diagnose) {
@@ -1025,6 +1199,7 @@ function lock() {
   ++generation;
   unlocking(false);
   token = "";
+  clearSeries();
   forgetImport();
   data = undefined;
   clearOverview();
@@ -1128,7 +1303,7 @@ function openView(button, refresh = true) {
   restoreScroll();
   if (!shell.hidden) el("page_title").focus({preventScroll:true});
   el("reload_overview").hidden = view !== "overview";
-  if (refresh && (view === "runtime" || view === "overview")) loadStatus();
+  if (refresh && (view === "overview" || (view === "runtime" && panes.get(view) !== "series"))) loadStatus();
 }
 for (const tab of tabs) tab.onclick = () => openView(tab);
 for (const target of ["routing","runtime","history"]) {
@@ -1602,6 +1777,7 @@ async function explain(active, batch = false) {
   }
 };
 el("workspace").oninput = e => {
+  if (e.target.id.startsWith("series_")) return;
   if ([finder,adSearch,logQuery,logResult,logCache].includes(e.target)) return;
   if (e.target === source) drawRules();
   trackEdits();

@@ -120,6 +120,7 @@
           <button id="show_service" aria-controls="service" role="tab" aria-selected="true" tabindex="0">服務與策略</button>
           <button id="show_changes" aria-controls="changes" role="tab" aria-selected="false" tabindex="-1">變更與草稿</button>
           <button id="show_lookup" aria-controls="lookup" role="tab" aria-selected="false" tabindex="-1">實際查詢</button>
+          <button id="show_series" aria-controls="series" role="tab" aria-selected="false" tabindex="-1">離線診斷</button>
         </div>
         <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
@@ -175,6 +176,22 @@
         <button class="primary" id="live_send" type="button">送出查詢</button>
         <button id="live_diagnose" type="button">比較 A／AAAA（UDP、TCP 共四次查詢）</button>
         <output id="live_result" aria-live="polite"></output>
+      </div>
+    </div>
+    <div class="subpage" role="tabpanel" tabindex="0" id="series" aria-labelledby="show_series" hidden>
+      <h2>多輪診斷報告</h2>
+      <p id="series_hint">選取 diagnose_series.py 輸出的 JSON（最多 4 MiB）。只在此分頁讀取，不上傳或發送查詢。</p>
+      <div class="source-actions">
+        <button type="button" class="primary" id="series_open" aria-describedby="series_hint">選取報告</button>
+        <input type="file" id="series_file" accept=".json,application/json" aria-label="選取報告" hidden>
+        <button type="button" id="series_clear" disabled>清除報告</button>
+      </div>
+      <p id="series_scope">查詢代號由操作者提供。只能核對報告欄位，無法驗證名稱、來源、採樣時間或實際出口。合成資料無法證明長期健康。</p>
+      <output id="series_status" role="status" aria-live="polite" aria-atomic="true"></output>
+      <div id="series_result" hidden>
+        <label for="series_query">查詢代號（操作者提供）</label>
+        <select id="series_query" autocomplete="off" aria-describedby="series_scope" aria-controls="series_groups"></select>
+        <div id="series_groups"></div>
       </div>
     </div>
   </section>

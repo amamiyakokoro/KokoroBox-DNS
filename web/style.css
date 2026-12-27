@@ -424,6 +424,21 @@ dialog .fields{gap:12px}
 #runtime output:not(:empty){white-space:pre-wrap;background:var(--soft);padding:14px;margin-top:12px;border-radius:12px}
 #runtime :is(#cache_plan,#change_panel,#live_panel){margin:0}
 #runtime #cache_plan h2{margin-top:20px}
+#series_scope{margin:14px 0 0}
+#series_result{margin-top:18px}
+#series_query{max-width:100%;text-overflow:ellipsis}
+#series_status{color:var(--ink)}
+#series_status.bad,#series_groups .bad{color:var(--red)}
+#series_groups article{border-top:1px solid var(--line);padding:14px 0}
+#series_groups h3{margin:0;font-size:14px}
+#series_groups strong{font-size:13px;font-weight:550}
+#series_groups dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 16px;margin:10px 0 0}
+#series_groups dt{font-size:12px;color:var(--muted)}
+#series_groups dd{margin:2px 0 0;font-variant-numeric:tabular-nums}
+#series_groups p{margin:8px 0 0}
+@media(max-width:760px){
+  #series_groups dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 #runtime #live_panel .fields{gap:12px}
 #runtime #live_panel button{margin:4px 6px 8px 0}
 @media(max-width:960px){

@@ -512,6 +512,156 @@ def check_editors(tab, editor):
     print("PASS visible rule, group and large editors, literal round trip, pagination, trial and lock")
 
 
+def check_series(tab, tmp, lang):
+    """Use actual offline CLI output from temporary synthetic samples."""
+    import subprocess
+    from diagnose_series import TOOL, a, plan, sample
+
+    def report(spec, rows, expected):
+        paths = [tmp / name for name in ("series-plan.json", "series-rows.json")]
+        for path, value in zip(paths, (spec, rows)):
+            path.write_text(json.dumps(value))
+        res = subprocess.run([sys.executable, "-B", TOOL, *paths], capture_output=True, timeout=5)
+        assert res.returncode == expected and not res.stderr
+        return res.stdout
+
+    tab.click("[data-view=runtime]")
+    tab.js("el('show_service').focus()")
+    tab.call("Input.dispatchKeyEvent", type="keyDown", key="End", code="End", windowsVirtualKeyCode=35)
+    tab.call("Input.dispatchKeyEvent", type="keyUp", key="End", code="End", windowsVirtualKeyCode=35)
+    assert tab.js("""document.activeElement === el('show_series') && el('refresh_status').hidden &&
+        el('show_series').getAttribute('aria-selected') === 'true' &&
+        el('series').getAttribute('aria-labelledby') === 'show_series' &&
+        el('series_open').getAttribute('aria-describedby') === 'series_hint' &&
+        el('series_query').labels.length === 1 && el('series_status').getAttribute('role') === 'status'""")
+    title, insufficient, missing, unverified = {
+        "en": ("Offline diagnostics", "Insufficient", "Missing", "unverified"),
+        "zh-Hans": ("离线诊断", "样本不足", "缺测", "未验证"),
+        "zh-Hant": ("離線診斷", "樣本不足", "缺測", "未驗證"),
+    }[lang]
+    assert tab.text("show_series") == title
+    draft = tab.js("[el('after').textContent,el('rules').value,el('edit_state').textContent]")
+    tab.js("""window.seriesCalls = []; window.normalFetch = window.fetch;
+        window.fetch = (...args) => { seriesCalls.push(args[0]); throw Error('unexpected request'); };
+        window.seriesScriptRan = false""")
+    root = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
+    field = tab.call("DOM.querySelector", nodeId=root, selector="#series_file")["nodeId"]
+    path = tmp / "synthetic-series.json"
+
+    def choose(raw, valid=True):
+        path.write_bytes(raw)
+        tab.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
+        tab.wait("!el('series_result').hidden" if valid else
+                 "el('series_status').classList.contains('bad') && el('series_clear').disabled")
+        assert tab.js("!el('series_file').value")
+        if not valid:
+            assert tab.js("""el('series_result').hidden && !seriesReport && !el('series_query').length &&
+                !el('series_groups').childElementCount && !window.seriesScriptRan &&
+                !el('series').querySelector('img,script') && !el('series').textContent.includes('private.test')""")
+
+    absent = report(plan(2, max_p95_us=0), [], 1)
+    choose(absent)
+    assert missing in tab.text("series_groups") and insufficient in tab.text("series_groups")
+    assert "μs" not in tab.text("series_groups")
+    assert tab.js("el('series_groups').querySelectorAll('strong.bad').length === 4")
+    short = report(plan(), [sample(us=0)], 0)
+    choose(short)
+    assert insufficient in tab.text("series_groups") and unverified in tab.text("series_status")
+    assert tab.js("el('series_groups').querySelectorAll('article').length === 4")
+    assert tab.js("el('series_groups').querySelector('article dd:nth-child(2)').textContent") == "1 / 1"
+    assert tab.js("el('series_groups').querySelectorAll('dd')[1].textContent") == "0 μs"
+    assert not tab.js("el('series_groups').querySelector('strong').textContent.includes('健康')")
+    tab.click("#series_clear")
+    assert tab.js("document.activeElement === el('series_open') && !seriesReport && !el('series_query').length")
+
+    spec = plan(20, max_p95_us=50)
+    alias = "z" * 64
+    spec["queries"][alias] = spec["queries"]["q1"]
+    rows = [sample(i, alias, 0) for i in range(1, 21)] + [sample(i) for i in range(2, 21)]
+    a(rows[-3])["udp"] = dict(status="SERVFAIL", elapsed_us=0)
+    a(rows[-3])["comparison"] = "inconclusive"
+    mixed = report(spec, rows, 1)
+    choose(mixed)
+    assert "SERVFAIL" in tab.text("series_groups") and missing in tab.text("series_groups")
+    assert insufficient in tab.text("series_groups")
+    assert tab.js("el('series_groups').querySelectorAll('strong.bad').length") == 4
+    assert "20" in tab.js("el('series_groups').querySelectorAll('dd')[3].textContent")
+    tab.js("el('series_query').selectedIndex=1; el('series_query').dispatchEvent(new Event('input',{bubbles:true}));"
+           "el('series_query').dispatchEvent(new Event('change'))")
+    assert unverified in tab.text("series_groups") and "SERVFAIL" not in tab.text("series_groups")
+    assert tab.js("el('series_groups').querySelectorAll('dd')[2].textContent") == "0 μs"
+    for width in (360, 1100):
+        tab.call("Emulation.setDeviceMetricsOverride", width=width, height=800, deviceScaleFactor=1, mobile=False)
+        assert tab.js("el('pages').scrollWidth <= el('pages').clientWidth && "
+                      "el('series').scrollWidth <= el('series').clientWidth")
+
+    if lang == "zh-Hant":
+        broken = sample(us=0)
+        a(broken)["udp"] = dict(status="TRUNCATED", elapsed_us=0)
+        a(broken)["comparison"] = "inconclusive"
+        choose(report(plan(), [broken], 1))
+        assert "TRUNCATED" in tab.text("series_groups")
+        assert "μs" not in tab.js("el('series_groups').firstElementChild.textContent")
+        incomplete = json.loads(short)
+        incomplete["groups"].pop()
+        for raw in (b"", b"\xff", b"{", b'{"error":"invalid_input"}', json.dumps(incomplete).encode(),
+                    absent.replace(b'"peak_us": null', b'"peak_us": 0', 1),
+                    absent.replace(b'"unknown"', b'"no_breach"', 1),
+                    short.replace(b'"rounds": 1', b'"rounds": 1.00000000000000001'),
+                    short.replace(b'"no_breach"', b'"<img src=private.test>"', 1),
+                    short.replace(b'"rounds": 1', b'"rounds": 2, "rounds": 1'),
+                    short.replace(b'"q1"', b'"<img src=private.test onerror=seriesScriptRan=true>"'),
+                    short.replace(b'"usable": 1', b'"usable": false', 1),
+                    short.replace(b'"peak_us": 0', b'"peak_us": -1', 1),
+                    short.replace(b'"p95_us": null', b'"p95_us": 0', 1),
+                    short.replace(b'"trailing_ok": 1', b'"trailing_ok": 0', 1),
+                    short.replace(b'"no_breach"', b'"confirmed"', 1),
+                    mixed.replace(b'"passed": false', b'"passed": true'),
+                    mixed.replace(b'"missing"', b'"private.test"'),
+                    mixed.replace(b'"missing": 1', b'"missing": 0'),
+                    mixed.replace(b'"query_id": "q1"', b'"query_id": "q2"', 1),
+                    short.replace(b'"transport": "tcp"', b'"transport": "udp"', 1)):
+            choose(raw, False)
+        choose(short.ljust(4 * 1024 * 1024))
+        choose(short.ljust(4 * 1024 * 1024 + 1), False)
+        choose(mixed)
+        # Reject an I/O failure and clear a cancelled selection before another attempt.
+        tab.js("""window.readFileBytes = File.prototype.arrayBuffer;
+            File.prototype.arrayBuffer = async () => { throw Error('private.test'); }""")
+        choose(short, False)
+        tab.js("File.prototype.arrayBuffer = readFileBytes")
+        choose(short)
+        tab.js("""el('series_file').click = () => {}; el('series_open').click();
+            delete el('series_file').click""")
+        assert tab.js("!seriesReport && el('series_result').hidden && !el('series_status').textContent")
+
+    def delayed():
+        tab.js("""window.readFileBytes = File.prototype.arrayBuffer;
+            File.prototype.arrayBuffer = function() {
+                File.prototype.arrayBuffer = readFileBytes;
+                return new Promise(resolve => { window.finishRead = resolve; });
+            }""")
+        path.write_bytes(short)
+        tab.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
+        tab.wait("typeof window.finishRead === 'function' && el('series_result').hidden")
+
+    delayed()
+    choose(mixed)
+    tab.js(f"finishRead(new TextEncoder().encode({json.dumps(short.decode())}).buffer); delete window.finishRead")
+    assert "SERVFAIL" in tab.text("series_groups")
+    assert tab.js("[el('after').textContent,el('rules').value,el('edit_state').textContent]") == draft
+    assert tab.js("!el('comparison').hidden && !seriesCalls.length && !localStorage.length && !sessionStorage.length")
+    tab.js("window.fetch = normalFetch")
+    if lang == "zh-Hant":
+        delayed()
+    tab.click("#logout")
+    if lang == "zh-Hant":
+        tab.js(f"finishRead(new TextEncoder().encode({json.dumps(short.decode())}).buffer); delete window.finishRead")
+    assert tab.js("""!seriesReport && !el('series_status').textContent && !el('series_groups').childElementCount &&
+        !el('series_query').length && !el('series_file').value && el('series_result').hidden""")
+    print("PASS local-only offline series, evidence gaps, keyboard, stale reads and lock", lang)
+
+
 def check_languages(tab, editor, tmp):
     # Switch only on the lock screen. Never persist a token or language.
     digest = None
@@ -631,7 +781,7 @@ def check_languages(tab, editor, tmp):
         assert tab.js("!el('comparison').hidden")
         assert "remote-2-" in tab.text("member_warnings") and "secret.detail" not in tab.text("forwards")
         assert all(s in tab.text("forward_rows") for s in ("local-1-", "100%", "3.00 ms"))
-        tab.click("#logout")
+        check_series(tab, tmp, lang)
         assert tab.text("version") == draft
         assert not tab.text("forward_rows") and not tab.text("forward_info") and not tab.text("member_warnings")
         assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"
@@ -1058,7 +1208,10 @@ def check_lock(tab, server, origin, peer):
             empty: !token && !data && recent.length === 0 && !lastImport && !pendingSet && !lastSet && get('set_undo').hidden && get('undoImport').hidden,
             forms: [...document.querySelectorAll('input,textarea')].every(e =>
                 e.type === 'checkbox' ? !e.checked : !e.value),
-            choices: [...document.querySelectorAll('select')].every(e => !e.selectedIndex),
+            choices: [...document.querySelectorAll('select')].every(e => e.id === 'series_query'
+                ? e.length === 0 && e.selectedIndex === -1 && !e.value : e.selectedIndex === 0),
+            series: !seriesReport && get('series_result').hidden && !get('series_groups').childElementCount
+                && !get('series_status').textContent && !get('series_file').files.length,
             editors: !document.querySelector('dialog[open]') && !get('rule_rows').children.length
                 && !get('rule_example').textContent && !get('text_title').textContent && !get('rule_count').textContent,
             panels: get('comparison').hidden && !document.querySelector('details[open]'),
