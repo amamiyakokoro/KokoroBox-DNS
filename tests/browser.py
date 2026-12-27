@@ -173,7 +173,7 @@ def check_layout(tab):
                 # Check all panes (including inactive long forms) without losing selection.
                 failures = tab.js("""(() => {
                     const nav = document.querySelector('section:not([hidden]) .subnav');
-                    const selected = nav.querySelector('[aria-pressed=true]');
+                    const selected = nav.querySelector('[aria-selected=true]');
                     const issues = [];
                     for (const button of nav.children) {
                         button.click();
@@ -188,6 +188,10 @@ def check_layout(tab):
 
 
 def check_overview(tab, lang, managed):
+    assert tab.js("el('toggle_feedback').title") == {
+        "en":"Action feedback", "zh-Hans":"操作消息", "zh-Hant":"操作訊息"
+    }[lang]
+    assert tab.js("el('text_prev').title === el('text_prev').getAttribute('aria-label')")
     assert tab.text("page_title") == {"en":"Overview", "zh-Hans":"概览", "zh-Hant":"概覽"}[lang]
     assert tab.js("!el('overview').hidden && el('metrics_panel').hidden && !el('metric_total').textContent")
     assert tab.js("!el('runtime_info').hidden") == managed
@@ -1177,6 +1181,141 @@ def overview_cache(tab, root):
     print("PASS manual overview, cache denominator, draft vs running state")
 
 
+def check_workspace(tab, editor):
+    def resize(width, height):
+        tab.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                 deviceScaleFactor=1, mobile=False)
+        tab.js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+
+    def press(key, code, modifiers=0):
+        for phase in ("rawKeyDown", "keyUp"):
+            tab.call("Input.dispatchKeyEvent", type=phase, key=key, windowsVirtualKeyCode=code, modifiers=modifiers)
+
+    def focus(key):
+        tab.js(f"el('{key}').focus()")
+        assert tab.js(f"document.activeElement===el('{key}')")
+
+    def enter(key, value):
+        tab.fill(key, value)
+        tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
+
+    resize(1100, 750)
+    tab.fill("secret", "invalid-test-key")
+    tab.click("#unlock")
+    tab.wait("!!el('error').textContent && !el('unlock').disabled")
+    assert tab.js("document.activeElement === el('secret') && !token && !el('secret').value")
+    login(tab, editor)
+    tab.click("#go_routing")
+    resize(780, 640)
+    assert tab.js("el('rail').offsetWidth === 70")
+    tab.click("#toggle_nav")
+    assert tab.js("el('rail').offsetWidth === 250")
+    resize(1024, 700)
+    assert tab.js("el('rail').offsetWidth === 250")
+    resize(360, 700)
+    tab.click("#toggle_nav")
+    assert tab.js("document.activeElement === el('close_nav')")
+    press("Tab", 9, 8)
+    assert tab.js("document.activeElement === el('theme_dark')")
+    press("Tab", 9)
+    assert tab.js("document.activeElement === el('close_nav')")
+    press("Escape", 27)
+    assert tab.js("el('rail').inert && document.activeElement === el('toggle_nav')")
+    focus("show_priority")
+    for key, code, pane in [("End",35,"route_test"), ("ArrowRight",39,"priority"),
+                            ("ArrowLeft",37,"route_test"), ("Home",36,"priority")]:
+        press(key, code)
+        assert tab.js(f"""(() => {{
+          const active = el('show_{pane}'), nav = active.parentElement;
+          const box = active.getBoundingClientRect(), bar = nav.getBoundingClientRect();
+          return document.activeElement === active && active.getAttribute('aria-selected') === 'true'
+             && nav.querySelectorAll('[tabindex="0"]').length === 1 && !el('{pane}').hidden
+             && box.left >= bar.left - 1 && box.right <= bar.right + 1;
+        }})()"""), pane
+    tab.click("#routing .tab-step:last-child")
+    assert tab.js("!el('domains').hidden")
+    tab.click("#show_connection")
+    tab.js("el('pages').scrollTop = 320")
+    saved = tab.js("el('pages').scrollTop")
+    assert saved > 0
+    tab.click("#show_priority")
+    assert tab.js("el('pages').scrollTop === 0")
+    tab.click("#show_connection")
+    assert tab.js("el('pages').scrollTop") == saved
+    tab.click("[data-view=filters]")
+    tab.click("[data-view=routing]")
+    assert tab.js("el('pages').scrollTop") == saved
+    tab.click("#show_priority")
+    enter("rule_search", "literal")
+    tab.click('[aria-controls="rule_search"]')
+    assert tab.js("!el('rule_search').value && document.activeElement===el('rule_search')")
+    tab.click("[data-view=records]")
+    tab.call("Emulation.setEmulatedMedia", features=[{"name":"prefers-reduced-motion","value":"reduce"}])
+    tab.click("[data-expand=hosts]")
+    assert tab.js("getComputedStyle(el('text_dialog')).animationName === 'none'")
+    tab.call("Emulation.setEmulatedMedia", features=[])
+    enter("text_value", "Äİ.*\nline two\nlast .*")
+    focus("text_value")
+    press("f", 70, 2)
+    assert tab.js("document.activeElement===el('text_find')")
+    enter("text_find", ".*")
+    for op,line in [("next",1), ("prev",3), ("next",1)]:
+        tab.click("#text_" + op)
+        assert tab.text("text_match") == f"第 {line} 行"
+        assert tab.js("el('text_value').value.slice(el('text_value').selectionStart,el('text_value').selectionEnd)==='.*'")
+    focus("text_find")
+    for modifier, line in [(0,3), (0,1), (8,3)]:
+        press("Enter", 13, modifier)
+        assert tab.text("text_match") == f"第 {line} 行"
+        assert tab.js("document.activeElement===el('text_find') && el('text_value').value.endsWith('last .*')")
+    press("Escape", 27)
+    assert tab.js("el('text_dialog').open && !el('text_find').value && !el('text_match').textContent")
+    press("Escape", 27)
+    tab.wait("!el('text_dialog').open")
+    assert tab.js("!el('text_value').value && !el('edit_state').textContent")
+    tab.click("#preview")
+    tab.wait("!el('comparison').hidden && !el('workspace').inert")
+    tab.click("#toggle_feedback")
+    assert tab.js("el('feedback').hidden && el('toggle_feedback').getAttribute('aria-expanded')==='false'")
+    tab.click("#toggle_feedback")
+    assert tab.js("el('notice').checkVisibility() && el('comparison').checkVisibility()")
+    tab.click("[data-view=history]")
+    tab.click("#show_logging")
+    assert tab.js("!el('log_actions').checkVisibility() && !el('hint').checkVisibility()")
+    tab.click("#show_queries")
+    assert tab.js("el('log_actions').checkVisibility()")
+    for width,height in ((320,600),(667,340),(760,540),(761,540),(1020,710),(1280,800)):
+        resize(width,height)
+        assert tab.js("el('pages').clientHeight > 90 && document.documentElement.scrollHeight <= innerHeight"), (width,height)
+        assert tab.js("el('save').getBoundingClientRect().bottom <= innerHeight && el('save').checkVisibility()")
+        if width == 761:
+            tab.click("#toggle_nav")  # Narrowest workspace with the full rail.
+        issues = tab.js("""(() => {
+            const issues = [];
+            for (const item of tabs) {
+                openView(item, false);
+                const page = el(item.dataset.view);
+                const selected = page.querySelector('[role=tab][aria-selected=true]');
+                for (const button of selected ? page.querySelectorAll('[role=tab]') : [null]) {
+                    if (button) button.click();
+                    if ([document.documentElement, el('stage'), el('pages')].some(n => n.scrollWidth > n.clientWidth))
+                        issues.push(button ? button.id : page.id);
+                }
+                if (selected) selected.click();
+            }
+            return issues;
+        })()""")
+        assert not issues, (width, height, issues)
+    tab.click("#logout")
+    assert tab.js("!scrollPositions.size && el('feedback').hidden && el('toggle_feedback').hidden")
+    login(tab,editor)
+    tab.click("#go_routing")
+    tab.click("#show_connection")
+    assert tab.js("el('pages').scrollTop === 0")
+    tab.click("#logout")
+    print("PASS compact rail, tab overflow and keyboard, scroll memory, search, feedback and lock")
+
+
 def exercise(tab, tmp):
     overview_cache(tab, tmp / "summary")
     policy = tmp / "source.json"
@@ -1198,6 +1337,7 @@ def exercise(tab, tmp):
     server.events, peer.events = [], []
     with serving(server) as origin, serving(peer) as peer_url:
         tab.go(origin + "/")
+        check_workspace(tab, editor)
         reference = check_languages(tab, editor, tmp)
         login(tab, editor)
         check_editors(tab, editor)
@@ -1219,6 +1359,7 @@ def exercise(tab, tmp):
     peer.RequestHandlerClass, peer.events = Peer, []
     with native.running("--web-log", native.log), serving(peer) as peer_url:
         tab.go(native.origin + "/")
+        check_workspace(tab, native)
         assert check_languages(tab, native, root) == reference
         login(tab, native)
         check_editors(tab, native)

@@ -19,7 +19,7 @@
   <label class="secret-field"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 15a6 6 0 1 0-5-5l-7 7v5h5v-3h3v-3l2-2M16 7h.1"/></svg>
     <input id="secret" type="password" autocomplete="off" aria-label="管理金鑰" placeholder="管理金鑰" required maxlength="128">
   </label>
-  <button class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1M8 11V7a4 4 0 0 1 8 0M12 15v2"/></svg><span>解鎖</span></button>
+  <button id="unlock" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1M8 11V7a4 4 0 0 1 8 0M12 15v2"/></svg><span>解鎖</span></button>
   <p id="error" role="alert"></p>
   <div id="login_options" class="login-options">
     <select id="language" autocomplete="off" aria-label="Language / 語言 / 语言">
@@ -114,14 +114,18 @@
   <section id="runtime" hidden>
     <h1>運行狀態</h1>
     <div class="pane-bar">
-      <div class="subnav" role="group" aria-label="運行狀態">
-        <button id="show_service" aria-controls="service" aria-pressed="true">服務與政策</button>
-        <button id="show_changes" aria-controls="changes" aria-pressed="false">變更與草稿</button>
-        <button id="show_lookup" aria-controls="lookup" aria-pressed="false">實際查詢</button>
+      <div class="tab-strip">
+        <button class="tab-step" aria-label="上一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+        <div class="subnav" role="tablist" aria-label="運行狀態">
+          <button id="show_service" aria-controls="service" role="tab" aria-selected="true" tabindex="0">服務與政策</button>
+          <button id="show_changes" aria-controls="changes" role="tab" aria-selected="false" tabindex="-1">變更與草稿</button>
+          <button id="show_lookup" aria-controls="lookup" role="tab" aria-selected="false" tabindex="-1">實際查詢</button>
+        </div>
+        <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
       <button id="refresh_status"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 10a8.5 8.5 0 0 0-15-4L3 9m0-6v6h6M3.5 14a8.5 8.5 0 0 0 15 4l2.5-3m0 6v-6h-6"/></svg>重新讀取</button>
     </div>
-    <div class="subpage" role="group" id="service" aria-labelledby="show_service">
+    <div class="subpage" role="tabpanel" tabindex="0" id="service" aria-labelledby="show_service">
       <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
       <div id="process_status" aria-live="polite"></div>
       <div id="cache_plan" hidden>
@@ -132,7 +136,7 @@
         <button id="keep_snapshot" type="button" hidden>恢復停止時儲存</button>
       </div>
     </div>
-    <div class="subpage" role="group" id="changes" aria-labelledby="show_changes" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="changes" aria-labelledby="show_changes" hidden>
       <div id="change_panel" hidden>
         <h2>準備變更</h2>
         <p>先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。</p>
@@ -155,7 +159,7 @@
         <output id="draft_result" aria-live="polite"></output>
       </details>
     </div>
-    <div class="subpage" role="group" id="lookup" aria-labelledby="show_lookup" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="lookup" aria-labelledby="show_lookup" hidden>
       <p class="empty" id="no_live"></p>
       <div id="live_panel" hidden>
         <h2>實際 DNS 查詢</h2>
@@ -177,9 +181,13 @@
   <section id="filters" hidden>
     <h1>廣告過濾</h1>
     <div class="pane-bar">
-      <div class="subnav" role="group" aria-label="廣告過濾">
-        <button id="show_ad_rules" aria-controls="ad_rules" aria-pressed="true">過濾規則</button>
-        <button id="show_ad_import" aria-controls="ad_import" aria-pressed="false">清單來源</button>
+      <div class="tab-strip">
+        <button class="tab-step" aria-label="上一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+        <div class="subnav" role="tablist" aria-label="廣告過濾">
+          <button id="show_ad_rules" aria-controls="ad_rules" role="tab" aria-selected="true" tabindex="0">過濾規則</button>
+          <button id="show_ad_import" aria-controls="ad_import" role="tab" aria-selected="false" tabindex="-1">清單來源</button>
+        </div>
+        <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
       <label class="switch">啟用過濾<input autocomplete="off" id="enabled" type="checkbox" role="switch"></label>
     </div>
@@ -187,14 +195,14 @@
       <output id="importStatus" aria-live="polite"></output>
       <button id="undoImport" hidden>復原上次匯入</button>
     </div>
-    <div class="subpage" role="group" id="ad_rules" aria-labelledby="show_ad_rules">
+    <div class="subpage" role="tabpanel" tabindex="0" id="ad_rules" aria-labelledby="show_ad_rules">
       <div class="filter-heading">
         <div><label for="rules">DNS 過濾規則</label></div>
         <label for="response">封鎖回應</label>
         <select autocomplete="off" id="response"><option value="nxdomain">NXDOMAIN · 網域不存在</option><option value="refused">REFUSED · 拒絕查詢</option></select>
       </div>
       <div class="control-bar" id="ad_tools">
-        <label class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="ad_search" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋規則或註解" aria-label="搜尋規則或註解"></label>
+        <div class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="ad_search" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋規則或註解" aria-label="搜尋規則或註解"><button class="clear-find" type="button" aria-label="清除搜尋" aria-controls="ad_search"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
         <span id="ad_match" role="status"></span>
         <button id="ad_find">下一筆</button>
       </div>
@@ -207,7 +215,7 @@
         <code>0.0.0.0 tracker.example</code><p>只封鎖完整名稱，亦可直接填網域</p>
       </details>
     </div>
-    <div class="subpage" role="group" id="ad_import" aria-labelledby="show_ad_import" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="ad_import" aria-labelledby="show_ad_import" hidden>
       <h2>清單來源更新與 SHA-256 核對</h2>
       <p>從可信管道另行取得原始檔摘要，填入後再匯入。沒有預期摘要時，清單將以未驗證狀態加入。</p>
       <div class="source-fields">
@@ -229,19 +237,22 @@
   </section>
   <section id="routing" hidden>
     <h1>分流與代理</h1>
-    <div class="subnav" role="group" aria-label="分流與代理">
-      <button id="show_priority" aria-controls="priority" aria-pressed="true">優先規則</button>
-      <button id="show_domains" aria-controls="domains" aria-pressed="false">網域與代理</button>
-      <button id="show_groups" aria-controls="groups" aria-pressed="false">上游群組</button>
-      <button id="show_connection" aria-controls="connection" aria-pressed="false">監聽與上游</button>
-      <button id="show_set_import" aria-controls="set_import" aria-pressed="false">清單匯入</button>
-      <button id="show_route_test" aria-controls="route_test" aria-pressed="false">分流試算</button>
+    <div class="tab-strip">
+      <button class="tab-step" aria-label="上一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+      <div class="subnav" role="tablist" aria-label="分流與代理">
+        <button id="show_priority" aria-controls="priority" role="tab" aria-selected="true" tabindex="0">優先規則</button>
+        <button id="show_domains" aria-controls="domains" role="tab" aria-selected="false" tabindex="-1">網域與代理</button>
+        <button id="show_groups" aria-controls="groups" role="tab" aria-selected="false" tabindex="-1">上游群組</button>
+        <button id="show_connection" aria-controls="connection" role="tab" aria-selected="false" tabindex="-1">監聽與上游</button>
+        <button id="show_set_import" aria-controls="set_import" role="tab" aria-selected="false" tabindex="-1">清單匯入</button>
+        <button id="show_route_test" aria-controls="route_test" role="tab" aria-selected="false" tabindex="-1">分流試算</button>
+      </div>
+      <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
     </div>
-    <div class="subpage" role="group" id="priority" aria-labelledby="show_priority">
+    <div class="subpage" role="tabpanel" tabindex="0" id="priority" aria-labelledby="show_priority">
       <div class="rule-toolbar">
-        <label class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-          <input id="rule_search" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋規則、類型或目標" aria-label="搜尋規則、類型或目標">
-        </label>
+        <div class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="rule_search" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋規則、類型或目標" aria-label="搜尋規則、類型或目標"><button class="clear-find" type="button" aria-label="清除搜尋" aria-controls="rule_search"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
         <button id="rule_mode"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span id="mode_text">原文編輯</span></button>
         <button id="rule_add" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新增規則</button>
       </div>
@@ -263,7 +274,7 @@
         <p><code>gray domain:cdn.example · fallback full:video.example</code></p>
       </details>
     </div>
-    <div class="subpage" role="group" id="domains" aria-labelledby="show_domains" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="domains" aria-labelledby="show_domains" hidden>
     <div class="columns">
       <div>
         <p>每行一個網域後綴，請勿加入重疊項目。</p>
@@ -302,7 +313,7 @@
       </div>
     </details>
     </div>
-    <div class="subpage" role="group" id="groups" aria-labelledby="show_groups" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="groups" aria-labelledby="show_groups" hidden>
       <div class="row"><h2>上游群組</h2>
         <button type="button" id="add_group" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新增群組</button>
       </div>
@@ -315,7 +326,7 @@
         <code>group:media domain:video.example</code>
       </details>
     </div>
-    <div class="subpage" role="group" id="connection" aria-labelledby="show_connection" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="connection" aria-labelledby="show_connection" hidden>
       <h2>DNS 監聽埠與加密上游</h2>
       <p>只修改草稿。DoH 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
       <label for="listen_port">回環 DNS 埠</label>
@@ -403,7 +414,7 @@
         </div>
       </div>
     </div>
-    <div class="subpage" role="group" id="set_import" aria-labelledby="show_set_import" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="set_import" aria-labelledby="show_set_import" hidden>
       <h2>匯入 MosDNS 清單</h2>
       <p>網域清單會寫入優先規則，IP 清單會寫入解析策略。取代會清空整個目標欄位。</p>
       <p>Hosts 檔每行填一個 IP 和一或多個名稱，轉入本地紀錄。只讀取手動選取的檔案。</p>
@@ -467,7 +478,7 @@
       <button id="set_apply" type="button" disabled>加入表單</button>
       <button id="set_undo" type="button" hidden>復原上次清單變更</button>
     </div>
-    <div class="subpage" role="group" id="route_test" aria-labelledby="show_route_test" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="route_test" aria-labelledby="show_route_test" hidden>
       <h2>試算草稿分流</h2>
       <p>使用目前表單，包含未儲存的變更。只預測規則與可能路徑，不會送出 DNS 查詢。</p>
       <div class="fields">
@@ -498,12 +509,16 @@
   </section>
   <section id="records" hidden>
     <h1>本地紀錄</h1>
-    <div class="subnav" role="group" aria-label="本地紀錄">
-      <button id="show_host_table" aria-controls="host_table" aria-pressed="true">固定解析</button>
-      <button id="show_reverse" aria-controls="reverse" aria-pressed="false">反向解析</button>
-      <button id="show_aliases" aria-controls="aliases" aria-pressed="false">重新導向與私有區</button>
+    <div class="tab-strip">
+      <button class="tab-step" aria-label="上一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+      <div class="subnav" role="tablist" aria-label="本地紀錄">
+        <button id="show_host_table" aria-controls="host_table" role="tab" aria-selected="true" tabindex="0">固定解析</button>
+        <button id="show_reverse" aria-controls="reverse" role="tab" aria-selected="false" tabindex="-1">反向解析</button>
+        <button id="show_aliases" aria-controls="aliases" role="tab" aria-selected="false" tabindex="-1">重新導向與私有區</button>
+      </div>
+      <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
     </div>
-    <div class="subpage" role="group" id="host_table" aria-labelledby="show_host_table">
+    <div class="subpage" role="tabpanel" tabindex="0" id="host_table" aria-labelledby="show_host_table">
         <label class="switch">停用固定解析<input autocomplete="off" id="disable_hosts" type="checkbox" role="switch"></label>
         <p>保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。</p>
       <div class="fields">
@@ -519,7 +534,7 @@
         </div>
       </div>
     </div>
-    <div class="subpage" role="group" id="reverse" aria-labelledby="show_reverse" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="reverse" aria-labelledby="show_reverse" hidden>
       <div class="fields">
         <div>
           <label for="ptr">反向解析 · PTR</label>
@@ -533,7 +548,7 @@
         </div>
       </div>
     </div>
-    <div class="subpage" role="group" id="aliases" aria-labelledby="show_aliases" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="aliases" aria-labelledby="show_aliases" hidden>
       <div class="fields">
         <div>
           <label for="redirects">網域重新導向</label>
@@ -550,11 +565,15 @@
   </section>
   <section id="resolution" hidden>
     <h1>解析策略</h1>
-    <div class="subnav" role="group" aria-label="解析策略">
-      <button id="show_ip_policy" aria-controls="ip_policy" aria-pressed="true">灰名單與 IP</button>
-      <button id="show_ttl_policy" aria-controls="ttl_policy" aria-pressed="false">快取與 DDNS</button>
+    <div class="tab-strip">
+      <button class="tab-step" aria-label="上一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+      <div class="subnav" role="tablist" aria-label="解析策略">
+        <button id="show_ip_policy" aria-controls="ip_policy" role="tab" aria-selected="true" tabindex="0">灰名單與 IP</button>
+        <button id="show_ttl_policy" aria-controls="ttl_policy" role="tab" aria-selected="false" tabindex="-1">快取與 DDNS</button>
+      </div>
+      <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
     </div>
-    <div class="subpage" role="group" id="ip_policy" aria-labelledby="show_ip_policy">
+    <div class="subpage" role="tabpanel" tabindex="0" id="ip_policy" aria-labelledby="show_ip_policy">
     <label class="switch">停止向上游查詢 AAAA<input id="suppress_upstream_aaaa" autocomplete="off" type="checkbox" role="switch"></label>
     <p>保留本地紀錄與封鎖結果。其餘 AAAA 回空答案，不讀取分流快取，不影響系統 IPv6。</p>
       <div class="fields">
@@ -580,7 +599,7 @@
         </div>
       </div>
     </div>
-    <div class="subpage" role="group" id="ttl_policy" aria-labelledby="show_ttl_policy" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="ttl_policy" aria-labelledby="show_ttl_policy" hidden>
       <div class="fields">
         <div>
           <label for="ddns_domains">動態 DNS 網域</label>
@@ -599,10 +618,14 @@
   <section id="history" hidden>
     <h1>查詢紀錄</h1>
     <div class="pane-bar">
-      <div class="subnav" role="group" aria-label="查詢紀錄">
-        <button id="show_queries" aria-controls="queries" aria-pressed="true">查詢明細</button>
-        <button id="show_transfers" aria-controls="transfers" aria-pressed="false">上游轉送</button>
-        <button id="show_logging" aria-controls="logging" aria-pressed="false">紀錄設定</button>
+      <div class="tab-strip">
+        <button class="tab-step" aria-label="上一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+        <div class="subnav" role="tablist" aria-label="查詢紀錄">
+          <button id="show_queries" aria-controls="queries" role="tab" aria-selected="true" tabindex="0">查詢明細</button>
+          <button id="show_transfers" aria-controls="transfers" role="tab" aria-selected="false" tabindex="-1">上游轉送</button>
+          <button id="show_logging" aria-controls="logging" role="tab" aria-selected="false" tabindex="-1">紀錄設定</button>
+        </div>
+        <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
       <div class="source-actions" id="log_actions">
         <button id="clear_logs" disabled>清除畫面</button>
@@ -611,11 +634,11 @@
     </div>
     <p id="log_scope">核心輸出可能含客戶端 IP 與網域。此處只在手動讀取時顯示指定日誌末端最多 500 筆，不顯示 IP。</p>
     <p id="hint" role="status"></p>
-    <div class="subpage" role="group" id="queries" aria-labelledby="show_queries">
+    <div class="subpage" role="tabpanel" tabindex="0" id="queries" aria-labelledby="show_queries">
       <div id="report" hidden>
         <div id="stats"></div>
         <div class="control-bar" id="log_tools">
-          <label class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input autocomplete="off" id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋查詢網域"></label>
+          <div class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input autocomplete="off" id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋查詢網域"><button class="clear-find" type="button" aria-label="清除搜尋" aria-controls="search"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
           <select id="log_result" autocomplete="off" aria-label="結果">
             <option value="">所有結果</option><option value="blocked">已封鎖</option><option value="failed">查詢失敗</option>
             <option value="0">NOERROR</option><option value="3">NXDOMAIN</option><option value="5">REFUSED</option>
@@ -632,7 +655,7 @@
         <p id="top"></p>
       </div>
     </div>
-    <div class="subpage" role="group" id="transfers" aria-labelledby="show_transfers" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="transfers" aria-labelledby="show_transfers" hidden>
       <p class="empty" id="no_forwards"></p>
       <div id="forwards" hidden>
         <h2>上游轉送</h2><p id="forward_info"></p>
@@ -642,7 +665,7 @@
         <ul id="member_warnings"></ul>
       </div>
     </div>
-    <div class="subpage" role="group" id="logging" aria-labelledby="show_logging" hidden>
+    <div class="subpage" role="tabpanel" tabindex="0" id="logging" aria-labelledby="show_logging" hidden>
       <label class="switch">政策中啟用查詢摘要<input autocomplete="off" type="checkbox" role="switch" id="querylog"></label>
       <label class="switch">記錄快取分支<input autocomplete="off" type="checkbox" role="switch" id="cache_log"></label>
       <p>需啟用查詢摘要並設定快取筆數。每次經過快取的查詢會多記一行，可能含轉址後的名稱。</p>
@@ -653,9 +676,11 @@
       </div>
   <footer>
     <div><div class="version-line" role="status"><strong id="version">政策草稿</strong><span id="saved_state"></span><span id="edit_state"></span></div><p>草稿不代表服務現況。儲存會建立新目錄，不會重載服務。</p></div>
-    <div class="row"><button id="reset">捨棄編輯</button><button id="preview">檢查差異</button><button id="save" class="primary">儲存草稿</button></div>
+    <div class="row draft-actions">
+      <button id="toggle_feedback" aria-controls="feedback" aria-expanded="false" aria-label="操作訊息" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 10v5M12 7h.01"/></svg></button>
+      <button id="reset"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 3 8"/></svg><span>捨棄編輯</span></button><button id="preview"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h7v14H3zM14 5h7v14h-7z"/></svg><span>檢查差異</span></button><button id="save" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zM7 3v6h9V3M7 21v-8h10v8"/></svg><span>儲存草稿</span></button></div>
   </footer>
-  <div id="feedback">
+  <div id="feedback" hidden>
   <output id="notice" aria-live="polite"></output>
   <details id="comparison" hidden>
     <summary id="hashes"></summary>
@@ -688,7 +713,13 @@
   </dialog>
   <dialog id="text_dialog" aria-labelledby="text_title">
     <h2 id="text_title"></h2>
-    <textarea id="text_value" rows="16" aria-labelledby="text_title" autocomplete="off" spellcheck="false"></textarea>
+    <div class="control-bar" id="text_tools">
+      <div class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="text_find" type="search" autocomplete="off" spellcheck="false" placeholder="在文字中尋找" aria-label="在文字中尋找"><button class="clear-find" type="button" aria-label="清除搜尋" aria-controls="text_find"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
+      <small id="text_match" role="status"></small>
+      <button id="text_prev" aria-label="上一筆"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+      <button id="text_next" aria-label="下一筆"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    </div>
+    <textarea id="text_value" wrap="off" rows="16" aria-labelledby="text_title" autocomplete="off" spellcheck="false"></textarea>
     <div class="dialog-actions"><span id="text_count"></span><button id="text_cancel">取消</button><button id="text_apply" class="primary">加入表單</button></div>
   </dialog>
 </main>

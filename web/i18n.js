@@ -2,6 +2,12 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["上一個分頁",["Previous tab","上一个选项卡"]],
+  ["下一個分頁",["Next tab","下一个选项卡"]],
+  ["清除搜尋",["Clear search","清除搜索"]],
+  ["在文字中尋找",["Find in text","在文本中查找"]],
+  ["上一筆",["Find previous","上一条"]],
+  ["操作訊息",["Action feedback","操作消息"]],
   ["變更與草稿",["Changes & drafts","变更与草稿"]],
   ["實際查詢",["Live query","实际查询"]],
   ["設定項目",["Setting","设置项"]],
@@ -481,13 +487,6 @@ function t(key, ...args) {
   return text.replace(/\{(\d+)\}/g, (match, i) => args[i] ?? match);
 }
 
-function labelAppearance() {
-  for (const mode of ["system", "light", "dark"]) {
-    const button = document.getElementById("theme_" + mode);
-    button.title = button.getAttribute("aria-label");
-  }
-}
-
 function setupLanguage() {
   const labels = [];
   const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
@@ -502,17 +501,20 @@ function setupLanguage() {
       const key = field.getAttribute(attr);
       if (messages.has(key)) labels.push(() => field.setAttribute(attr, t(key)));
     }
+    if (field.matches("button[aria-label]")) {
+      const title = () => { field.title = field.getAttribute("aria-label"); };
+      title();
+      labels.push(title);
+    }
   }
   language.onchange = () => {
     document.documentElement.lang = language.value;
     document.getElementById("error").textContent = "";
     for (const update of labels) update();
-    labelAppearance();
     // Locking replaces these two original text nodes.
     document.getElementById("endpoint").textContent = t("本機管理");
     document.getElementById("version").textContent = t("政策草稿");
   };
   language.value = "zh-Hant";
-  labelAppearance();
 }
 setupLanguage();

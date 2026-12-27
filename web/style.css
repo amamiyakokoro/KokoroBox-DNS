@@ -71,7 +71,7 @@ code{margin-top:14px}
 #rail,#stage,#workspace{min-width:0;min-height:0;display:flex;flex-direction:column}
 #rail{border-right:1px solid var(--line);background:var(--bg)}
 .brand{padding:16px;min-height:70px;letter-spacing:-.4px;font-size:17px}
-nav{padding:0 10px 16px;flex:1;overflow:auto;scrollbar-width:thin}
+nav{padding:0 10px 16px;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .caption{margin:18px 10px 7px;color:var(--muted);font-size:12px;font-weight:550}
 .caption:first-child{margin-top:6px}
 nav button{width:100%;min-height:55px;justify-content:flex-start;gap:10px;text-align:left;border-radius:13px;margin-bottom:5px;padding:8px 10px;border-color:transparent;background:transparent}
@@ -81,7 +81,7 @@ nav button:hover:not(:disabled){background:var(--surface);border-color:var(--lin
 nav button[aria-pressed=true],nav button[aria-pressed=true]:hover{background:var(--tint);border-color:color-mix(in srgb,var(--accent) 45%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 9%,transparent)}
 nav button[aria-pressed=true] .tile{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--blue)}
 nav b,nav small{display:block}
-nav b{font-size:14px;font-weight:550}
+nav b{font-size:14px;font-weight:600}
 nav small{font-size:12px;font-weight:400;line-height:16px;margin-top:2px}
 .rail-bottom{border-top:1px solid var(--line);padding:14px 18px;display:grid;gap:13px;justify-items:start}
 .endpoint-label{gap:8px}
@@ -94,8 +94,8 @@ header{height:49px;flex:none;border-bottom:1px solid var(--line);padding:0 14px}
 #page_title:focus{outline:none}
 #logout{margin-left:auto}
 #logout svg{width:16px;height:16px}
-#workspace{flex:1}
-#pages{min-height:0;overflow:auto;flex:1;scrollbar-width:thin;scroll-padding:20px}
+#workspace{flex:1;container:workspace / inline-size}
+#pages{container:pages / inline-size;min-height:0;overflow:auto;flex:1;scrollbar-width:thin;scroll-padding:20px}
 section{max-width:1180px;padding:24px 32px 38px;margin:auto}
 section>h1,section>.row h1{display:none}
 section>.row{margin-bottom:14px;justify-content:flex-end}
@@ -128,7 +128,7 @@ textarea+label{display:block;margin-top:20px}
 footer{border-top:1px solid var(--line);padding:12px 24px;flex:none;background:var(--surface)}
 footer p{margin:2px 0 0;font-size:12px}
 #feedback{max-height:24vh;overflow:auto;background:var(--surface);flex:none}
-#feedback:not(:has(#notice:empty + [hidden])){padding:0 24px 12px}
+#feedback:not([hidden]){padding:0 24px 12px}
 #comparison{margin:6px 0}
 #comparison code{margin-top:6px}
 #stats{font-weight:600;font-size:16px;margin-top:22px}
@@ -145,8 +145,7 @@ th{position:sticky;top:0;color:var(--muted);font-size:12px;background:var(--soft
   .compact #appearance{flex-direction:column}
 }
 @media(max-width:985px){
-  .columns,.fields{grid-template-columns:1fr;gap:10px}
-  .columns>aside{border:0;padding:0}
+  dialog .fields{grid-template-columns:1fr;gap:10px}
   section{padding:20px}
   footer{padding:10px 18px}
   footer p{display:none}
@@ -166,7 +165,7 @@ th{position:sticky;top:0;color:var(--muted);font-size:12px;background:var(--soft
   footer{gap:6px;padding:9px 14px}
   footer .row{gap:6px}
   footer button{padding:7px 9px}
-  #feedback:not(:has(#notice:empty + [hidden])){padding:0 14px 9px}
+  #feedback:not([hidden]){padding:0 14px 9px}
   #appearance button{padding:9px 12px}
   #logout{padding:9px}
 }
@@ -178,7 +177,7 @@ th{position:sticky;top:0;color:var(--muted);font-size:12px;background:var(--soft
   .brand{min-height:56px;padding-block:8px}
 }
 @keyframes slide-in{from{transform:translateX(-14px);opacity:.6}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* Keep the summary separate from editable fields and the manual log viewer. */
 #page_title{flex:1}
@@ -246,9 +245,18 @@ dd{font-size:16px;font-weight:560;margin:6px 0 0;font-variant-numeric:tabular-nu
 }
 
 /* DNS editing workspaces */
-.subnav{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 22px;background:var(--soft);width:fit-content;padding:4px;border-radius:13px}
-.subnav button{background:transparent;border:0;color:var(--muted);padding:8px 13px;transition:background .15s,color .15s}
-.subnav button[aria-pressed=true]{color:var(--ink);background:var(--surface);box-shadow:0 1px 4px #0002}
+/* Keep the selected tab visible even when the rail takes up part of the width. */
+.tab-strip{display:flex;min-width:0;max-width:100%;align-items:center;gap:4px}
+section>.tab-strip{margin-bottom:20px}
+.subnav{position:relative;display:flex;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;gap:2px;background:var(--soft);padding:4px;border-radius:12px}
+.subnav::-webkit-scrollbar{display:none}
+.subnav button{white-space:nowrap;flex:none;padding:6px 12px;min-height:30px;border:0;background:transparent;color:var(--muted);border-radius:9px}
+.subnav button:focus-visible{outline-offset:0}
+.subnav button[aria-selected=true]{color:var(--ink);background:var(--surface);box-shadow:0 1px 4px #0002}
+.subnav button[aria-selected=false]:hover:not(:disabled){color:var(--ink);background:color-mix(in srgb,var(--surface) 66%,transparent)}
+.tab-step{display:none;border:0;background:transparent;flex:none;padding:8px;color:var(--blue)}
+.overflow .tab-step{display:inline-flex}
+.overflow .subnav{flex:1}
 .subpage h2{margin:0;padding:0 0 8px;border:0}
 .subpage .fields{gap:16px 24px}
 .subpage .fields>div,.subpage .columns>div{min-width:0}
@@ -275,7 +283,7 @@ button.expand{font-size:20px;padding:4px 7px;border:none;color:var(--muted);marg
 button.expand:hover{color:var(--blue)}
 .rule-toolbar{display:flex;align-items:center;gap:9px}
 .find{display:flex;align-items:center;position:relative;flex:1;min-width:0}
-.find svg{position:absolute;left:12px;color:var(--muted);pointer-events:none}
+.find>svg{position:absolute;left:12px;color:var(--muted);pointer-events:none}
 #rule_search{margin:0;padding:8px 8px 8px 38px;height:38px;font-weight:400}
 .rule-toolbar button{height:38px}
 .rule-meta{color:var(--muted);font-size:12px;margin:18px 2px 8px}
@@ -318,17 +326,14 @@ dialog .fields{gap:12px}
 #text_value{height:60dvh;resize:none}
 #text_count{color:var(--muted);font-size:12px}
 @media(max-width:960px){
-  .subnav{width:100%}
-  .subnav button{flex:1 0 28%;padding-inline:6px}
   .group-fields{gap:2px 12px}
-  :is(#ip_policy,#aliases,#host_table) .fields>div>p:not(.switch+p){min-height:0}
 }
 @media(max-width:600px){
-  .subnav{margin-bottom:16px}
   .subnav button{font-size:12px}
   .rule-toolbar{flex-wrap:wrap}
   .rule-toolbar .find{flex-basis:100%}
-  .rule-toolbar button{flex:1}
+  .rule-toolbar>button{flex:1}
+  #connection>.fields>div:has(>.switch){margin-bottom:6px}
   .rule-meta{gap:4px}
   .rule-row button.rule-edit{gap:6px;padding-inline:2px}
   .rule-row{padding-right:0;gap:0}
@@ -345,7 +350,6 @@ dialog .fields{gap:12px}
 }
 .pane-bar,.process-line,#stats{justify-content:space-between}
 .pane-bar{margin-bottom:20px}
-.pane-bar .subnav{margin-bottom:0}
 .pane-bar .switch{gap:14px;padding:0 4px}
 .pane-bar svg{width:15px;height:15px}
 .control-bar{margin:12px 0;gap:8px}
@@ -353,7 +357,7 @@ dialog .fields{gap:12px}
 .control-bar .find input{padding-left:38px;font-weight:400}
 .control-bar :is(input,select,button),.filter-heading select{height:37px;margin:0;font-size:13px}
 .control-bar select,.filter-heading select{width:auto}
-.control-bar .find svg{width:16px;height:16px}
+.control-bar .find>svg{width:16px;height:16px}
 #filters .filter-heading{margin-bottom:16px}
 .filter-heading>div{margin-right:auto;font-size:16px}
 .filter-heading>label,#ad_match,#log_count{color:var(--muted);font-size:12px}
@@ -372,7 +376,7 @@ dialog .fields{gap:12px}
 #ad_sources strong{color:var(--blue);font-size:14px}
 #ad_sources small{font-weight:400}
 #log_scope,#hint{margin-bottom:6px}
-#history:has(#show_logging[aria-pressed=true]) :is(#log_actions,#hint){display:none}
+#history:has(#show_logging[aria-selected=true]) :is(#log_actions,#hint){display:none}
 #stats{margin:14px 0 16px;padding:12px 0;border-block:1px solid var(--line);font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
 #stats strong{font-weight:600}
 #stats small{font-weight:450;font-size:12px}
@@ -417,15 +421,12 @@ dialog .fields{gap:12px}
 #runtime #live_panel .fields{gap:12px}
 #runtime #live_panel button{margin:4px 6px 8px 0}
 @media(max-width:960px){
-  .pane-bar .subnav{flex:1;min-width:min(100%,320px)}
-  .pane-bar .subnav button{flex:1 1 auto}
   .pane-bar .source-actions{margin-left:auto}
   .config-grid span{padding:9px}
   #log_tools .find{flex-basis:100%}
 }
 @media(max-width:760px){
   .pane-bar{gap:8px;margin-bottom:14px}
-  #history .subnav,#runtime .subnav{min-width:100%}
   #refresh_status,#filters .pane-bar .switch{margin-left:auto}
   .source-fields{grid-template-columns:1fr;gap:0}
   .filter-heading>div{width:100%}
@@ -443,4 +444,125 @@ dialog .fields{gap:12px}
   .config-grid span:first-child{grid-column:1/-1;font-size:12px;padding-bottom:2px}
   .config-head span:first-child{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
   .config-grid>div:last-child span:not(:first-child){font-size:11px}
+}
+
+/* Shared controls, editing feedback and constrained windows. */
+#login[aria-busy=true] #unlock svg{display:none}
+#login[aria-busy=true] #unlock:before{content:"";width:14px;height:14px;border:2px solid;border-top-color:transparent;border-radius:50%;animation:spin .75s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+input[type=search]::-webkit-search-cancel-button{display:none}
+.find input[type=search]{padding-right:38px}
+.find .clear-find{position:absolute;right:3px;border:0;padding:7px;width:31px;height:31px;background:transparent;color:var(--muted);border-radius:50%}
+.find .clear-find:hover:not(:disabled){background:var(--surface);color:var(--ink)}
+.find .clear-find svg{width:15px;height:15px}
+.find input:is(:placeholder-shown,:disabled)+button{display:none}
+#text_dialog[open]{display:flex;flex-direction:column;overflow:auto;max-height:94dvh}
+#text_dialog h2,#text_dialog .dialog-actions{margin:0}
+#text_dialog #text_value{min-height:90px;margin:0 0 14px}
+#text_tools{flex:none;gap:6px}
+#text_tools .find{min-width:100px}
+#text_tools input{height:36px}
+#text_tools>button{width:34px;padding:6px}
+#text_match:empty,#ad_match:empty{display:none}
+#text_match{font-size:12px}
+dialog[open]{animation:appear .14s ease-out}
+@keyframes appear{from{opacity:.35;transform:translateY(4px)}}
+footer>div:first-child{flex:1 1 220px;min-width:0}
+.draft-actions{margin-left:auto;align-items:stretch}
+.draft-actions button svg{height:16px;width:16px}
+@container workspace (max-width:860px){
+  footer p{display:none}
+  footer .draft-actions>button:not(#toggle_feedback) svg{display:none}
+}
+@container workspace (max-width:610px){
+  footer>div:first-child{flex-basis:100%}
+  footer .draft-actions{width:100%;gap:6px}
+  footer .draft-actions button{flex:1;padding-inline:4px}
+}
+#toggle_feedback{flex:none;min-width:36px;padding:8px;color:var(--blue);border-color:transparent;background:var(--tint)}
+#toggle_feedback.bad{color:var(--red);background:color-mix(in srgb,var(--red) 10%,var(--surface))}
+#toggle_feedback[aria-expanded=false]{background:transparent;border-color:var(--line)}
+#feedback{scrollbar-width:thin;overscroll-behavior:contain}
+#feedback:not([hidden]){animation:appear .12s ease-out}
+#notice:not(:empty){padding:10px 12px;border-radius:10px;background:var(--tint);font-size:13px}
+#notice.bad{background:color-mix(in srgb,var(--red) 9%,var(--surface))}
+#comparison summary{font-size:13px;padding:8px 0}
+#edit_state.warn{font-weight:600}
+#rail .brand{gap:10px}
+#rail .dot.online{box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 12%,transparent)}
+#shell.compact .brand{justify-content:center}
+#shell.compact .brand img{width:34px;height:34px}
+#shell.compact #appearance button{padding:7px}
+#workspace :is(.subpage,.table,textarea){scrollbar-width:thin}
+#workspace .subpage:focus-visible{outline-offset:4px;border-radius:8px}
+#workspace .table{overscroll-behavior-x:contain}
+/* Desktop settings rows use a fixed label column when there is room. */
+@container pages (min-width:500px){
+  #connection>.fields>div,#connection [id$="_secondary_fields"]{
+    display:grid;align-content:start;align-items:center;gap:9px 12px;
+    grid-template-columns:minmax(94px,28%) minmax(0,1fr)
+  }
+  #connection>.fields :is(h2,.switch,[id$="_secondary_fields"]){grid-column:1/-1}
+  #connection>.fields [id$="_path_field"]{display:contents}
+  #connection>.fields label:not(.switch){color:var(--muted);font-size:13px;font-weight:500}
+  #connection>.fields :is(input,select){margin:0}
+  #connection>.fields h2{padding-bottom:2px}
+}
+@container pages (max-width:729px){
+  .columns,.fields{grid-template-columns:1fr;gap:10px}
+  .columns>aside{padding-left:0;border-left:none}
+  :is(#ip_policy,#aliases,#host_table) .fields>div>p:not(.switch+p){min-height:0}
+  .pane-bar{gap:8px}
+  .pane-bar .source-actions{margin-left:auto}
+}
+@media(min-height:560px){
+  #pages{scroll-padding-top:76px}
+  section>.tab-strip{position:sticky;top:0;z-index:2;background:var(--surface);padding-block:10px;margin-block:-10px 10px}
+}
+@media(max-width:1020px){
+  .subnav button{padding:7px 10px}
+}
+@media(max-width:760px){
+  .subnav button{min-height:34px}
+  .tab-step{width:30px;padding:10px 4px}
+  #workspace :is(input:not([type=checkbox]),select,textarea),#text_tools input{font-size:16px}
+  #workspace #log_tools select{font-size:14px}
+  .rule-row .rule-move{min-height:40px;min-width:36px}
+  button.expand{min-height:36px;min-width:36px}
+  .pane-bar .source-actions{margin-left:auto}
+  #workspace .switch{min-height:40px}
+  .draft-actions>button{min-height:38px}
+}
+@media(max-height:540px){
+  #login{padding:12px 0;min-height:100dvh}
+  #login .app-icon{width:44px;height:44px}
+  #login h1{font-size:20px;margin-top:6px}
+  #login .secret-field,#login .login-options{margin:6px 0}
+  #login p{margin:4px 0}
+  #rail .brand{min-height:50px;padding-block:6px}
+  #rail .rail-bottom{gap:6px;padding-block:6px}
+  #rail nav button{min-height:42px;padding-block:4px;margin-bottom:2px}
+  #rail nav small{display:none}
+  #stage header{height:40px}
+  #stage footer{gap:3px;padding:5px 12px}
+  #stage .version-line{font-size:12px}
+  #stage footer button{min-height:32px;padding-block:5px}
+  #stage #notice:not(:empty){padding:5px 9px}
+  #stage footer p{display:none}
+  #feedback:not([hidden]){padding:0 12px 5px;max-height:22dvh}
+  section{padding-block:12px}
+  section>.tab-strip,.pane-bar{margin-bottom:12px}
+  #text_dialog{padding-block:12px}
+  #text_dialog h2{font-size:15px}
+  #text_tools{margin-block:6px}
+}
+@media(max-height:400px){
+  #rail{overflow:auto}
+  #rail nav{flex:none;overflow:visible}
+  #rail .rail-bottom{margin-top:auto}
+}
+@media(max-width:420px){
+  #text_tools:not(:has(#text_match:empty)) .find{flex-basis:100%}
+  #text_tools #text_match{margin-right:auto}
+  #text_dialog .dialog-actions{margin-top:0}
 }

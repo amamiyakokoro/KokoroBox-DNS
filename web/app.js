@@ -1,7 +1,16 @@
 "use strict";
 const el = id => document.getElementById(id);
 let token = "", data, recent = [], generation = 0;
+function showFeedback(open) {
+  el("feedback").hidden = !open;
+  el("toggle_feedback").setAttribute("aria-expanded", String(open));
+  if (open) el("feedback").scrollTop = 0;
+}
+el("toggle_feedback").onclick = () => showFeedback(el("feedback").hidden);
 const note = (text, error = false) => {
+  el("toggle_feedback").hidden = !text;
+  el("toggle_feedback").classList.toggle("bad", error);
+  showFeedback(!!text);
   trackEdits();
   el("comparison").hidden = true;
   el("test_result").textContent = "";
@@ -26,38 +35,61 @@ async function api(name, body = {}) {
   }
   return value;
 }
-// Search the literal buffer, including source boundaries, without altering it.
-const adSearch = el("ad_search");
-let adOffset = 0;
-function resetFind() {
-  adOffset = 0;
-  el("ad_match").textContent = "";
-  el("ad_find").disabled = !adSearch.value;
-}
-adSearch.oninput = resetFind;
-adSearch.onkeydown = event => {
-  if (event.key === "Enter" && !event.isComposing) el("ad_find").click();
-};
-el("ad_find").onclick = () => {
-  const rules = el("rules"), text = rules.value;
-  const query = adSearch.value;
-  if (!query) return;
-  // Only fold ASCII. Non-ASCII case conversion can change selection offsets.
-  const fold = s => s.replace(/[A-Z]/g, c => c.toLowerCase());
-  const body = fold(text), needle = fold(query);
-  let index = body.indexOf(needle, adOffset);
-  if (index < 0) index = body.indexOf(needle);
-  if (index < 0) {
-    el("ad_match").textContent = t("找不到相符文字");
-    return;
+// Literal matching in the original buffer. Only fold ASCII so offsets remain
+// valid even when Unicode lowercasing would insert extra code points.
+function textFinder(field, search, result, next, previous) {
+  let last = -1;
+  function reset() {
+    last = -1;
+    result.textContent = "";
+    next.disabled = !search.value;
+    if (previous) previous.disabled = next.disabled;
   }
-  adOffset = index + needle.length;
-  const line = text.slice(0,index).split("\n").length;
-  el("ad_match").textContent = t("第 {0} 行", line);
-  rules.focus();
-  rules.setSelectionRange(index, adOffset);
-  rules.scrollTop = (line - 1) * parseFloat(getComputedStyle(rules).lineHeight) - rules.clientHeight / 2;
-};
+  function find(backward) {
+    if (!search.value) return;
+    const fold = s => s.replace(/[A-Z]/g, c => c.toLowerCase());
+    const text = field.value, body = fold(text), needle = fold(search.value);
+    let index = backward ? body.lastIndexOf(needle, last > 0 ? last - 1 : body.length)
+      : body.indexOf(needle, last < 0 ? 0 : last + needle.length);
+    if (index < 0) index = backward ? body.lastIndexOf(needle) : body.indexOf(needle);
+    if (index < 0) {
+      result.textContent = t("找不到相符文字");
+      return;
+    }
+    last = index;
+    const line = text.slice(0,index).split("\n").length;
+    result.textContent = t("第 {0} 行", line);
+    field.focus();
+    field.setSelectionRange(index, index + needle.length);
+    field.scrollTop = (line - 1) * parseFloat(getComputedStyle(field).lineHeight) - field.clientHeight / 2;
+  }
+  next.onclick = () => find(false);
+  if (previous) previous.onclick = () => find(true);
+  search.oninput = reset;
+  search.onkeydown = e => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      find(e.shiftKey);
+      // Keep Enter repeatable without editing the selected match.
+      search.focus({preventScroll:true});
+    }
+  };
+  return reset;
+}
+const adSearch = el("ad_search");
+const resetFind = textFinder(el("rules"),adSearch,el("ad_match"),el("ad_find"));
+for (const clear of document.querySelectorAll(".clear-find")) {
+  const search = el(clear.getAttribute("aria-controls"));
+  clear.onclick = () => {
+    updateField(search, "");
+    search.focus();
+  };
+  search.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.isComposing || !search.value) return;
+    e.preventDefault();
+    clear.click();
+  });
+}
 el("open_sources").onclick = () => el("show_ad_import").click();
 
 // A source marker is editable metadata, never evidence of authenticity.
@@ -265,18 +297,65 @@ function readGroups() {
 }
 // Subpages only change visibility. All policy fields remain in the same form.
 const subnavs = document.querySelectorAll(".subnav");
+const panes = new Map(), scrollPositions = new Map();
+let currentView = "";
+function scrollKey() {
+  return panes.get(currentView) || currentView;
+}
+function rememberScroll() {
+  if (data && currentView) scrollPositions.set(scrollKey(), el("pages").scrollTop);
+}
+function restoreScroll() {
+  el("pages").scrollTop = scrollPositions.get(scrollKey()) || 0;
+}
+function fitTabs(nav) {
+  const strip = nav.parentElement;
+  if (!strip.clientWidth) return;
+  // Measure the contents independently of the space occupied by the arrows.
+  const width = nav.lastElementChild.offsetLeft + nav.lastElementChild.offsetWidth + nav.firstElementChild.offsetLeft;
+  strip.classList.toggle("overflow", width > strip.clientWidth + 1);
+  const selected = nav.querySelector("[aria-selected=true]");
+  const start = selected.offsetLeft - 4, end = start + selected.offsetWidth + 8;
+  if (start < nav.scrollLeft) nav.scrollLeft = start;
+  else if (end > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = end - nav.clientWidth;
+}
 function selectPanel(nav, selected) {
+  const view = nav.closest("section").id;
+  if (currentView === view) rememberScroll();
   for (const button of nav.children) {
     const current = selected === button;
-    button.setAttribute("aria-pressed", String(current));
+    button.setAttribute("aria-selected", String(current));
+    button.tabIndex = current ? 0 : -1;
     el(button.getAttribute("aria-controls")).hidden = !current;
   }
+  panes.set(view,selected.getAttribute("aria-controls"));
   if (selected.id === "show_priority") drawRules();
   if (selected.id === "show_ad_import") listSources();
-  el("pages").scrollTop = 0;
+  fitTabs(nav);
+  if (currentView === view) restoreScroll();
 }
 for (const nav of subnavs) {
-  for (const button of nav.children) button.onclick = () => selectPanel(nav, button);
+  const items = Array.from(nav.children);
+  panes.set(nav.closest("section").id,items[0].getAttribute("aria-controls"));
+  function move(step) {
+    const active = items.findIndex(item => item.tabIndex === 0);
+    const next = items[(active + step + items.length) % items.length];
+    selectPanel(nav,next);
+    next.focus({preventScroll:true});
+  }
+  for (const button of items) {
+    button.onclick = () => selectPanel(nav,button);
+    button.onkeydown = e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const offset = {ArrowLeft:-1, ArrowRight:1, Home:-items.indexOf(button), End:items.length-1-items.indexOf(button)}[e.key];
+      if (offset === undefined) return;
+      e.preventDefault();
+      move(offset);
+    };
+  }
+  nav.previousElementSibling.onclick = () => move(-1);
+  nav.nextElementSibling.onclick = () => move(1);
+  new ResizeObserver(() => fitTabs(nav)).observe(nav.parentElement);
 }
 
 // Keep the original textarea authoritative, even for unsupported or unfinished
@@ -447,13 +526,25 @@ function editRule(index, parsed) {
 
 // Enlarged editing is transactional. Cancel leaves even invalid input intact.
 const textDialog = el("text_dialog"), buffer = el("text_value");
+const textSearch = el("text_find");
+const resetTextSearch = textFinder(buffer, textSearch, el("text_match"), el("text_next"), el("text_prev"));
+textDialog.onkeydown = e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && !e.altKey && !e.isComposing) {
+    e.preventDefault();
+    textSearch.focus();
+    textSearch.select();
+  }
+};
 function clearText() {
+  textSearch.value = "";
+  resetTextSearch();
   textDialog.close();
   buffer.value = el("text_title").textContent = el("text_count").textContent = "";
   el("text_apply").onclick = null;
 }
 textDialog.oncancel = el("text_cancel").onclick = clearText;
 buffer.oninput = () => {
+  resetTextSearch();
   el("text_count").textContent = t("{0} 個非空白行", buffer.value.split("\n").filter(s => s.trim()).length);
 };
 for (const field of document.querySelectorAll("#pages textarea")) {
@@ -887,8 +978,15 @@ async function sendLive(diagnose) {
     if (session === generation) el("workspace").inert = false;
   }
 }
+function unlocking(busy) {
+  el("unlock").disabled = el("secret").disabled = language.disabled = busy;
+  el("login").setAttribute("aria-busy", String(busy));
+}
 el("login").onsubmit = async e => {
   e.preventDefault();
+  if (el("unlock").disabled) return;
+  unlocking(true);
+  el("error").textContent = "";
   const session = ++generation;
   token = el("secret").value.trim();
   el("secret").value = "";
@@ -904,14 +1002,17 @@ el("login").onsubmit = async e => {
     workspaceVisible(true);
   } catch {
     if (session !== generation) return;
-    token = "";
+    lock();
     el("error").textContent = t("無法開啟，請檢查金鑰和本機連線。");
+  } finally {
+    if (session === generation) unlocking(false);
   }
 };
 // Clear the current document synchronously, including hidden panels. A
 // response from an earlier session must not repopulate this or a later one.
 function lock() {
   ++generation;
+  unlocking(false);
   token = "";
   forgetImport();
   data = undefined;
@@ -920,7 +1021,8 @@ function lock() {
   clearLogs();
   el("ad_sources").replaceChildren();
   el("ad_match").textContent = el("no_live").textContent = "";
-  adOffset = 0;
+  resetFind();
+  scrollPositions.clear();
   workspaceVisible(false);
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
@@ -935,6 +1037,8 @@ function lock() {
   el("keep_snapshot").hidden = true;
   el("skip_snapshot").hidden = false;
   el("report").hidden = el("comparison").hidden = true;
+  el("toggle_feedback").hidden = true;
+  showFeedback(false);
   groupList.replaceChildren();
   refreshGroups("remote");
   for (const field of document.querySelectorAll("input,textarea")) {
@@ -957,7 +1061,10 @@ window.addEventListener("pagehide", lock);
 // Theme and layout live only in this tab. Navigation never rebuilds form fields.
 const shell = el("shell"), narrow = window.matchMedia("(max-width: 760px)");
 const tabs = document.querySelectorAll("nav button");
-let compact = false;
+const tablet = window.matchMedia("(min-width: 761px) and (max-width: 1020px)");
+// Keep the user's choice within the current width range only.
+let compact = tablet.matches;
+tablet.addEventListener("change", () => { compact = tablet.matches; drawer(false); });
 function drawer(open) {
   const mobile = narrow.matches;
   const shown = mobile && open;
@@ -968,6 +1075,7 @@ function drawer(open) {
   el("scrim").hidden = !shown;
   el("toggle_nav").setAttribute("aria-expanded", String(mobile ? shown : !compact));
   if (shown) el("close_nav").focus();
+  else if (mobile && el("rail").contains(document.activeElement)) el("toggle_nav").focus();
 }
 function dismiss() {
   drawer(false);
@@ -980,7 +1088,15 @@ el("toggle_nav").onclick = () => {
 el("close_nav").onclick = el("scrim").onclick = dismiss;
 narrow.addEventListener("change", () => drawer(false));
 window.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !el("scrim").hidden) dismiss();
+  if (el("scrim").hidden || e.isComposing) return;
+  if (e.key === "Escape") dismiss();
+  if (e.key === "Tab") {
+    const first = el("close_nav"), last = el("theme_dark");
+    if (document.activeElement === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  }
 });
 const themes = ["system", "light", "dark"];
 for (const mode of themes) {
@@ -991,13 +1107,15 @@ for (const mode of themes) {
   };
 }
 function openView(button, refresh = true) {
+  rememberScroll();
   const view = button.dataset.view;
+  currentView = view;
   for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab === button));
   for (const page of document.querySelectorAll("section")) page.hidden = page.id !== view;
   el("page_title").textContent = button.getAttribute("aria-label");
-  el("pages").scrollTop = 0;
   drawer(false);
-  if (!shell.hidden) el("page_title").focus();
+  restoreScroll();
+  if (!shell.hidden) el("page_title").focus({preventScroll:true});
   el("reload_overview").hidden = view !== "overview";
   if (refresh && (view === "runtime" || view === "overview")) loadStatus();
 }
@@ -1009,7 +1127,6 @@ function workspaceVisible(show) {
   shell.hidden = el("workspace").hidden = el("logout").hidden = !show;
   el("login").hidden = show;
   el(show ? "rail_options" : "login_options").append(el("appearance"));
-  for (const tab of tabs) tab.title = tab.getAttribute("aria-label");
   openView(tabs[0], false);
   if (!show) el("secret").focus();
 }

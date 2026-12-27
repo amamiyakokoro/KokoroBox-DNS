@@ -35,7 +35,7 @@ const document = {
   documentElement: {dataset:{}}, createTreeWalker: () => ({nextNode: () => false}),
   getElementById:get, createElement:element,
   querySelectorAll(selector) {
-    if (["[placeholder],[aria-label]", ".subnav", "#pages textarea", "[data-expand]"].includes(selector)) return [];
+    if (["[placeholder],[aria-label]", ".subnav", "#pages textarea", "[data-expand]", ".clear-find"].includes(selector)) return [];
     if (selector === "#pages input,#pages textarea,#pages select")
       return ["enabled", "rules", "hosts", "address", "fallback"].map(get);
     if (selector === "nav button") return tabs;
