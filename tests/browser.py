@@ -1,6 +1,7 @@
 """Opt-in browser regression. Only synthetic data and isolated loopback listeners."""
 import argparse
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -213,7 +214,7 @@ def check_overview(tab, lang, managed):
     tab.click("[data-view=overview]")
     tab.click("#go_routing")
     assert tab.js("!el('routing').hidden")
-    for key in ("search", "test_name", "answer_ips", "route_cases", "sourceId", "rules"):
+    for key in ("search", "test_name", "answer_ips", "outcomes", "route_cases", "sourceId", "rules"):
         tab.fill(key, "invalid")
         tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
         assert bool(tab.text("edit_state")) == (key == "rules"), key
@@ -303,6 +304,12 @@ def check_rule_links(tab, editor):
     tab.js("window.resumeRoute(); window.oldRoute")
     assert "重新試算" in tab.text("test_result") and not tab.js("el('test_result').querySelector('button')")
     enter("answer_ips", "")
+    enter("outcomes", "NODATA")
+    delay()
+    tab.fill("outcomes", "SERVFAIL")
+    tab.js("window.resumeRoute(); window.oldRoute")
+    assert "重新試算" in tab.text("test_result") and "NODATA" not in tab.text("test_result")
+    enter("outcomes", "")
     delay()
     tab.fill("listen_port", "24553")
     tab.js("window.resumeRoute(); window.oldRoute")
@@ -711,6 +718,43 @@ def check_answer_sample(tab, lang, managed):
     assert error in tab.text("test_result") and backup not in tab.text("test_result"), tab.text("test_result")
     assert tab.js("el('test_result').classList.contains('bad') && !el('test_result').querySelector('img')")
     assert tab.js("!('answer_ips' in settings()) && el('listen_port').value === '21553'")
+    assert tab.js("""el('outcomes').labels.length === 1 &&
+        el('outcomes').getAttribute('aria-describedby') === 'outcomes_help outcomes_scope' &&
+        !('outcomes' in settings())""")
+    tab.js("el('outcomes').focus()")
+    assert tab.js("document.activeElement === el('outcomes')")
+    missing, aborted, unknown = {
+        "en": ("No sample","Batch unreachable","Final reply and race winner unknown"),
+        "zh-Hant": ("未提供樣本","此批不執行","最終回覆與競速未知"),
+        "zh-Hans": ("未提供样本","此批不执行","最终响应与竞速未知"),
+    }[lang]
+    def scenario(text):
+        enter("outcomes",text)
+        assert not tab.text("test_result") and not tab.text("active_result")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        return tab.text("test_result")
+    assert "IP" in scenario("NODATA") and tab.js("el('test_result').classList.contains('bad')")
+    enter("answer_ips","")
+    assert missing in scenario("NXDOMAIN")
+    assert aborted in scenario("TIMEOUT")
+    if managed:
+        tab.click("#explain_active")
+        tab.wait("!el('workspace').inert")
+        assert unknown in tab.text("active_result") and aborted not in tab.text("active_result")
+    text = scenario("SERVFAIL\nNODATA")
+    assert all(key in text for key in ("SERVFAIL","NODATA",unknown)) and missing not in text
+    assert unknown not in scenario("<img>") and not tab.js("el('test_result').querySelector('img')")
+    assert tab.js("el('test_result').classList.contains('bad')")
+    assert tab.js("""[null, {}, {assumption:'cache_miss',final:'unknown',batches:[]},
+        {assumption:'cache_miss',final:'unknown',batches:[{trigger:'first',members:1,state:'derived',possibilities:[]}]},
+        {assumption:'cache_miss',final:'unknown',batches:[{trigger:'first',members:1,state:'derived',
+            possibilities:[{result:'forward_error',action:'negative_reply'}]}]}]
+        .every(outcome_sample => {
+            try { describeOutcomes({mode:'offline',route:'remote',lookup:{upstreams:[{route:'remote'}]},outcome_sample}); return false; }
+            catch(e) { return e.message === t('情境資料缺漏或矛盾，無法判定。'); }
+        })""")
+    enter("outcomes","")
     for key in ("answer_ips","gray_domains","local_ips","remote_ips"):
         enter(key,"")
     enter("test_qtype","AAAA")
@@ -907,8 +951,9 @@ def check_languages(tab, editor, tmp):
         assert "remote-2-" in tab.text("member_warnings") and "secret.detail" not in tab.text("forwards")
         assert all(s in tab.text("forward_rows") for s in ("local-1-", "100%", "3.00 ms"))
         tab.fill("answer_ips","192.0.2.8")
+        tab.fill("outcomes","SERVFAIL")
         check_series(tab, tmp, lang)
-        assert not tab.js("el('answer_ips').value")
+        assert not tab.js("el('answer_ips').value || el('outcomes').value")
         assert tab.text("version") == draft
         assert not tab.text("forward_rows") and not tab.text("forward_info") and not tab.text("member_warnings")
         assert tab.js("!token && !data && !recent.length && !localStorage.length && !sessionStorage.length"
@@ -1418,14 +1463,29 @@ def check_lock(tab, server, origin, peer):
     print("PASS immediate lock, delayed preview, metrics and logs, re-login, history back, storage checks")
 
 
+@contextmanager
+def loopback_dns_pair():
+    # A free UDP port can still be in use by TCP. Hold both sockets until
+    # the test ends. Only retry the initial bind, never the test body.
+    for attempt in range(16):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
+            udp.bind((HOST, 0))
+            try:
+                tcp.bind(udp.getsockname())
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE or attempt == 15:
+                    raise
+                continue
+            yield udp, tcp
+            return
+
+
 def live_lookup(tab, root):
     from native_console import Fixture
     from loopback import reply, question, frame, read_frame
     root.mkdir(mode=0o700)
     fixture = Fixture(root)
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
-        udp.bind((HOST,0))
-        tcp.bind(udp.getsockname())
+    with loopback_dns_pair() as (udp, tcp):
         tcp.listen()
         tcp.settimeout(4)
         udp.settimeout(3)

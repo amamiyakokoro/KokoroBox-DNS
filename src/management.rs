@@ -85,6 +85,8 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
                     | "DNS listener unavailable or timed out"
                     | "invalid query name"
                     | crate::explain::INVALID_ANSWER
+                    | crate::explain::outcomes::INVALID
+                    | crate::explain::outcomes::CONFLICT
                     | "invalid DNS query"
                     | "run required"
                     | "cache persistence required"

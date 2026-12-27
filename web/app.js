@@ -1666,6 +1666,54 @@ el("set_apply").onclick = () => {
   note(t("已更新草稿中的來源，請檢查差異。"));
 };
 el("reset").onclick = () => { fill(); note(t("已還原至{0}。", el("version").textContent)); };
+function describeOutcomes(result) {
+  const sample = result.outcome_sample;
+  const invalid = () => { throw Error(t("情境資料缺漏或矛盾，無法判定。")); };
+  if (result.mode !== "offline" || sample?.assumption !== "cache_miss" || !Array.isArray(sample.batches)) invalid();
+  const steps = result.lookup?.upstreams;
+  if (sample.final === "not_forwarded" && !result.lookup && !sample.batches.length &&
+      ["blocked","loopback","empty","static","static_ptr","refused","nxdomain"].includes(result.route)) {
+    return t("未轉送，樣本不適用");
+  }
+  if (sample.final !== "unknown" || !Array.isArray(steps) || steps.length !== sample.batches.length ||
+      steps.length < 1 || steps.length > 6) invalid();
+  const triggers = new Map([["first","首批"],["standby","同步待命"],["after_rejection","本地回答遭拒後"],
+    ["conditional","視前一批完成順序而定"],["failure_or_threshold","前一批失敗或達門檻"],
+    ["threshold_only","僅在前一批達門檻時可能啟動"],["unknown","觸發條件未知"]]);
+  const actions = new Map([["negative_reply","保留負面回答"],["servfail_reply","保留 SERVFAIL 回覆"],
+    ["chain_error","中止此執行鏈"],["remote_backup","使用境外備援"],["next_batch","轉往下一批"]]);
+  const lines = [t("假設快取未命中。最終回覆與競速未知，未驗證出口或健康狀態。")];
+  for (const [i,b] of sample.batches.entries()) {
+    const label = t("第 {0} 批", i+1);
+    const paths = steps[i]?.parallel;
+    if (!steps[i] || !["group","local","remote"].includes(steps[i].route) ||
+        (paths !== undefined && !Array.isArray(paths))) invalid();
+    if (!Array.isArray(b?.possibilities) || !Number.isInteger(b.members) || b.members < 1 || b.members > 3 ||
+        b.members !== (Array.isArray(paths) ? paths.length : 1)) invalid();
+    if (b.trigger === "unreachable" && b.state === "unreachable" && i > 0 && !b.possibilities.length) {
+      lines.push(label + " · " + t("前一步已中止，此批不執行"));
+      continue;
+    }
+    if (!triggers.has(b.trigger) || (i === 0) !== (b.trigger === "first")) invalid();
+    const heading = label + " · " + t(triggers.get(b.trigger)) + " · ";
+    if (b.state === "missing" && i > 0 && !b.possibilities.length) {
+      lines.push(heading + t("未提供樣本，結果未知"));
+      continue;
+    }
+    if (!(b.state === "derived" && b.possibilities.length === 1 ||
+          b.state === "order_dependent" && b.possibilities.length === 2 && b.members > 1)) invalid();
+    lines.push(heading + t(b.state === "derived" ? "依假設可推導" : "完成順序未知，可能結果"));
+    for (const p of b.possibilities) {
+      if (!["NXDOMAIN","NODATA","SERVFAIL","forward_error"].includes(p?.result) || !actions.has(p.action) ||
+          (p.action === "negative_reply" && !["NXDOMAIN","NODATA"].includes(p.result)) ||
+          (p.action === "servfail_reply" && p.result !== "SERVFAIL") ||
+          (p.action === "chain_error" && p.result !== "forward_error") ||
+          (["remote_backup","next_batch"].includes(p.action) && i+1 >= steps.length)) invalid();
+      lines.push("  " + (p.result === "forward_error" ? t("轉送失敗") : p.result) + " → " + t(actions.get(p.action)));
+    }
+  }
+  return lines.join("\n");
+}
 function describeSample(result) {
   const s = result.answer_sample;
   const invalid = () => { throw Error(t("無法判定回覆 IP 條件")); };
@@ -1771,7 +1819,7 @@ el("explain_active").onclick = () => explain(true);
 // alone. Check raw values too, including edits that did not fire input.
 function routeGuard(active, batch, output) {
   const session = generation, revision = data.revision;
-  const query = () => batch ? [el("route_cases").value] : [el("test_name").value, el("test_qtype").value, el("answer_ips").value];
+  const query = () => batch ? [el("route_cases").value] : [el("test_name").value, el("test_qtype").value, el("answer_ips").value, el("outcomes").value];
   const fields = () => active ? query() : query().concat(draftValues());
   const original = fields();
   return node => {
@@ -1820,6 +1868,10 @@ async function explain(active, batch = false) {
     const action = batch ? "route-check" : "explain";
     const query = batch ? {cases:el("route_cases").value} : {name:el("test_name").value.trim(), qtype:el("test_qtype").value};
     if (!batch && el("answer_ips").value) query.answer_ips = el("answer_ips").value;
+    if (!batch && el("outcomes").value) {
+      if (query.answer_ips) throw Error(t("回覆 IP 與故障情境只能填一項。"));
+      query.outcomes = el("outcomes").value;
+    }
     const result = active ? await api(action + "-active",query)
       : await api(action, {revision:data.revision, settings:settings(), ...query});
     if (!valid(pending)) return;
@@ -1833,7 +1885,8 @@ async function explain(active, batch = false) {
           (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
           (r.expected_ddns && r.expected_ddns !== r.ddns ? " · " + t("DDNS 預期 {0}，設定為 {1}",r.expected_ddns,r.ddns) : ""))].join("\n");
     } else {
-      const sample = query.answer_ips ? "\n" + describeSample(result) : "";
+      const sample = query.outcomes ? "\n" + describeOutcomes(result) :
+        query.answer_ips ? "\n" + describeSample(result) : "";
       output.textContent = title + "\n" + describeRoute(result) + sample;
     }
     if (!active) routeLinks(output, result, batch, valid);
@@ -1862,7 +1915,7 @@ el("workspace").oninput = e => {
   if (e.target.id !== "set_file" && pendingSet) discardSet();
   if (lastSet && e.target.id === lastSet.field) forgetSet();
   el("test_result").textContent = "";
-  if (["test_name", "test_qtype", "answer_ips"].includes(e.target.id)) {
+  if (["test_name", "test_qtype", "answer_ips", "outcomes"].includes(e.target.id)) {
     el("active_result").textContent = "";
     return;
   }

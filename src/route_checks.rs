@@ -21,7 +21,7 @@ pub enum Version {
 }
 
 #[derive(Debug, PartialEq)]
-struct Upstream {
+pub(super) struct Upstream {
     via: &'static str,
     transport: String,
 }
@@ -80,7 +80,7 @@ fn transport_set(value: &str) -> Option<String> {
 
 // Classify every possible miss path, including conditional fallback and all
 // parallel servers. Missing evidence on a forwarding route is never "none".
-fn upstream_path(report: &Value, kind: u16) -> Option<Upstream> {
+pub(super) fn upstream_path(report: &Value, kind: u16) -> Option<Upstream> {
     let route = report["route"].as_str()?;
     let expected_steps = match route {
         "static" | "static_ptr" | "loopback" | "empty" | "blocked" | "refused" | "nxdomain" => {

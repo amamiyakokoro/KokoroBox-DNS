@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 #[path = "route_checks.rs"]
 pub mod checks;
+#[path = "outcomes.rs"]
+pub mod outcomes;
 
 struct Plugins<'a> {
     ordered: &'a [String],
@@ -92,7 +94,12 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
     let key = format!("{route}_tls");
     let call = p.tags.get(key.as_str())?;
     let wire = p.tags.get(format!("{key}_wire").as_str());
-    let servers = wire.unwrap_or(call)["upstreams"].as_array()?;
+    let forward = wire.unwrap_or(call);
+    let servers = forward["upstreams"].as_array()?;
+    if !(1..=3).contains(&servers.len()) || forward["concurrent"].as_u64()? != servers.len() as u64
+    {
+        return None;
+    }
     let describe = |server: &Value| -> Option<Value> {
         let transport = match server["addr"].as_str()?.split_once(':')?.0 {
             "tls" => "dot",

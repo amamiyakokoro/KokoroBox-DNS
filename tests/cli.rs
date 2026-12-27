@@ -259,6 +259,58 @@ fn answer_samples_use_stdin_without_echoing_or_querying() {
 }
 
 #[test]
+fn outcomes_cli_keeps_stdin_and_errors_private() {
+    let run = |lang: &str, extra: &[&str], text: &[u8]| {
+        let mut p = cli()
+            .args([
+                "--lang",
+                lang,
+                "explain",
+                "examples/advanced.json",
+                "secret.gray.example",
+                "A",
+                "--outcomes",
+            ])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if !text.is_empty() {
+            p.stdin.take().unwrap().write_all(text).unwrap();
+        }
+        p.wait_with_output().unwrap()
+    };
+    for (locale, marker) in [
+        ("en", "batches"),
+        ("zh-Hant", "請輸入"),
+        ("zh-Hans", "请输入"),
+    ] {
+        let out = run(locale, &["--proxy", "off"], b"NXDOMAIN\nSERVFAIL");
+        assert!(out.status.success() && out.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["mode"], "offline");
+        assert_eq!(report["outcome_sample"]["final"], "unknown");
+        assert_eq!(
+            report["outcome_sample"]["batches"][1]["possibilities"][0]["action"],
+            "servfail_reply"
+        );
+        assert!(!report.to_string().contains("secret") && !report.to_string().contains("192.0.2."));
+        for invalid in [b"".as_slice(), b"private.test", b"\xff", &[b' '; 513]] {
+            let err = run(locale, &[], invalid);
+            assert!(!err.status.success() && err.stdout.is_empty());
+            let reason = String::from_utf8(err.stderr).unwrap();
+            assert!(reason.contains(marker) && !reason.contains("private.test"));
+        }
+    }
+    for params in [&["--proxy", "on"][..], &["--answer-ips"][..]] {
+        let err = run("en", params, b"");
+        assert!(!err.status.success() && err.stdout.is_empty());
+    }
+}
+
+#[test]
 fn localized_help_keeps_the_same_syntax() {
     let default = cli().arg("--help").output().unwrap();
     let en = cli().args(["-h", "en"]).output().unwrap();
@@ -280,6 +332,7 @@ fn localized_help_keeps_the_same_syntax() {
             "--proxy",
             "--wait",
             "kokorobox status --json",
+            "--outcomes",
             "transport=SET",
             "--answer-ips",
             "cache=eligible",

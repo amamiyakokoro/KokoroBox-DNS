@@ -504,7 +504,39 @@ printf '%s\n' '192.0.2.1 192.0.2.128' |
 
 - 限 1–32 個 IPv4（A）或 IPv6（AAAA）位址，以 ASCII 空白分隔，總長最多 2048 位元組。拒絕混合位址族、IPv4 映射 IPv6、CIDR 和空樣本。回報不含樣本 IP。CLI 查詢名稱與手動輸入的指令仍可能出現在本機歷史紀錄。
 - `status SESSION.json NAME A --answer-ips` 使用同樣的輸入，經本機管理 API 試算啟動策略。可改用 AAAA。檔案模式的 `explain` 可在最後加 `--proxy off` 或明確回環代理位址。`--proxy on` 也需要標準輸入，無法併用。
-- 僅假設快取未命中，首批回傳正向 IN／NOERROR 回覆，Answer 中的位址均與查詢類型相符。依已編譯的 IP 集合和 [MosDNS 回覆比對](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/matcher/resp_ip/resp_ip.go#L49-L64)試算。不發 DNS 查詢，不模擬空答案、負面回覆、網路錯誤、競速、計時門檻或後續上游的實際答案。結果無法證明回覆真偽、代理出口或服務健康。
+- 僅假設快取未命中，首批回傳正向 IN／NOERROR 回覆，Answer 中的位址均與查詢類型相符。依已編譯的 IP 集合和 [MosDNS 回覆比對](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/matcher/resp_ip/resp_ip.go#L49-L64)試算。IP 模式不發 DNS 查詢，也不推算負面回覆、競速或後續上游的實際答案。結果無法證明回覆真偽、代理出口或服務健康。
+
+### 負面回答與故障試算
+
+開發版可試算快取未命中時，假設的負面回答或單一上游錯誤如何影響下一步。範例使用 [advanced.json](../examples/advanced.json) 的灰名單。第一行代表本地上游，第二行代表境外備援。
+
+```sh
+printf '%s\n' 'SERVFAIL' 'NODATA' |
+  ./target/debug/kokorobox-dns explain examples/advanced.json cdn.gray.example A --outcomes
+```
+
+本地 SERVFAIL 屬於收到的 DNS 回覆，沒有通過灰名單檢查。第二批標為 `after_rejection`，假設境外回傳 NODATA，該分支保留負面回答。若把第一行改為 `TIMEOUT`，應刪除第二行。單節點本地轉送報錯會中止灰名單序列，第二批標為 `unreachable`。
+
+**輸入**
+
+- CLI 使用 `explain POLICY.json NAME QTYPE --outcomes`，受管實例可用 `status SESSION.json NAME QTYPE --outcomes` 透過本機管理 API 試算啟動策略。兩者均從標準輸入讀取，不可同時使用 `--answer-ips` 或 `--proxy on`。檔案模式仍可在最後明確指定回環代理位址或 `--proxy off`。
+- Web 在「分流與代理 → 分流試算」填寫「負面回答與故障試算」，與回覆 IP 擇一。可先留白按「試算」查看路徑和每批成員數。樣本僅隨手動試算送至管理端，不寫入草稿。變更樣本會清除先前結果，鎖定時清空輸入。
+- 每批一行，按設定順序為每個並行成員填一個大寫代號，以空白分隔。例如首批兩個上游並行可填 `SERVFAIL TIMEOUT`。最多 6 行、每行 1–3 個成員、合計 512 位元組。可從尾端省略後續批次。空白行、成員缺漏、額外批次、無法抵達的灰名單備援樣本和未知代號均拒絕。優先規則、過濾、轉址、固定解析及停用上游 AAAA 先決定路徑。本機直接處理時回報 `not_forwarded`，樣本不適用。
+- `NXDOMAIN`、`NODATA`、`SERVFAIL` 假設收到可解析且 Answer 不含 A／AAAA 位址的 DNS 回覆。NODATA 指 NOERROR 但沒有要求類型的答案。`TIMEOUT` 指單一成員以逾時錯誤完成。假設轉送收到各項必要結果前，整筆查詢尚未被取消。無法以此模擬整體截止、部分封包或正負回答混用。
+
+**如何判讀**
+
+`outcome_sample.batches` 的 `members` 是配置的節點數。`state=derived` 表示假設該批執行，可推導單一分支。`order_dependent` 會列出不同完成順序下的 `possibilities`。缺少後續資料時顯示 `missing`，再後面的觸發條件可能為 `unknown`。每批觸發條件都以進入前一批為前提。
+
+| 路徑 | 有條件的處理方式 |
+|---|---|
+| 同批並行 | NXDOMAIN 和 NODATA 中先完成者可結束這一批。若只有 SERVFAIL 和成員逾時，最後完成的是 SERVFAIL 才會保留該回覆。最後是逾時則可能為 `forward_error`。輸入順序不代表完成順序。 |
+| 一般轉送或末批 | 保留負面回答或 SERVFAIL。轉送錯誤會中止這條執行鏈，不據此推測客戶端收到的 RCODE。 |
+| 灰名單 A／AAAA | 本地負面或失敗回覆轉境外，轉送錯誤則中止。兩者皆可能時，備援標為 `conditional`。其他查詢類型只走境外。 |
+| 計時回退 | 無位址的主回覆會被捨棄，主轉送錯誤也使備援可用。同步待命為 `standby`，按需模式為 `failure_or_threshold`。 |
+| 具名群組非末批 | SERVFAIL 或轉送錯誤可觸發下一批。NXDOMAIN、NODATA 本身不觸發重試，但門檻可能先到，因此下一批標為 `threshold_only`。 |
+
+依據鎖定的 MosDNS v5.3.4 [並行轉送](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/forward/forward.go#L265-L319)、[序列錯誤處理](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/sequence/chain.go#L71-L85)和[計時備援](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/sequence/fallback/fallback.go#L110-L187)，搭配本專案編譯的[分流](../src/resolution.rs)及[群組](../src/groups.rs)規則。凡需轉送，`final` 一律保留 `unknown`。命令正常結束只代表情境可分析。全程不查 DNS，不驗證實際競速、快取、憑證、代理出口或服務健康。
 
 ### 批次驗收分流
 

@@ -515,6 +515,10 @@
       <label for="answer_ips">首批回覆 IP（選填）</label>
       <p id="answer_help">僅限 A 或 AAAA。輸入 1–32 個同類型 IP，以空白分隔。假設快取未命中且首批回覆成功，僅核對 IP 規則，不預測競速或實際出口。</p>
       <textarea id="answer_ips" aria-describedby="answer_help" rows="2" autocomplete="off" spellcheck="false" placeholder="192.0.2.1 192.0.2.128"></textarea>
+      <label for="outcomes">負面回答與故障試算（選填）</label>
+      <p id="outcomes_help">與回覆 IP 擇一。每批一行，每個成員填 NXDOMAIN、NODATA、SERVFAIL 或 TIMEOUT，以空白分隔。可省略後續批次。</p>
+      <p id="outcomes_scope">假設回答不含位址。TIMEOUT 代表單一上游逾時，不代表整筆查詢已截止。</p>
+      <textarea id="outcomes" aria-describedby="outcomes_help outcomes_scope" rows="2" autocomplete="off" spellcheck="false" placeholder="SERVFAIL TIMEOUT&#10;NODATA"></textarea>
       <button type="button" id="explain">試算</button>
       <button type="button" id="explain_active" hidden>試算運行中策略</button>
       <output id="test_result" aria-live="polite"></output>

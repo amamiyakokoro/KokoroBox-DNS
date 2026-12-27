@@ -326,17 +326,22 @@ fn conflicts(v: &Value, port: u16) -> bool {
 }
 
 fn explain_request(policy: &Policy, req: &Value, lang: Language) -> Result<Value, String> {
+    let name = req["name"].as_str().ok_or(INVALID)?;
+    let kind = req["qtype"].as_str().ok_or(INVALID)?;
+    if let Some(input) = req.get("outcomes") {
+        return crate::explain::outcomes::predict(
+            policy,
+            name,
+            kind,
+            input.as_str().ok_or(INVALID)?,
+        )
+        .map_err(|e| lang.message(e));
+    }
     let sample = req
         .get("answer_ips")
         .map(|v| v.as_str().ok_or(INVALID))
         .transpose()?;
-    crate::explain::predict_sample(
-        policy,
-        req["name"].as_str().ok_or(INVALID)?,
-        req["qtype"].as_str().ok_or(INVALID)?,
-        sample,
-    )
-    .map_err(|e| lang.message(e))
+    crate::explain::predict_sample(policy, name, kind, sample).map_err(|e| lang.message(e))
 }
 
 impl Editor {
@@ -487,7 +492,11 @@ impl Editor {
             )
             .map_err(|e| lang.message(&e));
         }
-        let query_fields = 2 + usize::from(req.get("answer_ips").is_some());
+        if req.get("answer_ips").is_some() && req.get("outcomes").is_some() {
+            return Err(lang.message(crate::explain::outcomes::CONFLICT));
+        }
+        let query_fields =
+            2 + usize::from(req.get("answer_ips").is_some() || req.get("outcomes").is_some());
         if action == "/api/explain-active"
             && req.as_object().is_some_and(|obj| obj.len() == query_fields)
         {

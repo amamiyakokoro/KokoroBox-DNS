@@ -314,6 +314,89 @@ class Native(unittest.TestCase):
             self.assertFalse(list(f.workspace.glob("draft-*")))
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_outcomes_against_every_completion_order(self):
+        from itertools import permutations, product
+        f = self.f
+        policy = json.loads(f.source.read_bytes())
+        endpoints = [dict(policy["remote"],dial_ip=f"192.0.2.{i}") for i in range(1,4)]
+        policy["default"] = "group:media"
+        source = f.root/"synthetic.json"
+        checks = orders = 0
+        for width in (1,2,3):
+            policy["upstream_groups"] = [dict(name="media",path="direct",concurrent=width,
+                                              upstreams=endpoints[:width])]
+            source.write_text(json.dumps(policy))
+            for members in product(("NXDOMAIN","NODATA","SERVFAIL","TIMEOUT"),repeat=width):
+                # Independently replay all completion orders, including
+                # different endpoints that return the same outcome.
+                expected = set()
+                for order in permutations(members):
+                    orders += 1
+                    for index, outcome in enumerate(order):
+                        if outcome == "TIMEOUT":
+                            continue
+                        if outcome == "SERVFAIL" and index+1 < width:
+                            continue
+                        expected.add(outcome)
+                        break
+                    else:
+                        expected.add("forward_error")
+                cmd = [f.cli,"explain",source,"cdn.test","AAAA","--outcomes"]
+                result = json.loads(subprocess.check_output(cmd, input=" ".join(members).encode(),timeout=5))
+                sample = result["outcome_sample"]
+                self.assertEqual(sample["final"],"unknown")
+                batch, = sample["batches"]
+                self.assertEqual({p["result"] for p in batch["possibilities"]},expected,members)
+                self.assertEqual(batch["state"],"derived" if len(expected)==1 else "order_dependent")
+                checks += 1
+        self.assertEqual((checks,orders),(84,420))
+
+    def test_outcomes_active_and_draft_isolation(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        settings = dict(ordered_rules=["gray domain:test"],
+                        local_secondary=p["remote"], resolution=dict(local_ips=["192.0.2.0/24"]))
+        q = dict(name="private.test",qtype="A",outcomes="SERVFAIL TIMEOUT\nNXDOMAIN")
+        draft = dict(q,revision=0,settings=settings)
+        with f.running():
+            result = f.api("explain",draft)
+            self.assertEqual(result,reference.request("/api/explain",draft))
+            self.assertNotIn("private.test",json.dumps(result))
+            batches = result["outcome_sample"]["batches"]
+            self.assertEqual(batches[0]["state"],"order_dependent")
+            self.assertEqual(batches[1]["trigger"],"conditional")
+            self.assertEqual(f.request("/api/explain-active",q)[0],400)
+            active = f.api("explain-active",dict(q,outcomes="SERVFAIL"))
+            cmd = [f.cli,"status",f.session,q["name"],"A","--outcomes"]
+            self.assertEqual(active,json.loads(subprocess.check_output(cmd,input=b"SERVFAIL")))
+            self.assertEqual(active["outcome_sample"]["batches"][0]["possibilities"][0]["action"],"servfail_reply")
+            err = subprocess.run(cmd,input=b"invalid.private",capture_output=True,timeout=5)
+            self.assertNotEqual(err.returncode,0)
+            self.assertNotIn(b"private",err.stderr)
+            self.assertIn(b"512",err.stderr)
+            for value in [None,False,[],{},"","TIMEOUT","TIMEOUT TIMEOUT\nNXDOMAIN"," "*513,"<img>"]:
+                body = dict(draft,outcomes=value)
+                self.assertEqual(f.request("/api/explain",body)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/explain",body)
+            for key in ("answer_ips","extra"):
+                body = dict(draft,**{key:"192.0.2.1"})
+                self.assertEqual(f.request("/api/explain",body)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/explain",body)
+                self.assertEqual(f.request("/api/explain-active",dict(q,outcomes="TIMEOUT",**{key:"192.0.2.1"}))[0],400)
+            for action in ["/api/preview","/api/save"]:
+                body = dict(settings=settings,revision=0,outcomes="NODATA")
+                self.assertEqual(f.request(action,body)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request(action,body)
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            self.assertFalse(list(reference.workspace.iterdir()))
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_managed_status_and_active_prediction(self):
         from hashlib import sha256
         f = self.f
