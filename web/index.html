@@ -335,6 +335,7 @@
         <button type="button" id="add_group" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新增群組</button>
       </div>
       <p>在優先規則填入群組代號，或從未分類網域選擇。更名時請同步更新引用。</p>
+      <p id="group_udp_hint">DoH3（HTTP/3）與 DoQ 僅支援 UDP 直連。啟用 SOCKS5 時請選 DoH 或 DoT。不會為 DoH3 自動加入降級路徑。</p>
       <div id="group_list"></div>
       <p id="no_groups">尚無群組，可新增一組專用上游。</p>
       <details><summary>群組設定說明</summary>
@@ -345,10 +346,9 @@
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="connection" aria-labelledby="show_connection" hidden>
       <h2>DNS 監聽埠與加密上游</h2>
-      <p>只修改草稿。DoH 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
+      <p>只修改草稿。DoH 和 DoH3 可用與固定 IP 相同的 IP 驗證憑證，須有相符的 IP SAN。</p>
       <label for="listen_port">回環 DNS 埠</label>
       <input id="listen_port" autocomplete="off" inputmode="numeric" placeholder="1024–65535">
-      <p>DoQ 上游使用 UDP，僅支援直連。啟用 SOCKS5 的路徑請使用 DoT 或 DoH。</p>
       <h2>本地加密入口</h2>
       <p id="tls_missing">請先在策略中配置用戶端 TLS 憑證、私鑰及至少一個入口。</p>
       <div id="tls_ports" hidden>
@@ -359,11 +359,12 @@
           <div><label for="doq_port">DoQ 埠</label><input id="doq_port" inputmode="numeric" autocomplete="off"></div>
         </div>
       </div>
+      <p id="upstream_udp_hint">DoH3（HTTP/3）與 DoQ 僅支援 UDP 直連。啟用 SOCKS5 時請選 DoH 或 DoT。不會為 DoH3 自動加入降級路徑。</p>
       <div class="fields">
         <div>
           <h2>本地上游</h2>
           <label for="local_transport">傳輸協定</label>
-          <select id="local_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
+          <select id="local_transport" aria-describedby="upstream_udp_hint" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doh3">DoH3</option><option value="doq">DoQ</option></select>
           <label for="local_server_name">TLS 伺服器名稱</label>
           <input id="local_server_name" autocomplete="off" spellcheck="false">
           <label for="local_dial_ip">固定 IP</label>
@@ -378,7 +379,7 @@
         <div>
           <h2>境外上游</h2>
           <label for="remote_transport">傳輸協定</label>
-          <select id="remote_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
+          <select id="remote_transport" aria-describedby="upstream_udp_hint" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doh3">DoH3</option><option value="doq">DoQ</option></select>
           <label for="remote_server_name">TLS 伺服器名稱</label>
           <input id="remote_server_name" autocomplete="off" spellcheck="false">
           <label for="remote_dial_ip">固定 IP</label>
@@ -398,7 +399,7 @@
           <label class="switch">啟用同組並行查詢<input id="local_secondary_enabled" type="checkbox" role="switch" autocomplete="off"></label>
           <div id="local_secondary_fields" hidden>
             <label for="local_secondary_transport">傳輸協定</label>
-            <select id="local_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
+            <select id="local_secondary_transport" aria-describedby="upstream_udp_hint" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doh3">DoH3</option><option value="doq">DoQ</option></select>
             <label for="local_secondary_server_name">TLS 伺服器名稱</label>
             <input id="local_secondary_server_name" autocomplete="off" spellcheck="false">
             <label for="local_secondary_dial_ip">固定 IP</label>
@@ -416,7 +417,7 @@
           <label class="switch">啟用同組並行查詢<input id="remote_secondary_enabled" type="checkbox" role="switch" autocomplete="off"></label>
           <div id="remote_secondary_fields" hidden>
             <label for="remote_secondary_transport">傳輸協定</label>
-            <select id="remote_secondary_transport" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doq">DoQ</option></select>
+            <select id="remote_secondary_transport" aria-describedby="upstream_udp_hint" autocomplete="off"><option value="dot">DoT</option><option value="doh">DoH</option><option value="doh3">DoH3</option><option value="doq">DoQ</option></select>
             <label for="remote_secondary_server_name">TLS 伺服器名稱</label>
             <input id="remote_secondary_server_name" autocomplete="off" spellcheck="false">
             <label for="remote_secondary_dial_ip">固定 IP</label>
@@ -517,7 +518,7 @@
       <output id="active_result" aria-live="polite"></output>
       <label for="route_cases">批次驗收（最多 32 筆）</label>
       <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
-      <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、dot、doq 或 none）。不驗證握手或實際出口。</p>
+      <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_options">可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。只核對設定。</p>
       <textarea id="route_cases" aria-describedby="route_options route_cache_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>

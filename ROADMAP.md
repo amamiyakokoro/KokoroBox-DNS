@@ -4,7 +4,7 @@
 
 | 階段 | 已實作與證據 | 下一個完成條件 |
 |---|---|---|
-| 1 · 獨立服務 | [策略與入口](src/policy.rs)、[客戶端 TLS](src/client_tls.rs)、[代理選擇](src/proxy.rs)。外部 MosDNS v5 處理回環 UDP／TCP、本地 DoT／DoH／DoQ。DoT／DoH 和[直連 DoQ 上游](docs/guide.zh-Hant.md#直連-doq-上游)使用固定 IP 與 TLS 名稱，DoH 也可驗證 IP。可選 CLI 的本機 SOCKS5 或明確啟用區網代理。 | P0 [隔離 Linux 上游驗證](docs/guide.zh-Hant.md#隔離-linux-上游驗證) 已通過。實際出口仍需與正式代理分開驗收。 |
+| 1 · 獨立服務 | [策略與入口](src/policy.rs)、[客戶端 TLS](src/client_tls.rs)、[代理選擇](src/proxy.rs)。外部 MosDNS v5 處理回環 UDP／TCP、本地 DoT／DoH／DoQ。DoT／DoH、[直連 DoH3](docs/guide.zh-Hant.md#直連-doh3-上游) 和[直連 DoQ 上游](docs/guide.zh-Hant.md#直連-doq-上游)使用固定 IP 與 TLS 名稱，DoH 也可驗證 IP。可選 CLI 的本機 SOCKS5 或明確啟用區網代理。 | P0 [隔離 Linux 上游驗證](docs/guide.zh-Hant.md#隔離-linux-上游驗證) 已通過。實際出口仍需與正式代理分開驗收。 |
 | 2 · 主機策略 | [本地資料](src/records.rs)、[IP 清單](src/networks.rs)、[回應與快取](src/resolution.rs)、[廣告過濾](src/filter.rs)。精確 hosts、單跳別名、明列 PTR、選用的 Hosts 靜態反查、私有區、灰名單、IP 拒絕、分支快取及 DDNS 上限。 | [離線樣本比對](tools/compare_answers.py) 和[獨立驗收清單](docs/guide.zh-Hant.md#按驗收清單比對) 已用合成資料驗證。P0 仍需取得各台授權樣本，檢查每台例外、前端重寫、CNAME、快取與動態私有反查差異。 |
 | 3 · 診斷和變更 | [doctor](src/doctor.rs) 主動驗證四種回環查詢，支援 `--wait` 限時等候。[啟動測試](tests/readiness.py) 涵蓋 TCP 延遲、共用時限、無效回覆及預設單輪模式。[內嵌管理頁](src/console.rs) 隨 `run` 啟停，亦可單獨 `web`。[編輯器](src/editor.rs) 提供[離線差異預覽](docs/guide.zh-Hant.md#本機-web-管理)、可編輯欄位摘要、回環 DNS 埠與兩組加密上游表單及獨立草稿，保留原檔。支援[本機清單的 SHA-256 核對](docs/guide.zh-Hant.md#本機清單的-sha-256-核對)、按代號更新單一來源及復原最近一次未儲存的匯入。[隔離回退演練](docs/guide.zh-Hant.md#隔離回退演練) 已通過 mock 和 macOS 真實核心測試。 | P1 已在隔離 Linux arm64 通過受信任上游回退與未知 CA 拒絕。正式出口及現場回退仍需另行驗收。尚無自動回退。 |
 | 4 · AGH 並存與遷移 | [Web 介面](web/index.html) 編輯過濾、分流、紀錄和解析策略，提供選用的短期查詢統計。[隔離 AGH 串接驗證](docs/guide.zh-Hant.md#隔離-agh-串接驗證) 已通過。 | P0 隔離前端快取、DDNS 及中斷測試已通過。雙層快取已用合成資料驗證。仍需另驗兩台 Linux 的實際策略及代理出口。保留 AGH 的每客戶端規則、動態反查、完整過濾語法與長期統計。 |
@@ -52,6 +52,7 @@ Rocky 8.10 x86_64 測試準備已加入 `--version` 及[獨立合成策略](pack
 - P0 [優先規則試算](docs/guide.zh-Hant.md#離線解釋查詢策略) 已列出優先命中、後續符合條件的規則及僅去掉 `:@` 才會符合的字面項目，保留原標記。CLI 和 Web [批次驗收分流](docs/guide.zh-Hant.md#批次驗收分流) 可用同一組樣本核對路徑、具名群組與優先規則位置，支援草稿與啟動策略。仍需依授權樣本複核清單來源的標記意圖、正規式邊界與分流例外。延長不同時段的客戶端觀察、上游及快取壽命驗證。
 - P0 [計時回退](docs/guide.zh-Hant.md#計時回退) 已支援逐條指定 gray／fallback、調整門檻、按需啟動備援及全部 IP 比對。每個 DoH 端點可指定路徑。Web 與離線解釋已同步。[隔離測試](tests/trusted.py) 在 Rocky x86_64 GNU 開發版和 MosDNS v5.3.4 觀察兩組 DoH 與 SOCKS5，驗證 250 ms 按需回退、快速命中不查境外、混合 A／AAAA 及中斷。正式策略仍須確認雙路查詢的隱私與混合 IP 接受條件。補驗另一個端點的最終出口、長時穩定性、尖峰延遲及恢復，核對非回環客戶端與正式 AGH 快取、前端封鎖和反查。
 - P0 [批次核對上游方式](docs/guide.zh-Hant.md#批次驗收分流) 支援 CLI、Web 草稿、啟動策略及變更目錄的雙版本檢查。可區分全部直連、全部 SOCKS5、混合和不轉送，缺少必要資料時拒絕。僅驗證策略可能的轉送路徑，實際出口需另測。
+- P1 開發版可逐端點選用[直連 DoH3](docs/guide.zh-Hant.md#直連-doh3-上游)。CLI、Web、單筆和批次試算區分普通 DoH 與 DoH3。[合成配置測試](src/policy_tests.rs) 涵蓋主上游、並行和後續備援，沿用 SOCKS5 的路徑拒絕 DoH3。尚待隔離驗證真實核心的 HTTP/3、錯誤憑證、UDP 故障時的連線和出口。
 - P0 [批次核對加密協定](docs/guide.zh-Hant.md#批次驗收分流) 使用 `transport=` 核對編譯後的完整集合，涵蓋並行和備援，拒絕缺漏或未知協定。CLI、雙版本檢查和 Web 共用判斷。未驗證握手、憑證或實際出口。
 - P0 [批次核對快取與 DDNS](docs/guide.zh-Hant.md#批次核對快取與-ddns) 可區分停用、可用、略過及不轉送，核對 DDNS 後綴是否命中及 TTL 秒數上限。合成驗證涵蓋優先規則、轉址、雙版本及上下限。實際命中、TTL 和 AGH 快取仍需另測。
 - P0 [離線查詢耗時驗收](docs/guide.zh-Hant.md#查詢耗時驗收) 可為候選 DNS 訂定絕對耗時和相對基準的增量上限。合成樣本驗證 UDP、TCP 分開比較、缺測、臨界值和錯誤並存。現場尖峰及長期分布仍需獨立採樣。

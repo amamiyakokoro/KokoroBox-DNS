@@ -124,6 +124,125 @@ fn no_core_management_listener_for_caches() {
 }
 
 #[test]
+fn doh3_is_explicit_pinned_and_reserves_udp() {
+    let mut p = policy();
+    let local = |p| plugin(&compile(p).unwrap(), "local_tls")["args"]["upstreams"][0].clone();
+    let mut expected = json!({"addr":"https://local-resolver.example:443/dns-query",
+        "dial_addr":"192.0.2.10:443","insecure_skip_verify":false});
+    assert_eq!(local(p.clone()), expected);
+    p["local"]["transport"] = json!("doh3");
+    expected["addr"] = json!("h3://local-resolver.example:443/dns-query");
+    assert_eq!(local(p.clone()), expected);
+    for (key, value) in [
+        ("transport", json!("h3")),
+        ("server_name", json!("192.0.2.11")),
+        ("port", json!(53)),
+        ("doh_path", json!("")),
+        ("doh_path", json!("/../bad")),
+        ("doh_path", json!("/dns-query?param")),
+        ("doh_path", json!(format!("/{}", "x".repeat(1024)))),
+    ] {
+        let mut bad = p.clone();
+        bad["local"][key] = value;
+        assert!(compile(bad).is_err());
+    }
+    p["local"]["doh_path"] = json!("/group/custom");
+    for (ip, host) in [
+        ("192.0.2.10", "192.0.2.10"),
+        ("2001:db8::1", "[2001:db8::1]"),
+    ] {
+        p["local"]["server_name"] = json!(ip);
+        p["local"]["dial_ip"] = json!(ip);
+        assert_eq!(
+            local(p.clone()),
+            json!({"addr":format!("h3://{host}:443/group/custom"),
+            "dial_addr":format!("{host}:443"),"insecure_skip_verify":false})
+        );
+    }
+    p["local"] = json!({"transport":"doh3","server_name":"resolver.test","dial_ip":"127.0.0.1","port":18853});
+    p["client_tls"] = json!({"cert":"/cert","key":"/key","doq_port":18853});
+    assert!(compile(p.clone()).unwrap_err().contains("conflicting port"));
+    p["client_tls"] = json!({"cert":"/cert","key":"/key","dot_port":18853});
+    compile(p).unwrap();
+}
+
+#[test]
+fn doh3_respects_effective_proxy_in_every_slot() {
+    let h3 = json!({"transport":"doh3","server_name":"third.test","dial_ip":"203.0.113.8",
+        "port":443,"doh_path":"/custom"});
+    let wire = json!({"addr":"h3://third.test:443/custom","dial_addr":"203.0.113.8:443",
+        "insecure_skip_verify":false});
+    for proxy in [
+        json!({"socks5":"127.0.0.1:17890"}),
+        json!({"lan_socks5":"192.168.1.2:7890"}),
+    ] {
+        let mut p = policy();
+        p["remote_path"] = proxy.clone();
+        p["default"] = json!("fallback");
+        p["resolution"] = json!({"local_ips":["192.0.2.0/24"]});
+        // A direct primary and a proxied ordinary DoH fallback are intentional.
+        p["remote"] = p["local"].clone();
+        p["local"] = h3.clone();
+        let c = compile(p.clone()).unwrap();
+        assert_eq!(plugin(&c, "local_tls")["args"]["upstreams"], json!([wire]));
+        let socks = proxy.as_object().unwrap().values().next().unwrap();
+        assert_eq!(
+            plugin(&c, "remote_tls")["args"]["upstreams"],
+            json!([{
+            "addr":"https://local-resolver.example:443/dns-query","dial_addr":"192.0.2.10:443",
+            "insecure_skip_verify":false,"socks5":socks}])
+        );
+        let model = serde_json::from_value(p.clone()).unwrap();
+        let report = crate::explain::checks::check(
+            &model,
+            "other.test A fallback via=mixed transport=doh+doh3",
+        )
+        .unwrap();
+        assert_eq!(report["passed"], 1);
+        for (key, index) in [("remote", 0), ("remote_secondary", 1)] {
+            let mut candidate = p.clone();
+            candidate[key] = h3.clone();
+            assert!(compile(candidate.clone())
+                .unwrap_err()
+                .contains("DoH3 requires a direct route"));
+            candidate["remote_path"] = json!("direct");
+            let c = compile(candidate).unwrap();
+            assert_eq!(plugin(&c, "remote_tls")["args"]["upstreams"][index], wire);
+        }
+        for slot in 0..3 {
+            let mut group = policy();
+            group["remote_path"] = proxy.clone();
+            let mut members = vec![group["local"].clone(), group["remote"].clone()];
+            members.insert(slot, h3.clone());
+            group["upstream_groups"] = json!([{"name":"media","path":"remote","concurrent":2,
+                "upstreams":members}]);
+            group["ordered_rules"] = json!(["group:media full:video.test"]);
+            assert_eq!(
+                compile(group.clone()).unwrap_err(),
+                format!("upstream_groups[0]: upstreams[{slot}]: DoH3 requires a direct route")
+            );
+            for inherited in [true, false] {
+                let mut valid = group.clone();
+                if inherited {
+                    valid["remote_path"] = json!("direct");
+                } else {
+                    valid["upstream_groups"][0]["path"] = json!("direct");
+                }
+                let c = compile(valid.clone()).unwrap();
+                let tag = format!("group_media_batch{}_tls", slot / 2);
+                assert_eq!(plugin(&c, &tag)["args"]["upstreams"][slot % 2], wire);
+                let model = serde_json::from_value(valid).unwrap();
+                let result = crate::explain::checks::check(&model,
+                    "video.test A group:media 1 via=direct transport=doh3+dot+doh\nvideo.test AAAA group:media transport=doh+dot").unwrap();
+                assert_eq!(result["passed"], 1);
+                assert_eq!(result["failures"][0]["transport"], "doh+doh3+dot");
+                assert!(!result.to_string().contains("third.test"));
+            }
+        }
+    }
+}
+
+#[test]
 fn quic_is_pinned_and_direct_only() {
     let mut p = policy();
     p["remote"]["transport"] = json!("doq");

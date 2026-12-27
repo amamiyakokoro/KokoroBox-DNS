@@ -60,7 +60,7 @@ fn cache_settings(lookup: &Value) -> Option<(&'static str, String)> {
 }
 
 fn transport_name(value: &str) -> Option<&str> {
-    matches!(value, "doh" | "dot" | "doq").then_some(value)
+    matches!(value, "doh" | "doh3" | "dot" | "doq").then_some(value)
 }
 
 // Normalize expectations as an exact set. Repeated configured nodes are fine,
@@ -116,10 +116,11 @@ fn upstream_path(report: &Value, kind: u16) -> Option<Upstream> {
             if node.get("parallel").is_some() {
                 return None;
             }
-            transports.insert(transport_name(node["transport"].as_str()?)?);
+            let transport = transport_name(node["transport"].as_str()?)?;
+            transports.insert(transport);
             match node["path"].as_str()? {
                 "direct" => direct = true,
-                "socks5" => proxy = true,
+                "socks5" if matches!(transport, "dot" | "doh") => proxy = true,
                 _ => return None,
             }
         }
@@ -404,6 +405,8 @@ mod tests {
             json!({"path":"direct","transport":"none"}),
             json!({"parallel":[{"path":"direct","transport":"dot"},{"path":"socks5","transport":"?"}]}),
             json!({"path":"socks5","transport":"udp"}),
+            json!({"path":"socks5","transport":"doh3"}),
+            json!({"path":"socks5","transport":"doq"}),
             json!({"parallel":[{"path":"direct","transport":"dot"},{"path":"direct"}]}),
             json!({"transport":"doh","parallel":[{"path":"direct","transport":"dot"}]}),
         ] {

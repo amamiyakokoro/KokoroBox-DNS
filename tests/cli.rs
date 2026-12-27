@@ -298,6 +298,55 @@ fn explanation_is_offline_and_never_echoes_status_or_query() {
 }
 
 #[test]
+fn doh3_proxy_overrides_fail_before_render() {
+    let dir = std::env::temp_dir().join(format!("kokorobox-h3-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("policy.json");
+    let dest = dir.join("mosdns.json");
+    let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+    p["remote_path"] = "direct".into();
+    p["remote"]["transport"] = "doh3".into();
+    std::fs::write(&source, p.to_string()).unwrap();
+    for (locale, reason) in [
+        ("en", "requires a direct route"),
+        ("zh-Hant", "僅支援直連"),
+        ("zh-Hans", "仅支持直连"),
+    ] {
+        for mode in ["on", "127.0.0.1:17890"] {
+            let mut child = cli()
+                .args(["--lang", locale, "render"])
+                .arg(&source)
+                .arg(&dest)
+                .args(["--proxy", mode])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            if mode == "on" {
+                child.stdin.take().unwrap().write_all(br#"{"limited":true,"service":{"running":true},"proxy":{"port":17890,"listening":true,"authenticated":false}}"#).unwrap();
+            }
+            let out = child.wait_with_output().unwrap();
+            let error = String::from_utf8(out.stderr).unwrap();
+            assert!(!out.status.success() && out.stdout.is_empty() && !dest.exists());
+            assert!(error.contains("DoH3") && error.contains(reason), "{error}");
+        }
+    }
+    let out = cli()
+        .arg("render")
+        .arg(&source)
+        .arg(&dest)
+        .args(["--proxy", "off"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let config = std::fs::read_to_string(&dest).unwrap();
+    assert!(config.contains("h3://remote-resolver.example:853/dns-query"));
+    assert!(!config.contains("socks5") && !config.contains("https://remote-resolver"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn language_changes_messages_only() {
     let policy = "examples/policy.json";
     let path = std::env::temp_dir().join(format!("kokorobox-lang-{}", std::process::id()));

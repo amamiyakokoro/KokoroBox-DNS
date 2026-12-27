@@ -13,8 +13,8 @@
         │ 可選 DoT / DoH / DoQ，127.0.0.1 的其他埠
         ▼
   MosDNS v5
-        ├─ local  ──────────────► DoH、DoT 或 DoQ
-        └─ remote ─┬─ direct ───► DoH、DoT 或 DoQ
+        ├─ local  ──────────────► DoH、DoH3、DoT 或 DoQ
+        └─ remote ─┬─ direct ───► DoH、DoH3、DoT 或 DoQ
                    └─ SOCKS5 ───► DoH 或 DoT
 ```
 
@@ -93,11 +93,24 @@ mkdir -m 700 runtime
 | `default` | 必填，只處理未命中的名稱。可用 `"local"`、`"remote"`，開發版另可明確選 `"gray"`、`"fallback"` 或 `"group:名稱"`。若未知網域也應避免送至本地，選 `"remote"`。 |
 | `local`、`remote` | 各指定一個 TLS 上游，兩條路徑都必須提供。 |
 | `local_secondary`、`remote_secondary` | 開發版可各加一個並行端點，欄位與對應的主上游相同。省略或填 null 即停用。 |
-| `transport` | `"dot"`、`"doh"` 或開發版的直連 `"doq"`。DoH 預設使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
-| `doh_path` | 選用，僅 DoH。每個主、第二上游可獨立設定，如 `/group/dns-query`。以 `/` 開頭，最多 1024 個 ASCII 字元，限英數及 `/-._~`，不可使用空的中間路徑段、`.`、`..`、參數或片段。以明文保存在策略與產生檔，請勿填入機密。 |
-| `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。開發版 DoH 另支援與 `dial_ip` 相同的 IP。 |
+| `transport` | `"dot"`、`"doh"` 或開發版的直連 `"doh3"`、`"doq"`。DoH 預設使用 HTTPS 的 `/dns-query`，不開啟 HTTP/3。 |
+| `doh_path` | 選用，僅 DoH 和 DoH3。每個主、第二上游可獨立設定，如 `/group/dns-query`。以 `/` 開頭，最多 1024 個 ASCII 字元，限英數及 `/-._~`，不可使用空的中間路徑段、`.`、`..`、參數或片段。以明文保存在策略與產生檔，請勿填入機密。 |
+| `server_name` | 憑證使用的完整 DNS 主機名，不含協定、埠、路徑或帳密。開發版 DoH 和 DoH3 另支援與 `dial_ip` 相同的 IP。 |
 | `dial_ip`、`port` | 必填的可信 IPv4／IPv6 位址和數值埠，不能用主機名、0 埠或 53 埠。一般 DoH 使用 443，DoT 使用 853。 |
 | `remote_path` | 明確選 `"direct"` 或 `{"socks5":"127.0.0.1:7890"}`。開發版另提供 `lan_socks5`。local 永遠不指定 SOCKS5。 |
+
+### 直連 DoH3 上游
+
+開發版可在 Web 的「監聽與上游」或「上游群組」選 DoH3，指定 DNS over HTTPS 使用 HTTP/3。以下是保留位址的離線範例。
+
+```json
+{"transport":"doh3","server_name":"resolver.example","dial_ip":"192.0.2.10","port":443,"doh_path":"/dns-query"}
+```
+
+- `doh3` 會產生 `h3://resolver.example:443/dns-query`、固定的 `dial_addr` 和 `insecure_skip_verify: false`。省略路徑時使用 `/dns-query`。既有 `doh` 仍產生 `https://`。這只影響上游，沒有新增用戶端監聽。
+- [MosDNS v5.3.4 的協定選擇](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/pkg/upstream/upstream.go#L148-L156)及[傳輸實作](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/pkg/upstream/upstream.go#L412-L448)使用獨立的 QUIC／UDP 路徑，未經 TCP 的 SOCKS5 撥號。需要代理的分支請選 DoH 或 DoT。代理由 `remote_path` 和適用的 `--proxy` 覆寫決定。只要該分支的主、並行或任一備援端點選了 DoH3，整份設定就會被拒絕。群組 `path: "remote"` 沿用境外路徑，`path: "direct"` 和本地分支獨立直連。
+- 此選項明確指定 HTTP/3，與 Desktop 的「偏好 HTTP/3」有別。編譯器不會自行加入普通 DoH、明文或其他直連路徑。使用者另行配置的並行節點、群組備援和計時回退仍可能使用其他協定。若要求只用 DoH3，請逐一檢查所有可能端點。
+- 將範例替換到 [範例策略](../examples/policy.json) 的 `local`，即可在分流試算輸入 `news.cn A local - via=direct transport=doh3`。若並行使用普通 DoH，應改為 `transport=doh+doh3`。這只驗證配置，不會發出 DNS 查詢。實際 QUIC 連線、憑證驗證、失敗時的網路行為與出口均尚待隔離實測。
 
 ### 直連 DoQ 上游
 
@@ -120,7 +133,7 @@ mkdir -m 700 runtime
 }
 ```
 
-- DoH 的 `server_name` 可直接填 IPv4 或 IPv6，必須與固定 IP 相符。核心仍須驗證信任鏈與憑證 IP SAN。只有 DNS 名稱的憑證不適用。DoT 仍需 DNS 名稱。同組兩個端點須使用不同的 IP 與埠組合。
+- DoH 和 DoH3 的 `server_name` 可直接填 IPv4 或 IPv6，必須與固定 IP 相符。核心仍須驗證信任鏈與憑證 IP SAN。只有 DNS 名稱的憑證不適用。DoT 仍需 DNS 名稱。同組兩個端點須使用不同的 IP 與埠組合。
 - 僅在已信任並隔離的網段才啟用 `lan_socks5`，或在 Web 草稿中開啟「境外經 SOCKS5」與「信任區網代理」。只接受 RFC1918 私有 IPv4 和 1024–65535 的埠。沒有代理身分驗證或代理層加密，區網可觀察目的 IP、連線中繼資料或干擾代理。上游仍須通過 TLS 驗證。代理中斷時不得依靠直連備援。
 - 原有 `socks5` 和 `--proxy on|IP:PORT` 保持回環限制。CLI 覆寫優先於策略，`--proxy off` 會改用直連。舊版無法讀取這些新草稿，請保留先前版本的策略和輸出。
 
@@ -484,7 +497,7 @@ CASES
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
 - 未填 `via=` 的舊樣本維持原本判定。若有指定且案例失敗，報告另列 `expected_via` 和 `via`。未知方式、缺少必要的上游設定或無法判讀的轉送資料都會拒絕整批。此處只核對配置，不建立連線，也不代表每個上游都曾收到查詢。
-- `transport=` 核對所有可能上游的完整加密協定集合。用 `+` 連接小寫 `doh`、`dot`、`doq`，順序不限。只在明確不轉送時使用 `none`。例如 `gray.example A gray transport=doh+dot` 同時要求兩種協定，僅有 DoH 或另含 DoQ 都不通過。相同協定的多個節點只計一次。涵蓋並行及後續備援，無法據此辨認節點、先後順序或驗證 TLS 握手。失敗時 `expected_transport` 與 `transport` 按字母排序。
+- `transport=` 核對所有可能上游的完整加密協定集合。用 `+` 連接小寫 `doh`、`doh3`、`dot`、`doq`，順序不限。只在明確不轉送時使用 `none`。例如 `gray.example A gray transport=doh+dot` 同時要求兩種協定，僅有 DoH 或另含 DoQ 都不通過。相同協定的多個節點只計一次。涵蓋並行及後續備援，無法據此辨認節點、先後順序或驗證 TLS 握手。失敗時 `expected_transport` 與 `transport` 按字母排序。
 - 具名選項可獨立使用、順序不限，應放在規則項次之後。重複選項、重複協定、空值或未知內容會拒絕整批。省略選項不檢查該項預期。
 - 完整批次輸出 JSON 的 `total`、`passed` 和 `failures`。失敗項記錄輸入行號（含註解及空行）、預測路徑、規則及原因。報告可能包含群組代號，省略查詢名稱。全部通過才以 0 結束。任何格式錯誤會拒絕整批且不輸出局部報告。
 - CLI 依策略檔本身試算，不接受 `--proxy` 覆寫。驗收僅比較分流決策，無法保證實際出口、上游答案、快取、TTL 或 AGH 行為。實際查詢結果另用 [遷移前離線比對](#遷移前離線比對) 核對。
@@ -774,7 +787,7 @@ cat drafts/session.json
 - 鎖定或離開頁面時，同步清除當頁金鑰、編輯內容、查詢結果、搜尋和差異摘要，未儲存的變更會遺失。重新解鎖後只載入伺服器保留的策略或草稿。鎖定不影響其他分頁、不撤銷伺服器金鑰，也無法撤回已送出的儲存請求。停止並重新啟動管理程式才會輪換金鑰。
 - 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。「本地紀錄」和「解析策略」可編輯上述 `records` 和 `resolution` 全部欄位。灰名單與 IP 每行一項。可在「本地紀錄」開啟「從 Hosts 產生 PTR」。預覽會標示此開關的變更，保留手動填寫的反查記錄。關閉與未設定在差異摘要中視為相同。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。
 - 「檢查差異」以管理程式啟動時讀入的策略或最近儲存的草稿為基準，列出變更欄位、清單增減筆數與純排序變動。重複項逐筆計數。預覽不保留檔案，「儲存草稿」會重新檢查，版本過期時拒絕寫入。比較結果不包含清單內容。服務目前使用的設定可能不同。
-- 在「分流與代理 → 監聽與上游」，編輯草稿中的回環 DNS 埠與兩個上游的 DoT／DoH／直連 DoQ、TLS 名稱、固定 IP 和埠。概覽保留啟動時的 DNS 埠，不隨草稿變動。用戶端 TLS 金鑰路徑不開放編輯。
+- 在「分流與代理 → 監聽與上游」，編輯草稿中的回環 DNS 埠與兩個上游的 DoT／DoH／直連 DoH3／直連 DoQ、TLS 名稱、固定 IP 和埠。概覽保留啟動時的 DNS 埠，不隨草稿變動。用戶端 TLS 金鑰路徑不開放編輯。
 - 點開 SHA-256 可看完整摘要。範圍僅含可編輯欄位，填入預設值後略去過濾規則空白行，保留註解及清單順序。以鍵排序、無額外空白的 UTF-8 JSON 計算，細節見 [projection 及 fingerprint](../web/server.py)。新版表單包含 DNS 監聽埠及上游，舊 API 請求省略這三個欄位時保留舊摘要範圍。不涵蓋 TLS 檔案及實際核心設定，不能據此驗證完整策略或來源可信度。
 - 只有啟動時指定 `--web-log /absolute/path/to/private.log` 才能手動讀取查詢。需提供已存在的可信一般檔案，管理頁不會自動擷取核心輸出。讀取最多尾端 512 KiB，顯示最近 500 筆，不傳出原始錯誤或獨立客戶端 IP 欄位。網域及時間本身仍屬敏感資料。Web 不提供任意檔案瀏覽、日誌路徑修改、私鑰讀取或服務命令。
 - HTTP 僅適用同機受信任環境，不要轉發至 LAN、公開網路或共用反向代理。靜態頁面不包含策略，所有資料及儲存 API 只接受同源 JSON POST、精確 Host 與 Origin、當次 Bearer 金鑰，不允許 CORS。即使在回環，其他本機程序仍可連線，非瀏覽器客戶端可以偽造標頭。此設計仰賴金鑰保密，不防同帳戶惡意程式、終端側錄、惡意瀏覽器外掛或資源耗盡。無多人權限控管或自動逾時。[Python http.server](https://docs.python.org/3/library/http.server.html) 適合此處的本機測試，不應作公開管理伺服器。

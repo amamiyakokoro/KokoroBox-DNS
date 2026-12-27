@@ -82,7 +82,7 @@ source-status locates a version in startup and saved policies. source-plan and s
 source-add archives a local list in a private workspace. sources lists versions. source-show verifies and prints the entries.
 import-set checks a local text list from stdin and prints JSON. No policy is changed.
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
-transport=SET requires the exact configured set (doh, dot, doq joined with +, or none). No handshake or egress test.
+transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
@@ -91,6 +91,7 @@ run and cache-check default to bundled MosDNS. agh runs bundled AdGuard Home sep
 run --cache-dir DIR opts into positive cache snapshots in a private absolute directory (0700).
 
 For check, cache-check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
+DoH3 and DoQ require direct UDP, including parallel and backup endpoints.
 on reads kokorobox status --json from stdin. off selects direct TLS.
 Use the same override when rendering, checking and running."
         }
@@ -111,7 +112,7 @@ source-status 定位啟動及已儲存策略中的版本內容。source-plan 比
 source-add 保存清單到私有工作目錄。sources 列出版本。source-show 核對並輸出內容。
 import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
-transport=SET 核對設定的完整協定集合（doh、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
+transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
@@ -119,6 +120,7 @@ run 和 cache-check 預設使用隨附的 MosDNS。agh 獨立啟動隨附的 AdG
 run 可用 --cache-dir DIR 將正向快取儲存到私人目錄（絕對路徑，0700）。
 
 check、cache-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，只覆寫境外路徑。
+DoH3 和 DoQ 僅支援 UDP 直連，並行和備援端點也受此限制。
 on 從標準輸入讀取 kokorobox status --json。off 使用 TLS 直連。
 產生、檢查和執行時請使用相同的代理選項。"
         }
@@ -139,7 +141,7 @@ source-status 定位启动及已保存策略中的版本内容。source-plan 比
 source-add 保存列表到私有工作目录。sources 列出版本。source-show 核对并输出内容。
 import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
-transport=SET 核对配置的完整协议集合（doh、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
+transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
@@ -147,6 +149,7 @@ run 和 cache-check 默认使用随附的 MosDNS。agh 独立启动随附的 AdG
 run 可用 --cache-dir DIR 将正向缓存保存到私有目录（绝对路径，0700）。
 
 check、cache-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，仅覆盖境外路径。
+DoH3 和 DoQ 仅支持 UDP 直连，并行和备用端点也受此限制。
 on 从标准输入读取 kokorobox status --json。off 使用 TLS 直连。
 生成、检查和运行时请使用相同的代理选项。"
         }

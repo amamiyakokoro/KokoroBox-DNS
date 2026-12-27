@@ -96,8 +96,9 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
     let describe = |server: &Value| -> Option<Value> {
         let transport = match server["addr"].as_str()?.split_once(':')?.0 {
             "tls" => "dot",
-            "quic" => "doq",
+            "quic" if server.get("socks5").is_none() => "doq",
             "https" => "doh",
+            "h3" if server.get("socks5").is_none() => "doh3",
             _ => return None,
         };
         let path = if server.get("socks5").is_some() {

@@ -138,6 +138,7 @@ const lists = {
 };
 const numbers = ["cache_entries", "ddns_ttl", "fallback_threshold_ms"];
 const resolutionFlags = {suppress_upstream_aaaa:false, fallback_always_standby:true, fallback_require_all:false, cache_log:false, upstream_log:false};
+const hasHttpPath = transport => transport === "doh" || transport === "doh3";
 const upstreamFields = ["transport", "server_name", "dial_ip", "port"];
 const secondary = ["local_secondary", "remote_secondary"];
 for (const k of secondary) {
@@ -145,7 +146,7 @@ for (const k of secondary) {
 }
 for (const k of ["local", "remote", ...secondary]) {
   el(k + "_transport").onchange = () => {
-    el(k + "_path_field").hidden = el(k + "_transport").value !== "doh";
+    el(k + "_path_field").hidden = !hasHttpPath(el(k + "_transport").value);
   };
 }
 // Keep group order and endpoint order explicit. These forms never write to
@@ -222,13 +223,14 @@ function addEndpoint(list, server = {}) {
   const fields = document.createElement("div");
   fields.className = "group-fields";
   const transport = groupControl(fields, "transport", "傳輸協定", server.transport || "doh",
-    [["doh", "DoH"], ["dot", "DoT"], ["doq","DoQ"]]);
+    [["doh", "DoH"], ["doh3", "DoH3"], ["dot", "DoT"], ["doq","DoQ"]]);
+  transport.setAttribute("aria-describedby", "group_udp_hint");
   groupControl(fields, "server_name", "TLS 伺服器名稱", server.server_name);
   groupControl(fields, "dial_ip", "固定 IP", server.dial_ip);
   groupControl(fields, "port", "上游埠", server.port ?? 443).inputMode = "numeric";
   const path = groupControl(fields, "doh_path", "DoH 路徑", server.doh_path);
   path.placeholder = "/dns-query";
-  transport.onchange = () => { path.parentElement.hidden = transport.value !== "doh"; };
+  transport.onchange = () => { path.parentElement.hidden = !hasHttpPath(transport.value); };
   transport.onchange();
   const buttons = document.createElement("div");
   buttons.className = "group-actions";
@@ -289,7 +291,7 @@ function readGroups() {
       const server = {port:number(read(item, "port"))};
       for (const key of ["transport", "server_name", "dial_ip"]) server[key] = read(item, key);
       const path = read(item, "doh_path");
-      if (server.transport === "doh" && path) server.doh_path = path;
+      if (hasHttpPath(server.transport) && path) server.doh_path = path;
       return server;
     });
     return group;
@@ -696,8 +698,17 @@ function settings() {
       next[k][field] = field === "port" ? port(id) : el(id).value.trim();
     }
     const path = el(k + "_doh_path").value.trim();
-    if (next[k].transport === "doh" && path) next[k].doh_path = path;
+    if (hasHttpPath(next[k].transport) && path) next[k].doh_path = path;
     else if (!secondary.includes(k) && data.settings[k]?.doh_path) next[k].doh_path = null;
+  }
+  if (next.remote_path !== "direct") {
+    const viaProxy = [next.remote, next.remote_secondary];
+    for (const group of next.upstream_groups || []) {
+      if (group.path === "remote") viaProxy.push(...group.upstreams);
+    }
+    if (viaProxy.some(s => s?.transport === "doh3" || s?.transport === "doq")) {
+      throw Error(t("SOCKS5 路徑不支援 DoH3 或 DoQ。請檢查境外上游及沿用境外路徑的群組。"));
+    }
   }
   for (const [group, keys] of Object.entries(lists)) {
     const values = {...data.settings[group]};
@@ -755,7 +766,7 @@ function rememberForm() {
     v.default, v.upstream_groups?.length || 0, v.ordered_rules?.length || 0);
   for (const key of ["local","remote"]) {
     el("summary_" + key).textContent = v[key].server_name;
-    const transport = {"dot":"DoT","doh":"DoH","doq":"DoQ"}[v[key].transport];
+    const transport = {"dot":"DoT","doh":"DoH","doh3":"DoH3","doq":"DoQ"}[v[key].transport];
     const path = key === "remote" && v.remote_path !== "direct" ? "SOCKS5" : t("直連");
     el(key + "_link").textContent = transport + " · " + v[key].port + " · " + path;
   }
@@ -1698,8 +1709,9 @@ function describeRoute(result) {
     }
     if (lookup.cache_log) lines.push(t("將記錄快取判定"));
     const endpoint = s => {
-      const transport = new Map([["doh","DoH"],["dot","DoT"],["doq","DoQ"]]).get(s?.transport);
-      if (!transport || !["socks5","direct"].includes(s.path)) return t("無法判定上游路徑");
+      const transport = new Map([["doh","DoH"],["doh3","DoH3"],["dot","DoT"],["doq","DoQ"]]).get(s?.transport);
+      if (!transport || !["socks5","direct"].includes(s.path) ||
+          (s.path === "socks5" && ["doq","doh3"].includes(s.transport))) return t("無法判定上游路徑");
       return transport + " / " + (s.path === "socks5" ? "SOCKS5" : t("直連"));
     };
     const when = {cache_miss:"快取未命中", always_standby:"同步查詢境外備援",

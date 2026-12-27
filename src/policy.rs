@@ -55,6 +55,7 @@ struct Upstream {
 #[serde(rename_all = "lowercase")]
 enum Transport {
     Doh,
+    Doh3,
     Dot,
     Doq,
 }
@@ -139,7 +140,7 @@ impl Upstream {
         // For an IP-literal DoH URL the IP is also the TLS identity. Never
         // infer an identity from dial_ip or relax certificate verification.
         let host = match host.parse::<IpAddr>() {
-            Ok(id) if matches!(self.transport, Transport::Doh) && id == ip => {
+            Ok(id) if matches!(self.transport, Transport::Doh | Transport::Doh3) && id == ip => {
                 if ip.is_ipv6() {
                     format!("[{ip}]")
                 } else {
@@ -148,7 +149,7 @@ impl Upstream {
             }
             Ok(_) => {
                 return Err(format!(
-                    "{tag}: IP identity requires DoH and the same dial_ip"
+                    "{tag}: IP identity requires DoH or DoH3 and the same dial_ip"
                 ))
             }
             Err(_) if valid_name(&host) && host.contains('.') => host,
@@ -173,7 +174,7 @@ impl Upstream {
         }
         let path = self.doh_path.as_deref().unwrap_or("/dns-query");
         if self.doh_path.is_some()
-            && (!matches!(self.transport, Transport::Doh)
+            && (!matches!(self.transport, Transport::Doh | Transport::Doh3)
                 || !path.starts_with('/')
                 || path.len() > 1024
                 || path.contains("//")
@@ -186,6 +187,12 @@ impl Upstream {
         }
         let addr = match self.transport {
             Transport::Doh => format!("https://{host}:{port}{path}"),
+            // MosDNS v5.3.4 maps h3 to HTTPS over QUIC. Its UDP dialer
+            // does not implement SOCKS5, so never emit a proxied h3 URI.
+            Transport::Doh3 if proxy.is_some() => {
+                return Err(format!("{tag}: DoH3 requires a direct route"))
+            }
+            Transport::Doh3 => format!("h3://{host}:{port}{path}"),
             Transport::Dot => format!("tls://{host}:{port}"),
             Transport::Doq if proxy.is_some() => {
                 return Err(format!("{tag}: DoQ requires a direct route"))
@@ -403,7 +410,7 @@ impl Policy {
         .chain(self.upstream_groups.iter().flat_map(|g| &g.upstreams));
         let (mut reserved, mut quic) = (Vec::new(), Vec::new());
         for endpoint in endpoints {
-            if matches!(endpoint.transport, Transport::Doq) {
+            if matches!(endpoint.transport, Transport::Doq | Transport::Doh3) {
                 quic.push(endpoint.socket());
             } else {
                 reserved.push(endpoint.socket());

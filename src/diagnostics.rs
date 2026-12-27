@@ -176,9 +176,9 @@ impl Language {
             "invalid, reserved or duplicate suffix" => {
                 ("網域後綴無效、保留或重複", "域名后缀无效、保留或重复")
             }
-            "IP identity requires DoH and the same dial_ip" => (
-                "以 IP 驗證憑證時須使用 DoH 且與 dial_ip 相同",
-                "以 IP 验证证书时须使用 DoH 且与 dial_ip 相同",
+            "IP identity requires DoH or DoH3 and the same dial_ip" => (
+                "以 IP 驗證憑證時須使用 DoH 或 DoH3 且與 dial_ip 相同",
+                "以 IP 验证证书时须使用 DoH 或 DoH3 且与 dial_ip 相同",
             ),
             "lan_socks5 requires a distinct RFC1918 IPv4 endpoint on port >= 1024" => (
                 "lan_socks5 須使用不衝突的 RFC1918 私有 IPv4 位址及 1024 以上連接埠",
@@ -192,6 +192,7 @@ impl Language {
                 "同組上游不可重複使用相同 IP 與埠",
                 "同组上游不可重复使用相同 IP 和端口",
             ),
+            "DoH3 requires a direct route" => ("DoH3 上游僅支援直連，不能使用 SOCKS5","DoH3 上游仅支持直连，不能使用 SOCKS5"),
             "DoQ requires a direct route" => ("DoQ 上游僅支援直連，不能使用 SOCKS5","DoQ 上游仅支持直连，不能使用 SOCKS5"),
             "invalid or conflicting dial address" => ("連線位址無效或衝突", "连接地址无效或冲突"),
             "expected a nonempty regular file with safe permissions" => (
@@ -220,8 +221,8 @@ impl Language {
                 "DDNS 须指定有效域名后缀和 1..3600 的 ddns_ttl",
             ),
             "invalid DoH path or non-DoH transport" => (
-                "請檢查 DoH 路徑，DoT 不使用路徑",
-                "请检查 DoH 路径，DoT 不使用路径",
+                "請檢查路徑，僅 DoH 和 DoH3 支援路徑",
+                "请检查路径，仅 DoH 和 DoH3 支持路径",
             ),
             "fallback_threshold_ms must be in 1..5000" => {
                 ("回退門檻須為 1–5000 毫秒", "回退阈值须为 1–5000 毫秒")

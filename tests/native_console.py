@@ -952,6 +952,31 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_doh3_proxy_conflicts_rejected_even_without_form_validation(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        h3 = dict(transport="doh3", server_name="third.test", dial_ip="203.0.113.8",
+                  port=443, doh_path="/group/h3")
+        p = json.loads(original[0])
+        group = dict(name="media",path="remote",concurrent=2,upstreams=[p["local"],p["remote"],h3])
+        with f.running(standalone=True):
+            for settings in [dict(remote=h3),dict(remote_secondary=h3),dict(upstream_groups=[group])]:
+                request = dict(revision=0,settings=settings)
+                for action in ["/api/preview", "/api/save"]:
+                    self.assertEqual(f.request(action,request)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action,request)
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            self.assertFalse(list(f.workspace.glob("draft-*")))
+            self.assertFalse(list(reference.workspace.iterdir()))
+            request = dict(revision=0, settings=dict(local_secondary=h3),
+                           cases="news.cn A local via=direct transport=doh+doh3")
+            result = f.api("route-check",request)
+            self.assertEqual(result,reference.request("/api/route-check",request))
+            self.assertEqual(result["passed"],1)
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_route_checks_compare_draft_and_startup_without_writes(self):
         f = self.f
         reference = Editor(f.source, f.cli, f.root/"python", None)

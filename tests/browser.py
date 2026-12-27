@@ -798,7 +798,39 @@ def check_languages(tab, editor, tmp):
         assert tab.js("el('batch_result').classList.contains('bad')") and "1 / 1" not in tab.text("batch_result")
         for key in ("cache_entries", "ddns_domains", "ddns_ttl"):
             tab.fill(key, "")
+        assert tab.js("""['local','remote','local_secondary','remote_secondary'].every(k => {
+            const select = el(k+'_transport');
+            return select.getAttribute('aria-describedby') === 'upstream_udp_hint' &&
+                select.querySelector('option[value=doh3]');
+        })""")
+        hint = {"en":"direct UDP", "zh-Hans":"UDP 直连", "zh-Hant":"UDP 直連"}[lang]
+        assert all(hint in tab.text(id_) for id_ in ("upstream_udp_hint", "group_udp_hint"))
+        tab.fill("local_transport", "doh3")
+        tab.js("el('local_transport').dispatchEvent(new Event('change', {bubbles:true}))")
+        assert not tab.js("el('local_path_field').hidden")
+        tab.fill("local_doh_path", "/custom/h3")
+        tab.fill("test_name", "news.cn")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert "DoH3" in tab.text("test_result") and "/custom" not in tab.text("test_result")
+        tab.fill("route_cases", "news.cn A local - via=direct transport=doh3")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary + " 1 / 1" in tab.text("batch_result")
+        tab.fill("remote_transport", "doh3")
+        tab.js("el('remote_transport').dispatchEvent(new Event('change', {bubbles:true}))")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert {"en":"SOCKS5 cannot carry DoH3", "zh-Hant":"SOCKS5 路徑不支援 DoH3",
+                "zh-Hans":"SOCKS5 路径不支持 DoH3"}[lang] in tab.text("notice")
+        assert tab.js("el('notice').getAttribute('aria-live') === 'polite' && el('proxy').checked")
+        assert not tab.text("batch_result") and tab.js("el('local_doh_path').value") == "/custom/h3"
+        tab.fill("remote_transport", "dot")
+        tab.js("el('remote_transport').dispatchEvent(new Event('change', {bubbles:true}))")
+        tab.fill("local_doh_path", "")
         tab.fill("local_transport", "doq")
+        tab.js("el('local_transport').dispatchEvent(new Event('change', {bubbles:true}))")
+        assert tab.js("el('local_path_field').hidden")
         tab.fill("remote_dial_ip", "192.0.2.123")
         tab.fill("local_port", "8853")
         tab.fill("local_server_name", "alt.example")
@@ -1846,10 +1878,15 @@ def exercise(tab, tmp):
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
         assert all(k in tab.text("test_result") for k in ["group:media", "第 2 批", "280", "DoT", "DoH"]), tab.text("test_result")
+        group_field("path", "direct")
         group_field("transport","doq")
+        group_field("transport", "doh3", 1)
+        group_field("doh_path", "/backup/h3", 1)
+        assert tab.js("""[...el('group_list').querySelectorAll('[data-field=transport]')].every(
+            node => node.getAttribute('aria-describedby') === 'group_udp_hint')""")
         tab.click("#explain")
         tab.wait("!document.getElementById('workspace').inert")
-        assert "DoQ" in tab.text("test_result")
+        assert "DoQ" in tab.text("test_result") and "DoH3" in tab.text("test_result")
         tab.click("#save")
         tab.wait("!document.getElementById('workspace').inert")
         assert native.revision == 3 and "上游群組" in tab.text("notice")
@@ -1858,6 +1895,9 @@ def exercise(tab, tmp):
         login(tab, native)
         assert tab.js("document.getElementById('fallback').value") == "group:media"
         assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
+        backup = native.policy["upstream_groups"][0]["upstreams"][1]
+        assert backup["transport"] == "doh3" and backup["doh_path"] == "/backup/h3"
+        assert tab.js("""el('group_list').querySelectorAll('[data-field=doh_path]')[1].value""") == "/backup/h3"
         tab.click('[data-action="delete"]')
         tab.click("#save")
         tab.wait("!document.getElementById('workspace').inert")
