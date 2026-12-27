@@ -26,7 +26,77 @@ async function api(name, body = {}) {
   }
   return value;
 }
+// Search the literal buffer, including source boundaries, without altering it.
+const adSearch = el("ad_search");
+let adOffset = 0;
+function resetFind() {
+  adOffset = 0;
+  el("ad_match").textContent = "";
+  el("ad_find").disabled = !adSearch.value;
+}
+adSearch.oninput = resetFind;
+adSearch.onkeydown = event => {
+  if (event.key === "Enter" && !event.isComposing) el("ad_find").click();
+};
+el("ad_find").onclick = () => {
+  const rules = el("rules"), text = rules.value;
+  const query = adSearch.value;
+  if (!query) return;
+  // Only fold ASCII. Non-ASCII case conversion can change selection offsets.
+  const fold = s => s.replace(/[A-Z]/g, c => c.toLowerCase());
+  const body = fold(text), needle = fold(query);
+  let index = body.indexOf(needle, adOffset);
+  if (index < 0) index = body.indexOf(needle);
+  if (index < 0) {
+    el("ad_match").textContent = t("找不到相符文字");
+    return;
+  }
+  adOffset = index + needle.length;
+  const line = text.slice(0,index).split("\n").length;
+  el("ad_match").textContent = t("第 {0} 行", line);
+  rules.focus();
+  rules.setSelectionRange(index, adOffset);
+  rules.scrollTop = (line - 1) * parseFloat(getComputedStyle(rules).lineHeight) - rules.clientHeight / 2;
+};
+el("open_sources").onclick = () => el("show_ad_import").click();
+
+// A source marker is editable metadata, never evidence of authenticity.
+function listSources() {
+  const out = el("ad_sources");
+  out.replaceChildren();
+  if (!data || el("ad_import").hidden) return;
+  const ids = new Set(), visible = [];
+  try {
+    sourceBlock(el("rules").value.split("\n"), null, block => {
+      if (block.id === "-") return;
+      if (ids.has(block.id)) throw Error(t("來源註解不完整或重複，請先檢查草稿。"));
+      ids.add(block.id);
+      if (visible.length < 50) visible.push(block);
+    });
+  } catch (e) {
+    out.textContent = e.message;
+    return;
+  }
+  if (!visible.length) out.textContent = t("尚無具名來源。");
+  for (const block of visible) {
+    const button = document.createElement("button");
+    const name = document.createElement("strong"), detail = document.createElement("small");
+    name.textContent = block.id;
+    detail.textContent = t("第 {0}–{1} 行",block.start + 1,block.end + 1)
+      + " · " + t(block.hasDigest ? "註解含摘要" : "未提供摘要");
+    button.append(name,detail);
+    button.onclick = () => {
+      el("sourceId").value = block.id;
+      el("expectedHash").value = "";
+      el("expectedHash").focus();
+    };
+    out.append(button);
+  }
+}
+
 function updateCount() {
+  resetFind();
+  listSources();
   el("count").textContent = t("{0} 個非空白行", el("rules").value.split("\n").filter(x => x.trim()).length);
 }
 const recordFlags = ["ptr_from_hosts", "disable_hosts"];
@@ -202,6 +272,7 @@ function selectPanel(nav, selected) {
     el(button.getAttribute("aria-controls")).hidden = !current;
   }
   if (selected.id === "show_priority") drawRules();
+  if (selected.id === "show_ad_import") listSources();
   el("pages").scrollTop = 0;
 }
 for (const nav of subnavs) {
@@ -478,8 +549,11 @@ function fill() {
   }
   for (const [key, initial] of Object.entries(resolutionFlags)) el(key).checked = v.resolution?.[key] ?? initial;
   for (const key of numbers) el(key).value = String(v.resolution?.[key] ?? "");
-  el("hint").textContent = data.logs ? t("按重新整理讀取日誌。") : t("未指定日誌來源。");
-  el("refresh").disabled = !data.logs;
+  if (el("clear_logs").disabled) {
+    logHint();
+    el("refresh").disabled = !data.logs;
+  }
+  adSearch.value = "";
   el("version").textContent = data.revision ? t("草稿 {0}", data.revision) : t("初始政策");
   updateCount();
   resetEditors();
@@ -558,7 +632,7 @@ function draftValues() {
   const fields = document.querySelectorAll("#pages input,#pages textarea,#pages select");
   return Array.from(fields)
     .filter(f => f.type !== "file" && !f.closest("#live_panel,#route_test,#set_import,#saved_drafts")
-      && !["sourceId","expectedHash","search","rule_search"].includes(f.id))
+      && !["sourceId","expectedHash","search","rule_search","ad_search","log_result","log_cache"].includes(f.id))
     .map(f => f.type === "checkbox" ? f.checked : f.value);
 }
 function trackEdits() {
@@ -660,15 +734,47 @@ el("summary_load").onclick = async () => {
   }
 };
 let statusSequence = 0;
-function describeConfig(label, c) {
-  const ports = ["UDP/TCP " + c.listen_port];
-  for (const [key, tag] of [["dot_port","DoT"],["doh_port","DoH"],["doq_port","DoQ"]]) {
-    if (c[key]) ports.push(tag + " " + c[key]);
+function runtimeComparison(state) {
+  const live = state.active, saved = state.saved;
+  const out = el("process_status");
+  out.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "process-line";
+  const title = document.createElement("strong"), cache = document.createElement("small");
+  title.textContent = t("MosDNS · PID {0} · 已運行 {1} 秒", live.pid, live.uptime_seconds);
+  cache.textContent = t(live.cache_persistence ? "已啟用快取持久化" : "未啟用快取持久化");
+  head.append(title,cache);
+  const comparison = document.createElement("div");
+  comparison.className = "config-grid";
+  comparison.setAttribute("role","table");
+  comparison.setAttribute("aria-label",t("服務與政策"));
+  function row(label, a, b, header = false) {
+    const line = document.createElement("div");
+    line.className = header ? "config-head" : a === b ? "same" : "different";
+    line.setAttribute("role","row");
+    for (const [index, value] of [label,a,b].entries()) {
+      const cell = document.createElement("span");
+      cell.setAttribute("role", header ? "columnheader" : index ? "cell" : "rowheader");
+      cell.textContent = value;
+      line.append(cell);
+    }
+    comparison.append(line);
   }
-  return [label + " · 127.0.0.1 · " + ports.join(" / "),
-    t("預設 {0} · {1} 個群組 · {2} 條優先規則", c.default, c.groups, c.ordered_rules),
-    t("境外路徑") + " · " + (c.proxy ? "SOCKS5" : t("直連")),
-    "SHA-256 " + c.config_sha256].join("\n");
+  row(t("設定項目"), t("運行中政策"), state.revision ? t("草稿 {0}",state.revision) : t("初始政策"), true);
+  for (const [key, label] of [["listen_port","UDP/TCP"],["dot_port","DoT"],["doh_port","DoH"],["doq_port","DoQ"]]) {
+    const address = cfg => cfg[key] ? "127.0.0.1:" + cfg[key] : "—";
+    if (live[key] || saved[key]) row(label,address(live),address(saved));
+  }
+  for (const [key,label] of [["default","未分類網域"],["groups","上游群組"],["ordered_rules","優先規則"]]) {
+    row(t(label),live[key],saved[key]);
+  }
+  const path = c => c.proxy ? "SOCKS5" : t("直連");
+  row(t("境外路徑"),path(live),path(saved));
+  row("SHA-256",live.config_sha256,saved.config_sha256);
+  const summary = document.createElement("p");
+  summary.textContent = t(state.pending ? "草稿與啟動設定不同，尚未套用。" : "草稿與啟動設定相同。");
+  if (state.revision !== data.revision) summary.textContent += " " + t("版本已變更，請重新載入");
+  out.append(head,summary,comparison);
 }
 async function loadStatus() {
   const session = generation, id = ++statusSequence;
@@ -679,6 +785,7 @@ async function loadStatus() {
     const active = state.active;
     showService(state);
     el("archive_check").hidden = !active;
+    el("no_live").textContent = active ? "" : t("獨立編輯器，沒有受管核心。");
     el("live_panel").hidden = el("explain_active").hidden = el("verify_active").hidden = !active;
     el("change_panel").hidden = !active;
     if (state.revision !== data.revision) clearPlan();
@@ -702,17 +809,12 @@ async function loadStatus() {
       out.textContent = t("獨立編輯器，沒有受管核心。");
       return;
     }
-    out.textContent = [
-      t("MosDNS · PID {0} · 已運行 {1} 秒", active.pid, active.uptime_seconds),
-      t(active.cache_persistence ? "已啟用快取持久化" : "未啟用快取持久化"),
-      t(state.pending ? "草稿與啟動設定不同，尚未套用。" : "草稿與啟動設定相同。"), "",
-      describeConfig(t("運行中政策"),active), "",
-      describeConfig(t("草稿 {0}",state.revision),state.saved)
-    ].join("\n");
+    runtimeComparison(state);
   } catch (e) {
     if (session !== generation || id !== statusSequence) return;
     out.textContent = e.message;
     showService(null);
+    el("no_live").textContent = t("狀態無法讀取");
     el("cache_plan").hidden = el("live_panel").hidden = el("change_panel").hidden = true;
     el("archive_check").hidden = el("explain_active").hidden = el("verify_active").hidden = true;
     clearPlan();
@@ -815,7 +917,10 @@ function lock() {
   data = undefined;
   clearOverview();
   resetEditors();
-  recent = [];
+  clearLogs();
+  el("ad_sources").replaceChildren();
+  el("ad_match").textContent = el("no_live").textContent = "";
+  adOffset = 0;
   workspaceVisible(false);
   el("workspace").inert = false;
   el("lanProxy").disabled = el("address").disabled = el("refresh").disabled = true;
@@ -832,8 +937,6 @@ function lock() {
   el("report").hidden = el("comparison").hidden = true;
   groupList.replaceChildren();
   refreshGroups("remote");
-  el("rows").replaceChildren();
-  forwardStats();
   for (const field of document.querySelectorAll("input,textarea")) {
     if (field.type === "checkbox") field.checked = false;
     else field.value = "";
@@ -948,13 +1051,14 @@ const marker = line => /^!\s+(?:source|end)(?:\s|$)/.test(line.trimStart());
 
 // Treat editable comments as delimiters only. Scan the whole draft before
 // replacing a span so a second match or a broken boundary cannot be ignored.
-function sourceBlock(lines, source) {
+function sourceBlock(lines, source, visit) {
   const invalid = () => Error(t("來源註解不完整或重複，請先檢查草稿。"));
   let open, found;
   for (const [index, line] of lines.entries()) {
     if (!marker(line)) continue;
     if (open) {
       if (line !== "! end " + open.id) throw invalid();
+      if (visit) visit({...open,end:index});
       if (open.id === source) {
         if (found) throw invalid();
         found = {...open, end:index};
@@ -1325,7 +1429,7 @@ async function explain(active, batch = false) {
   }
 };
 el("workspace").oninput = e => {
-  if (e.target === finder) return;
+  if ([finder,adSearch,logQuery,logResult,logCache].includes(e.target)) return;
   if (e.target === source) drawRules();
   trackEdits();
   if (e.target.id === "route_cases") {
@@ -1528,34 +1632,91 @@ function addForwardRow(target, r, compact) {
   }
   el(target).append(tr);
 }
+const logResult = el("log_result"), logCache = el("log_cache"), logQuery = el("search");
+let logRequest = 0;
 function rows() {
-  el("rows").replaceChildren();
-  for (const r of recent.filter(x => x.name.toLowerCase().includes(el("search").value.toLowerCase()))) {
+  const body = el("rows"), search = logQuery.value.toLowerCase();
+  body.replaceChildren();
+  let count = 0;
+  for (const r of recent) {
+    const failed = r.code == null || r.code === 2;
+    const result = logResult.value;
+    if (result && !(result === "blocked" ? r.blocked : result === "failed" ? failed : String(r.code) === result)) continue;
+    if (logCache.value && logCache.value !== r.cache) continue;
+    if (!r.name.toLowerCase().includes(search)) continue;
+    count++;
     const tr = document.createElement("tr");
-    const status = r.blocked ? t("已封鎖") : ({0:"NOERROR",2:"SERVFAIL",3:"NXDOMAIN",5:"REFUSED"})[r.code] || t("其他或錯誤");
+    const status = ({0:"NOERROR",2:"SERVFAIL",3:"NXDOMAIN",5:"REFUSED"})[r.code] || t("其他或錯誤");
     const cache = {hit:"命中",miss:"未命中",bypass:"略過",unknown:"未記錄"};
-    for (const value of [r.time, r.name, ({1:"A",28:"AAAA",12:"PTR",65:"HTTPS"})[r.kind] || r.kind, status, t(cache[r.cache] || "未記錄")]) {
+    tr.dataset.tone = failed ? "failed" : r.blocked ? "blocked" : r.code === 0 ? "ok" : "other";
+    for (const value of [r.time,r.name,({1:"A",28:"AAAA",12:"PTR",65:"HTTPS"})[r.kind] || r.kind,
+      r.blocked ? t("已封鎖") + " · " + status : status,t(cache[r.cache] || "未記錄")]) {
       const td = document.createElement("td");
       td.textContent = value;
       tr.append(td);
     }
-    el("rows").append(tr);
+    body.append(tr);
   }
+  el("log_count").textContent = count ? t("顯示 {0} / {1} 筆",count,recent.length)
+    : t(recent.length ? "沒有符合的查詢" : "尚無資料");
+  el("log_table").hidden = !count;
+  el("log_table").scrollTop = 0;
 }
-el("search").oninput = rows;
+logQuery.oninput = logResult.onchange = logCache.onchange = rows;
+function resetSearch() {
+  logQuery.value = logResult.value = logCache.value = "";
+}
+el("reset_search").onclick = () => { resetSearch(); rows(); };
+function logHint() {
+  el("hint").textContent = !data ? "" : data.logs ? t("按重新整理讀取日誌。") : t("未指定日誌來源。");
+  el("hint").classList.toggle("bad",false);
+}
+function clearLogs() {
+  ++logRequest;
+  recent = [];
+  resetSearch();
+  el("report").hidden = true;
+  el("clear_logs").disabled = true;
+  el("refresh").disabled = !data?.logs;
+  el("rows").replaceChildren();
+  for (const id of ["stats","top","log_count","no_forwards"]) el(id).textContent = "";
+  forwardStats();
+  logHint();
+}
+el("clear_logs").onclick = clearLogs;
 el("refresh").onclick = async () => {
-  const session = generation;
+  const session = generation, request = ++logRequest;
+  el("clear_logs").disabled = false;
+  el("refresh").disabled = true;
+  el("hint").classList.toggle("bad",false);
+  el("hint").textContent = t("讀取中…");
   try {
     const info = await api("logs");
-    if (session !== generation) return;
+    if (session !== generation || request !== logRequest) return;
     recent = info.rows;
     forwardStats(info.upstreams);
-    el("stats").textContent = t("查詢 {0}　封鎖 {1}　失敗 {2}", info.total, info.blocked, info.failed);
+    el("no_forwards").textContent = el("forwards").hidden ? t("尚無上游轉送紀錄。") : "";
+    const stats = el("stats");
+    stats.replaceChildren();
+    const totals = document.createElement("strong");
+    totals.textContent = t("查詢 {0}　封鎖 {1}　失敗 {2}", info.total, info.blocked, info.failed);
+    stats.append(totals);
     const c = info.cache;
-    if (c) el("stats").textContent += "　" + t("快取命中 {0}　未命中 {1}　略過 {2}　未記錄 {3}",c.hit,c.miss,c.bypass,c.unknown);
+    if (c) {
+      const cache = document.createElement("small");
+      cache.textContent = t("快取命中 {0}　未命中 {1}　略過 {2}　未記錄 {3}",c.hit,c.miss,c.bypass,c.unknown);
+      stats.append(cache);
+    }
     el("top").textContent = t("常見封鎖") + "　" + (info.top.map(([name,n]) => name + " × " + n).join("　") || t("尚無資料"));
     rows();
-    el("hint").textContent = "";
+    el("hint").textContent = t("最近最多 500 筆 · 讀取於 {0}", new Date().toLocaleTimeString(language.value));
     el("report").hidden = false;
-  } catch (e) { if (session === generation) note(e.message, true); }
+  } catch (e) {
+    if (session !== generation || request !== logRequest) return;
+    clearLogs();
+    el("hint").classList.toggle("bad",true);
+    el("hint").textContent = e.message;
+  } finally {
+    if (session === generation && request === logRequest) el("refresh").disabled = false;
+  }
 };

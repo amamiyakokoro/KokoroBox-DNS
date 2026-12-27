@@ -169,7 +169,7 @@ def check_layout(tab):
             overflow = tab.js("Math.max(document.documentElement.scrollWidth - innerWidth,"
                               "el('pages').scrollWidth - el('pages').clientWidth)")
             assert overflow == 0, (view, width, overflow)
-            if view in ("routing","records","resolution"):
+            if view in ("routing","records","resolution","history","runtime","filters"):
                 # Check all panes (including inactive long forms) without losing selection.
                 failures = tab.js("""(() => {
                     const nav = document.querySelector('section:not([hidden]) .subnav');
@@ -233,6 +233,24 @@ def check_editors(tab, editor):
     def rules():
         return tab.js("el('ordered_rules').value")
 
+    click("[data-view=runtime]")
+    click("#show_lookup")
+    if hasattr(editor, "pid"):
+        assert tab.js("el('live_panel').checkVisibility()")
+        assert tab.js("el('process_status').querySelectorAll('[role=columnheader]').length === 3")
+        assert "初始政策" in tab.text("process_status")
+    else:
+        assert tab.js("el('live_panel').hidden") and "獨立編輯器" in tab.text("no_live")
+    click("[data-view=filters]")
+    enter("ad_search","missing")
+    click("#ad_find")
+    assert tab.text("ad_match") == "找不到相符文字" and not tab.text("edit_state")
+    enter("rules", "! source one unverified\n||ads.test^\n! end one\n! source one unverified\n! end one")
+    click("#open_sources")
+    assert "不完整或重複" in tab.text("ad_sources") and not tab.js("el('ad_sources').children.length")
+    click("#reset")
+    assert not tab.text("edit_state") and not tab.js("el('ad_search').value")
+    click("[data-view=overview]")
     click("#go_routing")
     click("#show_priority")
     enter("rule_search", "does-not-match")
@@ -376,7 +394,10 @@ def check_languages(tab, editor, tmp):
         login(tab, editor)
         check_overview(tab, lang, hasattr(editor, "pid"))
         assert tab.text("show_route_test") == {"en":"Test routing","zh-Hant":"分流試算","zh-Hans":"分流试算"}[lang]
-        tab.click("#filters summary")
+        tab.click("#show_ad_import")
+        assert tab.js("el('expectedHash').checkVisibility() && !el('rules').checkVisibility()")
+        assert tab.text("show_queries") == {"en":"Query log","zh-Hant":"查詢明細","zh-Hans":"查询明细"}[lang]
+        assert tab.text("show_changes") == {"en":"Changes & drafts","zh-Hant":"變更與草稿","zh-Hans":"变更与草稿"}[lang]
         tab.click("#show_connection")
         buttons = {"en": ("Choose file to update source", "Undo last import"),
                    "zh-Hans": ("选择文件更新来源", "撤销上次导入"), "zh-Hant": ("選取檔案更新來源", "復原上次匯入")}
@@ -448,6 +469,10 @@ def check_languages(tab, editor, tmp):
         tab.click("#refresh")
         tab.wait("!!document.getElementById('rows').children.length")
         assert stats in tab.text("stats")
+        assert tab.js("el('rows').checkVisibility()")
+        tab.click("#show_transfers")
+        assert tab.js("el('forwards').checkVisibility() && !el('rows').checkVisibility()")
+        assert tab.js("!el('comparison').hidden")
         assert "remote-2-" in tab.text("member_warnings") and "secret.detail" not in tab.text("forwards")
         assert all(s in tab.text("forward_rows") for s in ("local-1-", "100%", "3.00 ms"))
         tab.click("#logout")
@@ -639,7 +664,7 @@ def check_import(tab, tmp, editor):
     path = tmp / "rules.txt"
     raw = b"\xef\xbb\xbf||ads.private.example^\r\n@@||ok.ads.private.example^"
     digest = hashlib.sha256(raw).hexdigest()
-    tab.click("#filters summary")
+    tab.click("#show_ad_import")
     tab.fill("sourceId", "sample-01")
     tab.click("#enabled")
     root = tab.call("DOM.getDocument", depth=0)["root"]["nodeId"]
@@ -682,6 +707,20 @@ def check_import(tab, tmp, editor):
     lines = [f"! source sample-01 sha256 {digest}", "||ads.private.example^",
              "@@||ok.ads.private.example^", "! end sample-01"]
     assert tab.js("document.getElementById('rules').value") == "\n".join(lines)
+    assert "sample-01" in tab.text("ad_sources") and "註解含摘要" in tab.text("ad_sources")
+    assert digest not in tab.text("ad_sources")
+    tab.fill("sourceId","other")
+    tab.click("#ad_sources button")
+    assert tab.js("el('sourceId').value === 'sample-01' && !el('expectedHash').value")
+    tab.click("#show_ad_rules")
+    tab.fill("ad_search","ADS.private")
+    tab.js("el('ad_search').dispatchEvent(new Event('input',{bubbles:true}))")
+    for n in (2, 3, 2):
+        tab.click("#ad_find")
+        assert tab.text("ad_match") == f"第 {n} 行"
+        assert tab.js("el('rules').value.slice(el('rules').selectionStart,el('rules').selectionEnd)") == "ads.private"
+    tab.click("#open_sources")
+    assert tab.js("el('upload').checkVisibility() && !!lastImport")
     assert editor.revision == 0 and not list(editor.workspace.glob("draft-*"))
     tab.click("#preview")
     tab.wait("!document.getElementById('comparison').hidden")
@@ -699,10 +738,14 @@ def check_import(tab, tmp, editor):
                   " && document.getElementById('undoImport').hidden && document.getElementById('enabled').checked")
     assert editor.revision == 0 and not tab.text("importStatus")
     upload(raw, digest, "相符", replace=True)
-    tab.js("document.getElementById('rules').focus()")
+    tab.click("#show_ad_rules")
+    tab.js("el('rules').focus()")
+    assert tab.js("document.activeElement === el('rules')")
     tab.call("Input.insertText", text="manual.example")
+    assert tab.js("el('rules').value.includes('manual.example')")
     assert tab.js("!lastImport && document.getElementById('undoImport').hidden")
     tab.fill("rules", original)
+    tab.click("#show_ad_import")
     upload(raw, digest, "相符", replace=True)
     tab.click("#save")
     tab.wait("document.getElementById('notice').textContent.includes('未套用')")
@@ -867,7 +910,8 @@ def check_lock(tab, server, origin, peer):
                     'active_endpoint','overview_title','overview_hint','policy_detail'].every(id => !get(id).textContent),
             logs: get('report').hidden && !get('rows').children.length && !get('stats').textContent,
             info: get('endpoint').textContent === '本機管理' && get('version').textContent === '政策草稿'
-                && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result','process_status','active_result','set_status']
+                && ['before','after','hashes','notice','localName','remoteName','importStatus','test_result','process_status','active_result','set_status',
+                    'ad_match','ad_sources','log_count','no_forwards','no_live','top','forward_rows','member_warnings']
                 .every(id => !get(id).textContent),
             storage: !localStorage.length && !sessionStorage.length && !document.cookie
         };
@@ -982,6 +1026,11 @@ def live_lookup(tab, root):
             assert fixture.policy["client_tls"]==dict(dot_port=18530,doh_port=18443,doq_port=18530)
             assert fixture.api("status")["active"]["doh_port"] is None
             tab.click("[data-view=runtime]")
+            tab.wait("el('process_status').textContent.includes('18443')")
+            assert tab.js("el('process_status').querySelectorAll('.different').length >= 3")
+            assert tab.js("el('process_status').textContent.includes('DoQ')")
+            tab.click("#show_changes")
+            assert tab.js("el('plan').checkVisibility()")
             tab.click("#plan")
             tab.wait("!document.getElementById('prepare').disabled")
             assert "DoQ 埠" in tab.text("change_result")
@@ -990,12 +1039,16 @@ def live_lookup(tab, root):
             assert "已重讀核對" in tab.text("change_result")
             assert len(list(fixture.workspace.glob("change-*/manifest.json")))==1
             tab.wait("document.getElementById('cache_state').textContent.includes('沒有快照')")
+            tab.click("#show_service")
+            assert tab.js("el('skip_snapshot').checkVisibility()")
             tab.click("#skip_snapshot")
             tab.wait("document.getElementById('cache_state').textContent.includes('不儲存快照')")
             assert fixture.api("status")["active"]["cache_next"]=="cold"
             tab.click("#keep_snapshot")
             tab.wait("document.getElementById('cache_state').textContent.includes('正常停止時儲存')")
             assert fixture.api("status")["active"]["cache_next"]=="save"
+            tab.click("#show_lookup")
+            assert tab.js("el('live_send').checkVisibility()")
             tab.fill("live_name","isolated.example")
             tab.click("#live_send")
             packet, peer = udp.recvfrom(512)
@@ -1028,6 +1081,59 @@ def live_lookup(tab, root):
     print("PASS live query targets startup port and late answers cannot repopulate locked UI")
 
 
+def check_log_controls(tab):
+    def select(key, value):
+        tab.fill(key, value)
+        tab.js(f"el('{key}').dispatchEvent(new Event('change',{{bubbles:true}}))")
+
+    tab.click("[data-view=history]")
+    assert tab.js("el('report').hidden && !recent.length && el('clear_logs').disabled")
+    tab.click("#refresh")
+    tab.wait("!el('report').hidden")
+    assert tab.js("el('rows').children.length === 4")
+    totals = tab.text("stats")
+    select("log_result", "failed")
+    assert "SERVFAIL" in tab.text("rows") and tab.js("el('rows').children.length === 1")
+    select("log_cache","hit")
+    assert tab.js("el('log_table').hidden") and "沒有符合" in tab.text("log_count")
+    select("log_result","0")
+    assert "NOERROR" in tab.text("rows") and tab.js("el('rows').children.length === 1")
+    select("log_cache","bypass")
+    assert "略過" in tab.text("rows")
+    select("log_cache","unknown")
+    select("log_result","blocked")
+    assert "已封鎖" in tab.text("rows")
+    tab.fill("search","not-found")
+    tab.js("el('search').dispatchEvent(new Event('input',{bubbles:true}))")
+    assert not tab.text("rows") and tab.text("stats") == totals
+    tab.click("#reset_search")
+    assert tab.js("el('rows').children.length === 4 && !el('edit_state').textContent")
+    tab.click("#show_transfers")
+    assert tab.text("no_forwards") and tab.js("el('forwards').hidden")
+    tab.click("#show_queries")
+    # A late success must not restore the view the user just cleared.
+    tab.js("""(() => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+            window.fetch = fetch;
+            const response = await fetch(...args);
+            await new Promise(resolve => {window.finishLog = resolve});
+            return response;
+        };
+        window.logDone = el('refresh').onclick();
+    })()""")
+    tab.wait("!!window.finishLog")
+    tab.click("#clear_logs")
+    tab.js("window.finishLog(); window.logDone")
+    assert tab.js("!recent.length && el('report').hidden && !el('rows').children.length && !el('stats').textContent")
+    tab.click("#refresh")
+    tab.wait("el('rows').children.length === 4")
+    assert totals == tab.text("stats")
+    tab.click("#clear_logs")
+    tab.click("[data-view=overview]")
+    print("PASS combined log filters, late response discarded and original snapshot still readable")
+
+
 def overview_cache(tab, root):
     from native_console import Fixture
     from query_metrics import entry
@@ -1044,6 +1150,7 @@ def overview_cache(tab, root):
         tab.wait("!el('summary_load').disabled")
         assert [tab.text("metric_" + k) for k in ("total","blocked","failed","hits")] == ["4","1","1","50.0%"]
         assert tab.text("saved_state") == "與啟動設定一致"
+        check_log_controls(tab)
         tab.click("#go_routing")
         tab.click("#rule_add")
         tab.fill("rule_value", "video.example:@tag")
@@ -1148,6 +1255,8 @@ def exercise(tab, tmp):
         tab.fill("remote_secondary_doh_path", "/group/two")
         tab.click("#show_route_test")
         tab.click("[data-view=history]")
+        tab.click("#show_logging")
+        assert tab.js("el('querylog').checkVisibility()")
         tab.click("#querylog")
         tab.click("#cache_log")
         tab.click("#upstream_log")
@@ -1291,7 +1400,9 @@ def exercise(tab, tmp):
         print("PASS saved group list update and reverse update preserve surrounding rules")
         login(tab,native)
         tab.click("[data-view=runtime]")
+        tab.click("#show_changes")
         tab.click("#saved_drafts summary")
+        assert tab.js("el('draft_list').checkVisibility()")
         tab.click("#draft_list")
         tab.wait("!document.getElementById('workspace').inert")
         assert "5 份草稿" in tab.text("draft_result")

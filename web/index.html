@@ -112,90 +112,119 @@
     </div>
   </section>
   <section id="runtime" hidden>
-    <div class="row"><h1>運行狀態</h1><button id="refresh_status">重新讀取</button></div>
-    <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
-    <output id="process_status" aria-live="polite"></output>
-    <details id="saved_drafts">
-      <summary>歷史草稿</summary>
-      <p>重讀此工作目錄中的舊草稿，先比較再另存新版本。運行中的設定不會變更。</p>
-      <button type="button" id="draft_list">列出草稿</button>
-      <label for="draft_id">選擇舊草稿</label>
-      <select id="draft_id" autocomplete="off"><option value=""></option></select>
-      <div class="row">
-        <button type="button" id="draft_compare">比較舊草稿</button>
-        <button type="button" id="draft_copy" disabled>確認另存為新草稿</button>
+    <h1>運行狀態</h1>
+    <div class="pane-bar">
+      <div class="subnav" role="group" aria-label="運行狀態">
+        <button id="show_service" aria-controls="service" aria-pressed="true">服務與政策</button>
+        <button id="show_changes" aria-controls="changes" aria-pressed="false">變更與草稿</button>
+        <button id="show_lookup" aria-controls="lookup" aria-pressed="false">實際查詢</button>
       </div>
-      <output id="draft_result" aria-live="polite"></output>
-    </details>
-    <div id="change_panel" hidden>
-      <h2>準備變更</h2>
-      <p>先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。</p>
-      <div class="row">
-        <button id="plan" type="button">比較已儲存的變更</button>
-        <button id="prepare" type="button" disabled>另存候選與回退檔</button>
-      </div>
-      <output id="change_result" aria-live="polite"></output>
+      <button id="refresh_status"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 10a8.5 8.5 0 0 0-15-4L3 9m0-6v6h6M3.5 14a8.5 8.5 0 0 0 15 4l2.5-3m0 6v-6h-6"/></svg>重新讀取</button>
     </div>
-    <div id="cache_plan" hidden>
-      <h2>重啟快取</h2>
-      <p>這次正常停止時可略過寫入快照。現在的快取會繼續使用，服務不會重啟。</p>
-      <output id="cache_state" aria-live="polite"></output>
-      <button id="skip_snapshot" type="button">下次冷啟動</button>
-      <button id="keep_snapshot" type="button" hidden>恢復停止時儲存</button>
-    </div>
-    <div id="live_panel" hidden>
-      <h2>實際 DNS 查詢</h2>
-      <p>查詢運行中服務，可能聯絡上游、寫入快取及日誌。請勿輸入敏感名稱。</p>
-      <label for="live_name">查詢名稱</label>
-      <input id="live_name" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
-      <div class="fields">
-        <div><label for="live_kind">記錄類型</label>
-          <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option></select></div>
-        <div><label for="live_transport">傳輸協定</label>
-          <select id="live_transport" autocomplete="off"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
+    <div class="subpage" role="group" id="service" aria-labelledby="show_service">
+      <p>比較啟動設定與最後儲存的草稿，不含尚未儲存的編輯。程序存活不代表 DNS 已就緒。</p>
+      <div id="process_status" aria-live="polite"></div>
+      <div id="cache_plan" hidden>
+        <h2>重啟快取</h2>
+        <p>這次正常停止時可略過寫入快照。現在的快取會繼續使用，服務不會重啟。</p>
+        <output id="cache_state" aria-live="polite"></output>
+        <button id="skip_snapshot" type="button">下次冷啟動</button>
+        <button id="keep_snapshot" type="button" hidden>恢復停止時儲存</button>
       </div>
-      <button id="live_send" type="button">送出查詢</button>
-      <button id="live_diagnose" type="button">比較 A／AAAA（UDP、TCP 共四次查詢）</button>
-      <output id="live_result" aria-live="polite"></output>
+    </div>
+    <div class="subpage" role="group" id="changes" aria-labelledby="show_changes" hidden>
+      <div id="change_panel" hidden>
+        <h2>準備變更</h2>
+        <p>先核對啟動政策與最後儲存的版本。另存候選與回退檔不會重載 DNS，也不包含尚未儲存的編輯。</p>
+        <div class="row">
+          <button id="plan" type="button">比較已儲存的變更</button>
+          <button id="prepare" type="button" disabled>另存候選與回退檔</button>
+        </div>
+        <output id="change_result" aria-live="polite"></output>
+      </div>
+      <details id="saved_drafts">
+        <summary>歷史草稿</summary>
+        <p>重讀此工作目錄中的舊草稿，先比較再另存新版本。運行中的設定不會變更。</p>
+        <button type="button" id="draft_list">列出草稿</button>
+        <label for="draft_id">選擇舊草稿</label>
+        <select id="draft_id" autocomplete="off"><option value=""></option></select>
+        <div class="row">
+          <button type="button" id="draft_compare">比較舊草稿</button>
+          <button type="button" id="draft_copy" disabled>確認另存為新草稿</button>
+        </div>
+        <output id="draft_result" aria-live="polite"></output>
+      </details>
+    </div>
+    <div class="subpage" role="group" id="lookup" aria-labelledby="show_lookup" hidden>
+      <p class="empty" id="no_live"></p>
+      <div id="live_panel" hidden>
+        <h2>實際 DNS 查詢</h2>
+        <p>查詢運行中服務，可能聯絡上游、寫入快取及日誌。請勿輸入敏感名稱。</p>
+        <label for="live_name">查詢名稱</label>
+        <input id="live_name" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
+        <div class="fields">
+          <div><label for="live_kind">記錄類型</label>
+            <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option></select></div>
+          <div><label for="live_transport">傳輸協定</label>
+            <select id="live_transport" autocomplete="off"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
+        </div>
+        <button class="primary" id="live_send" type="button">送出查詢</button>
+        <button id="live_diagnose" type="button">比較 A／AAAA（UDP、TCP 共四次查詢）</button>
+        <output id="live_result" aria-live="polite"></output>
+      </div>
     </div>
   </section>
   <section id="filters" hidden>
-    <div class="row"><h1>廣告過濾</h1>
+    <h1>廣告過濾</h1>
+    <div class="pane-bar">
+      <div class="subnav" role="group" aria-label="廣告過濾">
+        <button id="show_ad_rules" aria-controls="ad_rules" aria-pressed="true">過濾規則</button>
+        <button id="show_ad_import" aria-controls="ad_import" aria-pressed="false">清單來源</button>
+      </div>
       <label class="switch">啟用過濾<input autocomplete="off" id="enabled" type="checkbox" role="switch"></label>
     </div>
-    <div class="columns">
-      <div>
-        <div class="row"><label for="rules">DNS 過濾規則</label>
-          <button id="upload">匯入文字清單</button>
-          <input id="file" type="file" accept=".txt,text/plain" hidden>
-        </div>
-        <textarea autocomplete="off" id="rules" rows="13" spellcheck="false" placeholder="||ads.example^"></textarea>
-        <div class="row">
-          <p id="count"></p>
-          <button id="undoImport" hidden>復原上次匯入</button>
-        </div>
-        <output id="importStatus" aria-live="polite"></output>
-        <details>
-          <summary>清單來源更新與 SHA-256 核對</summary>
-          <p>從可信管道另行取得原始檔摘要，填入後再匯入。沒有預期摘要時，清單將以未驗證狀態加入。</p>
-          <label for="sourceId">來源代號（選填）</label>
-          <input id="sourceId" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例如 ads-2026-01">
-          <label for="expectedHash">預期 SHA-256</label>
-          <input id="expectedHash" type="text" autocomplete="off" spellcheck="false" placeholder="64 位十六進位字元">
-          <button id="updateSource">選取檔案更新來源</button>
-          <input id="updateFile" type="file" accept=".txt,text/plain" hidden>
-          <p>更新會替換指定代號的整個區塊，包含其中的手動編輯。請先確認起訖註解。</p>
-          <p>上限 3,000,000 位元組。摘要相符只表示原始檔與預期一致，不能證明來源真偽。匯入註解可以編輯。</p>
-        </details>
-      </div>
-      <aside>
+    <div class="row import-feedback">
+      <output id="importStatus" aria-live="polite"></output>
+      <button id="undoImport" hidden>復原上次匯入</button>
+    </div>
+    <div class="subpage" role="group" id="ad_rules" aria-labelledby="show_ad_rules">
+      <div class="filter-heading">
+        <div><label for="rules">DNS 過濾規則</label></div>
         <label for="response">封鎖回應</label>
         <select autocomplete="off" id="response"><option value="nxdomain">NXDOMAIN · 網域不存在</option><option value="refused">REFUSED · 拒絕查詢</option></select>
-        <h2>規則格式</h2>
+      </div>
+      <div class="control-bar" id="ad_tools">
+        <label class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="ad_search" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋規則或註解" aria-label="搜尋規則或註解"></label>
+        <span id="ad_match" role="status"></span>
+        <button id="ad_find">下一筆</button>
+      </div>
+      <textarea autocomplete="off" id="rules" rows="12" wrap="off" spellcheck="false" placeholder="||ads.example^"></textarea>
+      <div class="row"><p id="count"></p><button id="open_sources">匯入與更新</button></div>
+      <details>
+        <summary>規則格式</summary>
         <code>||ads.example^</code><p>封鎖網域和子網域</p>
         <code>@@||ok.ads.example^</code><p>例外優先，仍依原政策分流</p>
         <code>0.0.0.0 tracker.example</code><p>只封鎖完整名稱，亦可直接填網域</p>
-      </aside>
+      </details>
+    </div>
+    <div class="subpage" role="group" id="ad_import" aria-labelledby="show_ad_import" hidden>
+      <h2>清單來源更新與 SHA-256 核對</h2>
+      <p>從可信管道另行取得原始檔摘要，填入後再匯入。沒有預期摘要時，清單將以未驗證狀態加入。</p>
+      <div class="source-fields">
+        <label>來源代號（選填）<input id="sourceId" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例如 ads-2026-01"></label>
+        <label>預期 SHA-256<input id="expectedHash" type="text" autocomplete="off" spellcheck="false" placeholder="64 位十六進位字元"></label>
+      </div>
+      <div class="source-actions">
+        <button id="upload" class="primary">匯入文字清單</button>
+        <input id="file" type="file" accept=".txt,text/plain" hidden>
+        <button id="updateSource">選取檔案更新來源</button>
+        <input id="updateFile" type="file" accept=".txt,text/plain" hidden>
+      </div>
+      <p>更新會替換指定代號的整個區塊，包含其中的手動編輯。請先確認起訖註解。</p>
+      <p>上限 3,000,000 位元組。摘要相符只表示原始檔與預期一致，不能證明來源真偽。匯入註解可以編輯。</p>
+      <h2>表單中的具名來源</h2>
+      <p>依可編輯的註解列出，最多顯示 50 個。選取代號會清空預期摘要。</p>
+      <div id="ad_sources"></div>
     </div>
   </section>
   <section id="routing" hidden>
@@ -568,16 +597,43 @@
     </div>
   </section>
   <section id="history" hidden>
-    <div class="row"><h1>查詢紀錄</h1><button id="refresh">重新整理</button></div>
-    <label class="switch">政策中啟用查詢摘要<input autocomplete="off" type="checkbox" role="switch" id="querylog"></label>
-    <label class="switch">記錄快取分支<input autocomplete="off" type="checkbox" role="switch" id="cache_log"></label>
-    <p>需啟用查詢摘要並設定快取筆數。每次經過快取的查詢會多記一行，可能含轉址後的名稱。</p>
-    <label class="switch">記錄上游轉送<input autocomplete="off" type="checkbox" role="switch" id="upstream_log"></label>
-    <p>需啟用查詢摘要。每次轉送多記兩行，可能含網域及客戶端 IP。並行轉送只統計整批結果。</p>
-    <p>核心輸出可能含客戶端 IP 與網域。此處只在手動讀取時顯示指定日誌末端最多 500 筆，不顯示 IP。</p>
-    <p id="hint"></p>
-    <div id="report" hidden>
-      <div id="stats"></div><p id="top"></p>
+    <h1>查詢紀錄</h1>
+    <div class="pane-bar">
+      <div class="subnav" role="group" aria-label="查詢紀錄">
+        <button id="show_queries" aria-controls="queries" aria-pressed="true">查詢明細</button>
+        <button id="show_transfers" aria-controls="transfers" aria-pressed="false">上游轉送</button>
+        <button id="show_logging" aria-controls="logging" aria-pressed="false">紀錄設定</button>
+      </div>
+      <div class="source-actions" id="log_actions">
+        <button id="clear_logs" disabled>清除畫面</button>
+        <button id="refresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 10a8.5 8.5 0 0 0-15-4L3 9m0-6v6h6M3.5 14a8.5 8.5 0 0 0 15 4l2.5-3m0 6v-6h-6"/></svg>重新整理</button>
+      </div>
+    </div>
+    <p id="log_scope">核心輸出可能含客戶端 IP 與網域。此處只在手動讀取時顯示指定日誌末端最多 500 筆，不顯示 IP。</p>
+    <p id="hint" role="status"></p>
+    <div class="subpage" role="group" id="queries" aria-labelledby="show_queries">
+      <div id="report" hidden>
+        <div id="stats"></div>
+        <div class="control-bar" id="log_tools">
+          <label class="find"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input autocomplete="off" id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋查詢網域"></label>
+          <select id="log_result" autocomplete="off" aria-label="結果">
+            <option value="">所有結果</option><option value="blocked">已封鎖</option><option value="failed">查詢失敗</option>
+            <option value="0">NOERROR</option><option value="3">NXDOMAIN</option><option value="5">REFUSED</option>
+          </select>
+          <select id="log_cache" autocomplete="off" aria-label="快取">
+            <option value="">所有快取分支</option><option value="hit">命中</option><option value="miss">未命中</option>
+            <option value="bypass">略過</option><option value="unknown">未記錄</option>
+          </select>
+          <button id="reset_search">重設篩選</button>
+        </div>
+        <div id="log_count" role="status"></div>
+        <div class="table log-table" id="log_table"><table><thead><tr><th>時間</th><th>網域</th><th>類型</th><th>結果</th><th>快取</th></tr></thead>
+          <tbody id="rows"></tbody></table></div>
+        <p id="top"></p>
+      </div>
+    </div>
+    <div class="subpage" role="group" id="transfers" aria-labelledby="show_transfers" hidden>
+      <p class="empty" id="no_forwards"></p>
       <div id="forwards" hidden>
         <h2>上游轉送</h2><p id="forward_info"></p>
         <div class="table"><table><thead><tr><th>ID</th><th>上游轉送</th><th>次數</th><th>成功率</th><th>平均耗時</th><th>P95</th><th>失敗</th><th>SERVFAIL</th><th>REFUSED</th><th>轉送錯誤</th><th>其他回覆碼</th></tr></thead>
@@ -585,9 +641,13 @@
         <p id="member_hint" hidden>並行成員的轉送警告另計，最多 500 筆。批次可能成功，未見警告不能證明成功。</p>
         <ul id="member_warnings"></ul>
       </div>
-      <input autocomplete="off" id="search" type="search" placeholder="搜尋查詢網域" aria-label="搜尋網域">
-      <div class="table"><table><thead><tr><th>時間</th><th>網域</th><th>類型</th><th>結果</th><th>快取</th></tr></thead>
-        <tbody id="rows"></tbody></table></div>
+    </div>
+    <div class="subpage" role="group" id="logging" aria-labelledby="show_logging" hidden>
+      <label class="switch">政策中啟用查詢摘要<input autocomplete="off" type="checkbox" role="switch" id="querylog"></label>
+      <label class="switch">記錄快取分支<input autocomplete="off" type="checkbox" role="switch" id="cache_log"></label>
+      <p>需啟用查詢摘要並設定快取筆數。每次經過快取的查詢會多記一行，可能含轉址後的名稱。</p>
+      <label class="switch">記錄上游轉送<input autocomplete="off" type="checkbox" role="switch" id="upstream_log"></label>
+      <p>需啟用查詢摘要。每次轉送多記兩行，可能含網域及客戶端 IP。並行轉送只統計整批結果。</p>
     </div>
   </section>
       </div>
