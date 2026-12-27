@@ -38,7 +38,8 @@ class CoreLock(unittest.TestCase):
                     info.type = tarfile.SYMTYPE
                 archive.addfile(info, io.BytesIO(self.data))
         raw = self.path.read_bytes()
-        return dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+        return dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                    binary_sha256=hashlib.sha256(self.data).hexdigest())
 
     def test_strict_archive_and_elf(self):
         for key in cores.PROJECTS:
@@ -59,6 +60,12 @@ class CoreLock(unittest.TestCase):
                              ("version", "v9.9.9"), ("commit", "main"), ("role", "optional")]:
             pins = cores.load()
             pins["mosdns"][field] = value
+            path.write_text(json.dumps(pins))
+            with self.assertRaises(ValueError):
+                cores.load(path)
+        for field, value in [("url", "https://example.test/main"), ("size", 0), ("sha256", "bad")]:
+            pins = cores.load()
+            pins["adguardhome"]["source_archive"][field] = value
             path.write_text(json.dumps(pins))
             with self.assertRaises(ValueError):
                 cores.load(path)

@@ -317,3 +317,39 @@ fn invalid_readiness_windows_are_localized_before_loading_the_policy() {
         assert!(String::from_utf8(output.stderr).unwrap().contains(marker));
     }
 }
+
+#[test]
+fn missing_bundle_has_no_path_fallback_or_implicit_agh_setup() {
+    let tmp = std::env::temp_dir().join(format!("kb-cli-no-cores-{}", std::process::id()));
+    std::fs::create_dir(&tmp).unwrap();
+    let bin = tmp.join("kokorobox-dns");
+    std::fs::copy(env!("CARGO_BIN_EXE_kokorobox-dns"), &bin).unwrap();
+    for args in [
+        vec!["run", "missing", "config", "--no-web"],
+        vec!["cache-check", "missing", "config", "/tmp"],
+        vec![
+            "agh",
+            bin.to_str().unwrap(),
+            tmp.to_str().unwrap(),
+            "--check-config",
+        ],
+    ] {
+        let out = Command::new(&bin)
+            .args(args)
+            .env("PATH", "/no-tools")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("bundled core missing"));
+    }
+    for args in [
+        vec!["agh", "relative", "/tmp"],
+        vec!["agh", "/missing-config", "/tmp", "--check-config"],
+        vec!["agh", "/missing-config", "/tmp", "--service"],
+        vec!["run", "policy", "config", "mosdns"],
+    ] {
+        let out = Command::new(&bin).args(args).output().unwrap();
+        assert!(!out.status.success());
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
+}

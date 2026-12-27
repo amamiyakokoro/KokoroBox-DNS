@@ -10,7 +10,8 @@
       "linux-amd64": {
         "size": 7333579,
         "sha256": "3abcc73080789eb1ccca78dab5049b85ac1e9b8f865ab60158a527b77cd72e85",
-        "url": "https://github.com/IrineSistiana/mosdns/releases/download/v5.3.4/mosdns-linux-amd64.zip"
+        "url": "https://github.com/IrineSistiana/mosdns/releases/download/v5.3.4/mosdns-linux-amd64.zip",
+        "binary_sha256": "5357fbb83c89f0a7acad275b72c33aa70d4c720cb5590525660132b10cee8af9"
       },
       "linux-arm64": {
         "size": 6591859,
@@ -20,7 +21,12 @@
       }
     },
     "source": "https://github.com/IrineSistiana/mosdns/tree/b7323188bab1ea742538aeccb31b692bc4967d1b",
-    "license": "GPL-3.0"
+    "license": "GPL-3.0",
+    "source_archive": {
+      "url": "https://codeload.github.com/IrineSistiana/mosdns/tar.gz/b7323188bab1ea742538aeccb31b692bc4967d1b",
+      "size": 121697,
+      "sha256": "c3bea8773b30aaddf08ef0a342f4025f00a9b6274253ac00c4def5ee09da5207"
+    }
   },
   "adguardhome": {
     "repository": "AdguardTeam/AdGuardHome",
@@ -33,7 +39,8 @@
       "linux-amd64": {
         "size": 12940616,
         "sha256": "a0c599480f511178abec1fe1c05a7a7656a9772611618f1968243bd62ccabd2e",
-        "url": "https://github.com/AdguardTeam/AdGuardHome/releases/download/v1.0.3/AdGuardHome_linux_amd64.tar.gz"
+        "url": "https://github.com/AdguardTeam/AdGuardHome/releases/download/v1.0.3/AdGuardHome_linux_amd64.tar.gz",
+        "binary_sha256": "a77f1155d11ca90c36e9f60989952560526cb723a4726bc5cebcacc726f23af5"
       },
       "linux-arm64": {
         "size": 11733598,
@@ -43,6 +50,11 @@
       }
     },
     "source": "https://github.com/AdguardTeam/AdGuardHome/tree/7c3f460f922741e5482748d1cfa09d2bee9623f1",
-    "license": "GPL-3.0"
+    "license": "GPL-3.0",
+    "source_archive": {
+      "url": "https://codeload.github.com/AdguardTeam/AdGuardHome/tar.gz/7c3f460f922741e5482748d1cfa09d2bee9623f1",
+      "size": 12990461,
+      "sha256": "160a7d65947263f8fcf9a2e536cfb462f4c4713723ab8489441acecbd88ed738"
+    }
   }
 }

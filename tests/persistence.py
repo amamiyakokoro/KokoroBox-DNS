@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from advanced import answers, ready
-from loopback import CLI, HOST, ROOT, running
+from loopback import CLI, HOST, ROOT, core_args, running
 from tls_upstream import Upstream, make_identity
 
 
@@ -92,7 +92,7 @@ def exercise(root, core, openssl):
             server.records[name, 1] = (0, 30, [new])
         before = len(server.questions)
         saved_bytes = snapshot.read_bytes()
-        inspect = [CLI, "cache-check", policy, config, core, state]
+        inspect = [CLI, "cache-check", policy, config, *core_args(core), state]
         view = json.loads(subprocess.check_output(inspect))
         assert view["state"] == "ready" and view["eligible"] == 2 and view["skipped"] == 1, view
         assert 0 < view["min_remaining_secs"] <= view["max_remaining_secs"] <= 28

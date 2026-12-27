@@ -83,6 +83,14 @@ impl Language {
                 "設定與政策不符，請用 render 建立新檔",
                 "配置与策略不符，请用 render 创建新文件",
             ),
+            "bundled core missing or invalid; verify and restore the complete package" => (
+                "隨附核心遺失或無效，請核驗並還原完整套件",
+                "随附核心缺失或无效，请核验并还原完整软件包",
+            ),
+            "supply absolute paths to an existing AGH config and work directory" => (
+                "請提供現有 AGH 設定檔及工作目錄的絕對路徑",
+                "请提供现有 AGH 配置文件和工作目录的绝对路径",
+            ),
             "supply an absolute path to a trusted MosDNS v5 executable" => (
                 "請提供受信任 MosDNS v5 執行檔的絕對路徑",
                 "请提供受信任 MosDNS v5 可执行文件的绝对路径",

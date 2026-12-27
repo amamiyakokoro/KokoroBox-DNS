@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from advanced import answers
-from loopback import HOST, ROOT, managed
+from loopback import CLI, HOST, ROOT, managed
 from socks_fixture import Relay
 from tls_upstream import Upstream, make_identity
 from trusted import check_connections, require_isolated, start, udp_counter, udp_sent
@@ -62,7 +62,8 @@ def frontend(root, binary, backend, *, cache=False, schema=35, bind=0):
             querylog=dict(enabled=False, file_enabled=False), statistics=dict(enabled=False),
             dhcp=dict(enabled=False), tls=dict(enabled=False), log=dict(enabled=False))
         config.write_text(json.dumps(data))
-    cmd = [binary, "-c", config, "-w", work, "--web-addr", f"{HOST}:{ui}", "--no-check-update"]
+    cmd = ([CLI, "agh", config, work] if binary is None else
+           [binary, "-c", config, "-w", work, "--web-addr", f"{HOST}:{ui}", "--no-check-update"])
     env = dict(HOME=str(work), TMPDIR=str(work), PATH=os.defpath)
     baseline = listeners()
     with (work / "console.log").open("wb") as log:
@@ -296,10 +297,13 @@ def cache_checks(root, core, agh, openssl, *, stacked, schema=35):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("core", "agh", "openssl"):
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--agh", type=Path)
+    group.add_argument("--bundled-agh", action="store_true")
+    for option in ("core", "openssl"):
         parser.add_argument("--" + option, type=Path, required=True)
     args = parser.parse_args()
-    if not __debug__ or not all(p.is_absolute() and p.is_file() for p in vars(args).values()):
+    if not __debug__ or not all(p.is_absolute() and p.is_file() for p in (args.core, args.agh or CLI, args.openssl)):
         parser.error("enable assertions and supply absolute paths to trusted binaries")
     require_isolated(parser)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

@@ -1,3 +1,4 @@
+mod bundle;
 mod change;
 mod client_tls;
 mod console;
@@ -33,7 +34,7 @@ kokorobox-dns --help [en|zh-Hant|zh-Hans]
 kokorobox-dns --lang en|zh-Hant|zh-Hans COMMAND ...
 kokorobox-dns check POLICY.json [CONFIG.json]
 kokorobox-dns doctor POLICY.json [--wait SECONDS]
-kokorobox-dns cache-check POLICY.json CONFIG.json /absolute/path/to/mosdns DIR
+kokorobox-dns cache-check POLICY.json CONFIG.json [/absolute/path/to/mosdns] DIR
 kokorobox-dns cache-next SESSION.json cold|save
 kokorobox-dns check-change DIR [NAME QTYPE]
 kokorobox-dns check-change DIR --routes < CASES.txt
@@ -59,7 +60,8 @@ kokorobox-dns source-plan SESSION.json FROM TO
 kokorobox-dns source-restore SESSION.json FROM TO REVISION
 kokorobox-dns render POLICY.json CONFIG.json
 kokorobox-dns web POLICY.json [--web-port PORT] [--web-dir DIR] [--web-log FILE]
-kokorobox-dns run POLICY.json CONFIG.json /absolute/path/to/trusted/mosdns [--no-web | WEB_OPTIONS] [--cache-dir DIR [--cold-start]]";
+kokorobox-dns agh /absolute/AdGuardHome.yaml /absolute/work-dir [--check-config]
+kokorobox-dns run POLICY.json CONFIG.json [/absolute/path/to/trusted/mosdns] [--no-web | WEB_OPTIONS] [--cache-dir DIR [--cold-start]]";
 
 fn help(lang: Language) -> String {
     let text = match lang {
@@ -83,6 +85,7 @@ route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-]). A misma
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
 render creates a new file. run starts MosDNS and the embedded console on 127.0.0.1 (random port).
 web opens just the editor. Use --web-port, --web-dir or --web-log independently. --no-web disables the console.
+run and cache-check default to bundled MosDNS. agh runs bundled AdGuard Home separately.
 run --cache-dir DIR opts into positive cache snapshots in a private absolute directory (0700).
 
 For check, cache-check, explain, render and run, append --proxy on|off|IP:PORT to override the remote route only.
@@ -108,6 +111,7 @@ import-set 從標準輸入核對本機清單，輸出 JSON，不變更政策。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-]，不符時退出碼非零。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
 render 建立新檔。run 核對兩份檔案後，啟動 MosDNS 與回環管理頁（隨機埠）。可用 --no-web 關閉管理頁。web 只開啟編輯器。
+run 和 cache-check 預設使用隨附的 MosDNS。agh 獨立啟動隨附的 AdGuard Home。
 run 可用 --cache-dir DIR 將正向快取儲存到私人目錄（絕對路徑，0700）。
 
 check、cache-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，只覆寫境外路徑。
@@ -133,6 +137,7 @@ import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-]，不符时退出码非零。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
 render 创建新文件。run 核对两个文件后，启动 MosDNS 与回环管理页（随机端口）。可用 --no-web 关闭管理页。web 只打开编辑器。
+run 和 cache-check 默认使用随附的 MosDNS。agh 独立启动随附的 AdGuard Home。
 run 可用 --cache-dir DIR 将正向缓存保存到私有目录（绝对路径，0700）。
 
 check、cache-check、explain、render 和 run 可在末尾加上 --proxy on|off|IP:PORT，仅覆盖境外路径。
@@ -259,14 +264,23 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             "query",
             serde_json::json!({"name":name,"qtype":kind,"transport":transport}),
         )?,
-        [cmd, policy, config, core, dir] if cmd == "cache-check" => {
-            let core = Path::new(core);
-            if !core.is_absolute() || !core.is_file() {
-                return Err("supply an absolute path to a trusted MosDNS v5 executable".into());
-            }
+        [cmd, config, work, flags @ ..] if cmd == "agh" => {
+            let check = match flags {
+                [] => false,
+                [flag] if flag == "--check-config" => true,
+                _ => return Err(help(lang)),
+            };
+            bundle::agh(config, work, check)?;
+        }
+        [cmd, policy, config, args @ ..] if cmd == "cache-check" => {
+            let (core, dir) = match args {
+                [dir] => (bundle::mosdns(None)?, dir),
+                [core, dir] => (bundle::mosdns(Some(core))?, dir),
+                _ => return Err(help(lang)),
+            };
             let verified = compile(policy, via).map_err(|_| "cannot load policy, run check")?;
             verify_output(config, &verified)?;
-            let report = persistence::inspect(Path::new(dir), core, &verified)
+            let report = persistence::inspect(Path::new(dir), &core, &verified)
                 .map_err(|e| format!("cache: {e}"))?;
             println!("{}", serde_json::json!(report));
             if !report.valid() {
@@ -426,12 +440,12 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
         [cmd, policy, options @ ..] if cmd == "web" => {
             console::launch(policy, None, None, options)?;
         }
-        [cmd, policy, config, core, options @ ..] if cmd == "run" => {
-            let core = Path::new(core);
-            if !core.is_absolute() || !core.is_file() {
-                return Err("supply an absolute path to a trusted MosDNS v5 executable".into());
-            }
-            console::launch(policy, Some((config, core)), via, options)?;
+        [cmd, policy, config, args @ ..] if cmd == "run" => {
+            let (core, options) = match args {
+                [path, rest @ ..] if !path.starts_with("--") => (bundle::mosdns(Some(path))?, rest),
+                _ => (bundle::mosdns(None)?, args),
+            };
+            console::launch(policy, Some((config, &core)), via, options)?;
         }
         _ => return Err(help(lang)),
     }

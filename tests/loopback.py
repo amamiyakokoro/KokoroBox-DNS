@@ -91,8 +91,13 @@ def local_tls(openssl, folder, name="resolver.test"):
     return ctx, str(cert)
 
 
+def core_args(core):
+    # The release rehearsal must exercise default resolution from a different cwd.
+    return [] if core == CLI.parent / "cores/mosdns" else [core]
+
+
 def running(core, policy, config, env, log=None, flags=(), status=None):
-    return managed([CLI, "run", policy, config, core, *flags], config.parent, env, log, status)
+    return managed([CLI, "run", policy, config, *core_args(core), *flags], config.parent, env, log, status)
 
 
 @contextmanager
