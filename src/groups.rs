@@ -18,6 +18,8 @@ pub(super) struct Group {
     threshold_ms: Option<u16>,
     #[serde(default, deserialize_with = "explicit_codes")]
     retry_rcodes: Option<Vec<String>>,
+    #[serde(default)]
+    retry_empty_address: bool,
     pub upstreams: Vec<Upstream>,
 }
 
@@ -58,6 +60,9 @@ impl Group {
             || !(1..=5000).contains(&threshold)
         {
             return Err("invalid group size, concurrency or threshold".into());
+        }
+        if self.retry_empty_address && self.upstreams.len() <= width {
+            return Err("retry_empty_address requires a backup batch".into());
         }
         let mut retries = vec![2, 5];
         if let Some(names) = &self.retry_rcodes {
@@ -116,6 +121,11 @@ impl Group {
             // Apply only to the reply selected by forward. Never drop the last batch here.
             for code in &retries {
                 steps.push(json!({"matches":[format!("rcode {code}")],"exec":"drop_resp"}));
+            }
+            // NOERROR alone also matches positive answers. Only discard a
+            // selected address reply with no RR of the requested type/class.
+            if self.retry_empty_address {
+                steps.push(json!({"matches":["qtype 1 28","rcode 0","!has_wanted_ans"],"exec":"drop_resp"}));
             }
             if deny {
                 steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));

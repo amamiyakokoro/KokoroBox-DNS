@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [空位址備援](docs/guide.zh-Hant.md#空位址備援)（0.4.0 之後的開發版）可逐群組選擇在非末批缺少所求 A／AAAA 時重試，預設關閉。 | CLI、兩套 Web 編輯器與並行試算共用策略。[MosDNS 案例](tests/trusted.py) 涵蓋主批、並行、SOCKS5、別名、末批與拒絕 IP。[AGH 案例](tests/agh.py) 核對兩層快取和最終 CNAME 封鎖。未驗證正式上游過濾、出口與長期影響。 |
 | P1 | [過濾上游 CNAME 目標](docs/guide.zh-Hant.md#過濾上游-cname-目標)（0.4.0 之後的開發版）支援獨立後綴清單、CLI 與雙 Web 的假設目標試算。 | [MosDNS 回環案例](tests/trusted.py) 涵蓋多段別名、灰名單、計時回退、具名群組、DDNS、UDP／TCP 快取與三種回覆。[AGH 串接](tests/agh.py) 檢查 NODATA 和封鎖計數。僅檢查選定回答中的 CNAME 目標，未驗證別名鏈、正式清單與用戶端快取。 |
 | P1 | [依記錄類型過濾](docs/guide.zh-Hant.md#依記錄類型過濾)（0.4.0 之後的開發版）可按網域與查詢類型封鎖或放行，支援 NODATA。 | CLI、兩套 Web 編輯器與批次試算共用策略。[MosDNS 回環案例](tests/trusted.py) 核對指定類型、例外與三種回覆。[AGH 串接案例](tests/agh.py) 檢查前端優先順序、同名快取及後端計數。尚未驗證正式清單和客戶端，未支援完整 AGH 語法。 |
 | P1 | [上游連線設定](docs/guide.zh-Hant.md#上游連線設定)（0.4.0 之後的開發版）可逐端點設定閒置秒數與 DoT 查詢管線。 | CLI、雙 Web 編輯器與試算已涵蓋主、並行及備援成員。一般 DoT 的自訂閒置值會被拒絕。[測試端](tests/fixture_controls.py) 已在回環驗證兩筆 DoT 查詢亂序回覆。[Linux ARM64 隔離測試](tests/trusted.py) 已用鎖定的 MosDNS v5.3.4 驗證直連和 SOCKS5，UDP／TCP 兩筆查詢共用一條 DoT 連線、反序回覆正確、閒置 2 秒設定通過關閉時窗檢查。仍須另測實際上游支援及長時間重用。 |

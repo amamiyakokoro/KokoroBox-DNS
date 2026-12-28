@@ -765,7 +765,7 @@ def check_answer_sample(tab, lang, managed):
         const batch = {trigger:'first',members:3,state:'order_dependent',possibilities:[
             candidate(1,1,'next_batch'),{result:'NXDOMAIN',action:'negative_reply'},candidate(3,0,'eligible')]};
         const report = {mode:'offline',qtype:1,route:'group',
-            lookup:{deny_ip_check:true,retry_rcodes:['SERVFAIL','REFUSED'],
+            lookup:{deny_ip_check:true,retry_empty_address:false,retry_rcodes:['SERVFAIL','REFUSED'],
                     upstreams:[{route:'group',parallel:[{},{},{}]},{route:'group'}]},
             outcome_sample:{assumption:'cache_miss',final:'unknown',batches:[batch,
                 {trigger:'conditional_or_threshold',members:1,state:'missing',possibilities:[]}]}};
@@ -774,6 +774,9 @@ def check_answer_sample(tab, lang, managed):
               t('視前一批完成順序或門檻而定'),'NXDOMAIN'].every(s => text.includes(s))) return false;
         for (const codes of [undefined, null, ['NXDOMAIN'], ['unknown'], ['REFUSED','REFUSED']]) {
             try { describeOutcomes({...report,lookup:{...report.lookup,retry_rcodes:codes}}); return false; } catch {}
+        }
+        for (const flag of [null, undefined, 0, 'false']) {
+            try { describeOutcomes({...report,lookup:{...report.lookup,retry_empty_address:flag}}); return false; } catch {}
         }
         for (const bad of [candidate(1,0,'eligible'),candidate(3,1,'eligible'),{result:'REFUSED',action:'next_batch'}]) {
             batch.possibilities[2] = bad;
@@ -1118,7 +1121,20 @@ def check_languages(tab, editor, tmp):
         tab.click("#add_group")
         custom = '[data-field="custom_retries"]'
         assert tab.js("el('group_list').querySelector('[data-field=custom_retries]').disabled")
+        empty = '[data-field="retry_empty_address"]'
+        assert tab.js("el('group_list').querySelector('[data-field=retry_empty_address]').disabled")
+        assert {"en":"Retry missing A / AAAA answers","zh-Hant":"空位址備援","zh-Hans":"空地址备用"}[lang] in tab.text("group_list")
+        assert "NOERROR" in tab.text("empty_address_hint")
         tab.click('[data-action="append"]')
+        assert tab.js("""(() => {
+            const c=el('group_list').querySelector('[data-field=retry_empty_address]');
+            c.focus();
+            return document.activeElement===c && !c.checked && c.labels.length===1 &&
+                c.getAttribute('role')==='switch' && c.getAttribute('aria-describedby')==='empty_address_hint';
+        })()""")
+        tab.call("Input.dispatchKeyEvent",type="keyDown",key=" ",code="Space",windowsVirtualKeyCode=32)
+        tab.call("Input.dispatchKeyEvent",type="keyUp",key=" ",code="Space",windowsVirtualKeyCode=32)
+        assert tab.js("settings().upstream_groups[0].retry_empty_address===true")
         tab.click(custom)
         assert {"en":"Customize retry codes","zh-Hans":"自定义备用响应码",
                 "zh-Hant":"自訂備援回覆碼"}[lang] in tab.text("group_list")
@@ -1140,6 +1156,11 @@ def check_languages(tab, editor, tmp):
         assert {"en":"at least two upstream batches","zh-Hans":"至少两批上游",
                 "zh-Hant":"至少兩批上游"}[lang] in tab.text("notice"), tab.text("notice")
         tab.click(custom)
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert {"en":"Retrying missing addresses","zh-Hant":"空位址備援","zh-Hans":"空地址备用"}[lang] in tab.text("notice")
+        tab.click(empty)
+        assert tab.js("!('retry_empty_address' in settings().upstream_groups[0])")
         assert tab.js("!('retry_rcodes' in settings().upstream_groups[0])")
         tab.click('[data-action="delete"]')
         tab.click("#show_route_test")
@@ -2270,6 +2291,18 @@ def exercise(tab, tmp):
         tab.wait("!el('workspace').inert")
         assert "備援回覆碼未啟用" in tab.text("test_result")
         assert "NXDOMAIN → 保留負面回答" in tab.text("test_result")
+        tab.fill("test_qtype","A")
+        tab.fill("outcomes","NODATA\nNODATA")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert tab.text("test_result").count("NODATA → 保留負面回答") == 2
+        tab.click('[data-field="retry_empty_address"]')
+        assert not tab.text("test_result")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert "缺少所求位址時啟動下一批" in text and "NODATA → 轉往下一批" in text
+        assert text.count("NODATA → 保留負面回答") == 1
         tab.click('[data-field="NXDOMAIN"]')
         tab.fill("outcomes","")
         group_field("path", "direct")
@@ -2292,6 +2325,8 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('fallback').value") == "group:media"
         assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
         assert native.policy["upstream_groups"][0]["retry_rcodes"] == ["NXDOMAIN"]
+        assert native.policy["upstream_groups"][0]["retry_empty_address"] is True
+        assert tab.js("settings().upstream_groups[0].retry_empty_address===true")
         assert tab.js("settings().upstream_groups[0].retry_rcodes.join() === 'NXDOMAIN'")
         backup = native.policy["upstream_groups"][0]["upstreams"][1]
         assert backup["transport"] == "doh3" and backup["doh_path"] == "/backup/h3"

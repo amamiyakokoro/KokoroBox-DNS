@@ -358,6 +358,7 @@
       <p id="group_udp_hint">DoH3（HTTP/3）與 DoQ 僅支援 UDP 直連。啟用 SOCKS5 時請選 DoH 或 DoT。不會為 DoH3 自動加入降級路徑。</p>
       <p id="group_connection_hint">留白沿用核心預設。一般 DoT 請留白，僅在確認上游支援時啟用管線。管線失敗不會自動改用一般 DoT。</p>
       <p id="group_retry_hint">至少兩批才能自訂備援回覆碼。預設為 SERVFAIL 和 REFUSED。加入 NXDOMAIN 會將查詢送往其他上游，可能改變過濾結果。</p>
+      <p id="empty_address_hint">至少兩批才能啟用。A 或 AAAA 回覆為 NOERROR 卻缺少所求類型時，改查下一批。這會向其他上游傳送查詢，可能繞過上游過濾。末批保留原回答。</p>
       <div id="group_list"></div>
       <p id="no_groups">尚無群組，可新增一組專用上游。</p>
       <details><summary>群組設定說明</summary>

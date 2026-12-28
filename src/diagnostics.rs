@@ -168,6 +168,10 @@ impl Language {
                 "備援回覆碼只接受 SERVFAIL、REFUSED、NXDOMAIN，且不可重複",
                 "备用响应码只接受 SERVFAIL、REFUSED、NXDOMAIN，且不可重复",
             ),
+            "retry_empty_address requires a backup batch" => (
+                "空位址備援需要至少兩批上游",
+                "空地址备用需要至少两批上游",
+            ),
             "retry_rcodes requires a backup batch" => (
                 "指定備援回覆碼需要至少兩批上游",
                 "指定备用响应码需要至少两批上游",

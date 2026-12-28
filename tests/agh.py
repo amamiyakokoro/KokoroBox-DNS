@@ -216,16 +216,25 @@ def typed_filter_checks(root, core, agh, openssl):
     lctx, lca = make_identity(root, openssl, "local.test")
     rctx, rca = make_identity(root, openssl)
     trusted = root / "bundle.pem"
-    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    sctx, sca = make_identity(root, openssl, "spare.test")
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes() + sca.read_bytes())
     name = "typed.remote.example"
     allowed = "ok." + name
     filtering = dict(enabled=True, response="nodata", cname_domains=["tracker.test"], rules=[
         "||typed.remote.example^$dnstype=AAAA|HTTPS", "@@||ok.typed.remote.example^$dnstype=AAAA",
         "||ads.remote.example^", "@@||ads.remote.example^$dnstype=A"])
+
+    def address_group(primary, backup):
+        nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
+                 for s,n in [(primary,"local.test"),(backup,"spare.test")]]
+        return dict(name="addr",path="direct",retry_empty_address=True,upstreams=nodes,threshold_ms=2500)
+
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(sctx, "doh", "192.0.2.18") as spare, \
             Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
             start(root, core, trusted, local, remote, relay, True, "resolver.test",
-                  dict(cache_entries=32, cache_log=True), filtering=filtering) as backend, \
+                  dict(cache_entries=32, cache_log=True), filtering=filtering,
+                  groups=[address_group(local,spare)], ordered=["group:addr domain:addr.test"]) as backend, \
             frontend(root, agh, backend, cache=True) as port:
         remote.records[allowed, 28] = (0, 30, ["2001:db8::7"])
         assert not answers(port, False, name, 28)
@@ -245,6 +254,21 @@ def typed_filter_checks(root, core, agh, openssl):
         session = root / "policy.web" / "session.json"
         metrics = json.loads(subprocess.check_output([CLI, "metrics", session]))
         assert metrics["blocked"] == 3 and metrics["failed"] == 0, metrics
+        key = ("dual.addr.test",1)
+        local.records[key] = (0,30,[])
+        assert answers(port,False,*key)[0][2] == ip_address(spare.ip).packed
+        sent = udp_sent()
+        assert answers(port,True,*key)[0][2] == ip_address(spare.ip).packed
+        assert sent == udp_sent(), "AGH must cache the selected address"
+        assert answers(backend,True,*key)[0][2] == ip_address(spare.ip).packed
+        assert all(s.questions.count(key)==1 for s in (local,spare))
+        assert spare.snis and all(sni == "spare.test" for _,sni in spare.snis)
+        # A policy block after answer selection must never invoke another batch.
+        key = ("blocked.addr.test",1)
+        local.records[key] = (0,30,[local.ip],["tracker.test"])
+        assert not answers(port,False,*key)
+        assert key in local.questions and key not in spare.questions and not spare.errors
+        print("PASS AGH + MosDNS empty address: backup cached on both layers, no retry on CNAME policy block", flush=True)
     check_connections(local, remote, relay, True)
     print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, CNAME target, frontend priority and block metrics", flush=True)
 

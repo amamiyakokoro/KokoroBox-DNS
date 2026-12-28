@@ -199,7 +199,7 @@ const retryCodes = ["SERVFAIL","REFUSED","NXDOMAIN"];
 function validRetryCodes(codes) {
   return Array.isArray(codes) && codes.every(code => retryCodes.includes(code)) && new Set(codes).size === codes.length;
 }
-function retryFields(row, codes) {
+function retryFields(row, codes, emptyAddress) {
   const toggle = (parent, field, label, checked) => {
     const box = groupControl(parent, field, label);
     box.type = "checkbox";
@@ -224,6 +224,9 @@ function retryFields(row, codes) {
   help.textContent = t("全不選會保留所有回覆碼。傳輸失敗、拒絕 IP 和時間門檻仍可啟動備援。");
   panel.append(title, choices, help);
   row.append(panel);
+  const empty = toggle(row, "retry_empty_address", "空位址備援", emptyAddress === true);
+  empty.setAttribute("aria-describedby","empty_address_hint");
+  if (emptyAddress === false) empty.dataset.explicit = "false";
 }
 function describeGroup(row) {
   const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
@@ -234,7 +237,8 @@ function describeGroup(row) {
   const n = Number(value("concurrent") || 1);
   const batch = Number.isInteger(n) && n >= 1 && n <= 3;
   const custom = row.querySelector('[data-field="custom_retries"]');
-  custom.disabled = !custom.checked && (!batch || items.length <= n);
+  const empty = row.querySelector('[data-field="retry_empty_address"]');
+  for (const control of [custom,empty]) control.disabled = !control.checked && (!batch || items.length <= n);
   row.querySelector(".group-retries").hidden = !custom.checked;
   for (const [i, item] of items.entries()) {
     item.querySelector("legend").textContent = t("上游 {0}", i + 1)
@@ -331,7 +335,7 @@ function addGroup(group = {}) {
   groupButton(actions, "append", "新增上游", () => addEndpoint(list));
   groupButton(actions, "delete", "移除群組", () => row.remove());
   row.append(fields);
-  retryFields(row, group.retry_rcodes);
+  retryFields(row, group.retry_rcodes, group.retry_empty_address);
   row.append(list, actions);
   groupList.append(row);
   return name;
@@ -367,6 +371,10 @@ function readGroups() {
       group.retry_rcodes = custom.dataset.order.split(" ").filter(code =>
         row.querySelector('[data-field="' + code + '"]').checked);
     }
+    const empty = row.querySelector('[data-field="retry_empty_address"]');
+    if (empty.checked && group.upstreams.length <= (group.concurrent ?? 1))
+      throw Error(t("空位址備援需要至少兩批上游"));
+    if (empty.checked || empty.dataset.explicit === "false") group.retry_empty_address = empty.checked;
     return group;
   });
 }
@@ -1797,7 +1805,9 @@ function describeOutcomes(result) {
   }
   if (sample.final !== "unknown" || !Array.isArray(steps) || steps.length !== sample.batches.length ||
       steps.length < 1 || steps.length > 6) invalid();
-  if (result.route === "group" && steps.length > 1 && !validRetryCodes(result.lookup.retry_rcodes)) invalid();
+  if (result.route === "group" && steps.length > 1 &&
+      (!validRetryCodes(result.lookup.retry_rcodes) || typeof result.lookup.retry_empty_address !== "boolean" ||
+       !Number.isInteger(result.qtype) || result.qtype < 1 || result.qtype > 65535)) invalid();
   const triggers = new Map([["first","首批"],["standby","同步待命"],["after_rejection","本地回答遭拒後"],
     ["conditional","視前一批完成順序而定"],["failure_or_threshold","前一批失敗或達門檻"],
     ["conditional_or_threshold","視前一批完成順序或門檻而定"],
@@ -1846,7 +1856,8 @@ function describeOutcomes(result) {
       let expected = "negative_reply";
       if (primary && (result.route === "fallback" || p.result !== "forward_error")) expected = "remote_backup";
       else if (more && result.route === "group" &&
-          (p.result === "forward_error" || result.lookup.retry_rcodes.includes(p.result))) expected = "next_batch";
+          (p.result === "forward_error" || result.lookup.retry_rcodes.includes(p.result) ||
+           (p.result === "NODATA" && result.lookup.retry_empty_address && [1,28].includes(result.qtype)))) expected = "next_batch";
       else if (p.result === "forward_error") expected = "chain_error";
       else if (p.result === "SERVFAIL") expected = "servfail_reply";
       else if (p.result === "REFUSED") expected = "refused_reply";
@@ -1999,6 +2010,9 @@ function describeRoute(result) {
       const codes = lookup.retry_rcodes;
       if (!validRetryCodes(codes)) lines.push(t("情境資料缺漏或矛盾，無法判定。"));
       else lines.push(codes.length ? t("啟動下一批的回覆碼") + " · " + codes.join(", ") : t("備援回覆碼未啟用"));
+      if (typeof lookup.retry_empty_address !== "boolean") lines.push(t("情境資料缺漏或矛盾，無法判定。"));
+      else if (!lookup.retry_empty_address) lines.push(t("空位址備援未啟用"));
+      else lines.push(t([1,28].includes(result.qtype) ? "缺少所求位址時啟動下一批" : "空位址備援僅適用於 A 和 AAAA"));
     }
     if (lookup.threshold_ms) lines.push(t("回退門檻（毫秒）") + " " + lookup.threshold_ms);
     if (lookup.fallback) {

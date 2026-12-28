@@ -73,8 +73,14 @@ fn possible(
     } else {
         &[]
     };
+    let retry_empty = route == "group"
+        && more
+        && report["lookup"]["retry_empty_address"]
+            .as_bool()
+            .ok_or(UNKNOWN)?
+        && matches!(report["qtype"].as_u64().ok_or(UNKNOWN)?, 1 | 28);
     let reply = |name| {
-        let retry = retries.iter().any(|code| code == name);
+        let retry = (retry_empty && name == "NODATA") || retries.iter().any(|code| code == name);
         json!({"result":name,"action":action(route,more,name,retry)})
     };
     let mut results = vec![];
@@ -452,6 +458,54 @@ mod tests {
             p["resolution"]["fallback_threshold_ms"] = json!(n);
             assert!(run(&p, "cdn.test", "A", "TIMEOUT").is_err());
         }
+    }
+
+    #[test]
+    fn empty_address_retries_depend_on_qtype_order_and_remaining_batches() {
+        let mut p = policy();
+        let members:Vec<_>=(1..=5).map(|n| json!({"transport":"dot","server_name":"one.test","dial_ip":format!("192.0.2.{n}"),"port":853})).collect();
+        p["upstream_groups"] = json!([{"name":"edge","path":"remote","concurrent":2,
+            "retry_rcodes":[],"retry_empty_address":true,"upstreams":members}]);
+        p["default"] = json!("group:edge");
+        for kind in ["A", "AAAA", "28", "TXT", "HTTPS", "CNAME", "MX"] {
+            let eligible = matches!(kind, "A" | "AAAA" | "28");
+            let sample = run(&p, "a.test", kind, "NODATA SERVFAIL\nNODATA NODATA\nNODATA").unwrap();
+            for i in 0..3 {
+                let b = &sample["batches"][i];
+                assert_eq!(
+                    b["possibilities"][0]["action"],
+                    if eligible && i < 2 {
+                        "next_batch"
+                    } else {
+                        "negative_reply"
+                    }
+                );
+                if i > 0 {
+                    assert_eq!(
+                        b["trigger"],
+                        if eligible {
+                            "failure_or_threshold"
+                        } else {
+                            "threshold_only"
+                        }
+                    );
+                }
+            }
+            assert_eq!(sample["final"], "unknown");
+        }
+        for row in ["NODATA IP=192.0.2.1", "NODATA NXDOMAIN"] {
+            let s = run(&p, "a.test", "A", row).unwrap();
+            assert_eq!(s["batches"][0]["state"], "order_dependent");
+            assert_eq!(s["batches"][1]["trigger"], "conditional_or_threshold");
+            assert_eq!(s["batches"][1]["state"], "missing");
+            assert_eq!(s["batches"][2]["trigger"], "unknown");
+        }
+        p["upstream_groups"][0]["retry_empty_address"] = json!(false);
+        let s = run(&p, "a.test", "A", "NODATA TIMEOUT").unwrap();
+        assert_eq!(
+            s["batches"][0]["possibilities"][0]["action"],
+            "negative_reply"
+        );
     }
 
     #[test]

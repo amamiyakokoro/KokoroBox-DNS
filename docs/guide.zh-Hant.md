@@ -331,6 +331,23 @@ printf 'NXDOMAIN SERVFAIL\nREFUSED\n' | kokorobox-dns explain POLICY.json play.v
 
 [真實核心回環案例](../tests/trusted.py) 以合成資料檢查經 SOCKS5 的 DoH 主批和 DoT 備援、快取命中、末批 AAAA 的 NXDOMAIN、無回覆碼條件時的拒絕 IP 與傳輸故障，以及直接並行兩個 DoH 上游的備援。未使用正式策略或公網解析器。
 
+#### 空位址備援
+
+**0.4.0 之後的開發版，預設關閉**。當特定解析器經常漏回 A 或 AAAA 時，可在「分流與代理 → 上游群組」為至少有兩批上游的群組開啟「空位址備援」。也可在上例的 `media` 物件加上 `"retry_empty_address": true`。只接受布林值，省略或設為 `false` 時沿用原本的編譯結果。儲存草稿不會重載 DNS。
+
+- MosDNS v5.3.4 先從同批選出回覆。若是 A 或 AAAA 查詢、回覆碼為 NOERROR，而且 Answer 區沒有與問題類型及類別相同的記錄，便捨棄該回覆，交由下一批處理。末批不再套用此條件，仍受全域 IP 和 CNAME 過濾限制。備援失敗時不恢復已捨棄的答案。
+- 此判斷涵蓋 NODATA、沒有 SOA 的空回答和只帶 CNAME 的位址回覆。`has_wanted_ans` 不驗證記錄擁有者或別名鏈。已有所求位址時，即使同時含 CNAME，也不因這個開關換批。最終的 CNAME 目標封鎖和本機過濾所產生的空回答不會觸發這項備援。
+- 條件獨立於 `retry_rcodes`，後者設為 `[]` 仍可使用空位址備援。其他查詢類型及 NXDOMAIN 不因這個開關換批。原有時間門檻、傳輸錯誤和 IP 拒絕仍適用。快取命中不重新選批。
+- **只在所有批次都適合接收查詢時啟用。** 合法缺少某一族位址和上游主動封鎖都可能得到空回答。重試可能繞過該上游的過濾、增加查詢量或洩露名稱，不能藉此判定污染。
+
+以 `media` 群組的兩批配置，將下列樣本輸入 Web「並行與備援情境」，或在 CLI 執行：
+
+```sh
+printf 'NODATA SERVFAIL\nNODATA\n' | kokorobox-dns explain POLICY.json play.video.example AAAA --outcomes
+```
+
+多批群組的 `lookup.retry_empty_address` 表示群組設定。上述情境中，開啟後首批 NODATA 觸發 `next_batch`，末批保留 `negative_reply`。若改為 `NODATA IP=2001:db8::1`，同批完成順序未知，不能預測誰先回覆。實際門檻可能讓後續批次提前啟動。試算不發 DNS 查詢，也不驗證出口或健康狀態。
+
 ### 計時回退
 
 使用 `"default":"fallback"` 讓未分類名稱走雙路回退，或只在指定規則使用回退。以下片段保留境外預設路徑。兩種 IP 判斷路徑都需要 `resolution.local_ips`。
@@ -594,7 +611,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 | 一般轉送或末批 | 保留負面回答、SERVFAIL 或 REFUSED。IP 回覆仍須通過已啟用的拒絕清單。轉送錯誤會中止這條執行鏈，不據此推測客戶端收到的 RCODE。 |
 | 灰名單 A／AAAA | 本地負面、失敗回覆或 IP 不符轉境外，轉送錯誤則中止。只有部分順序會重查時，備援標為 `conditional`。其他查詢類型只走境外。 |
 | 計時回退 | 主回覆無位址、IP 不合條件或主轉送錯誤均使備援可用。同步待命為 `standby`。與灰名單相同，境外備援僅套用拒絕清單，不重做本地 IP 判斷。 |
-| 具名群組非末批 | 預設 SERVFAIL、REFUSED 觸發換批，開發版可用 [retry_rcodes](#按回覆碼啟動群組備援) 調整。IP 命中拒絕清單或轉送錯誤仍可觸發下一批。NODATA 本身不觸發重試。 |
+| 具名群組非末批 | 預設 SERVFAIL、REFUSED 觸發換批，開發版可用 [retry_rcodes](#按回覆碼啟動群組備援) 調整。IP 命中拒絕清單或轉送錯誤仍可觸發下一批。預設保留 NODATA。開發版可對 A／AAAA 另啟用[空位址備援](#空位址備援)。 |
 
 計時回退的按需模式及具名群組都可能先達門檻。若前一批所有可能結果都觸發重試，標為 `failure_or_threshold`。若僅部分觸發，標為 `conditional_or_threshold`。若全部保留，僅可能由門檻啟動下一批，標為 `threshold_only`。這些條件無法判定備援是否真的啟動或勝出。
 

@@ -804,6 +804,8 @@ def group_rcode_checks(core, trusted, root, contexts):
                  for s, n in [(first, "local.test"), (second, "resolver.test")]]
         groups = [dict(name=key, path="remote", upstreams=nodes, threshold_ms=2500,
                        retry_rcodes=codes) for key, codes in [("nx", ["NXDOMAIN"]), ("keep", [])]]
+        groups.append(dict(name="empty", path="remote", upstreams=nodes, threshold_ms=2500,
+                           retry_rcodes=[], retry_empty_address=True))
         ordered = [f"group:{g['name']} domain:{g['name']}.test" for g in groups]
         opts = dict(cache_entries=32, deny_ips=["203.0.113.1"])
         with start(Path(tmp), core, trusted, first, second, relay, True, "resolver.test",
@@ -821,6 +823,34 @@ def group_rcode_checks(core, trusted, root, contexts):
                     row, = answers(port, stream, name)
                     assert row[2] == ip_address(second.ip).packed
                 assert all(s.questions.count((name, 1)) == 1 for s in (first, second))
+            # Selected NOERROR lacking the requested address, through the
+            # same SOCKS5 relay on both batches. The positive answer is cached.
+            for kind, ip in [(1,second.ip),(28,"2001:db8::20")]:
+                for label, chain in [("none",[]),("alias",["alias.test"])]:
+                    key = (label + ".empty.test",kind)
+                    first.records[key] = (0,30,[],chain)
+                    second.records[key] = (0,30,[ip])
+                    for tcp in (False, True):
+                        row, = answers(port,tcp,*key)
+                        assert row[0] == kind and row[2] == ip_address(ip).packed, row
+                    assert all(s.questions.count(key) == 1 for s in (first,second)), key
+            for kind, code in [(1,3),(28,2),(1,5),(16,0),(65,0),(5,0)]:
+                key = (f"keep{code}.empty.test",kind)
+                first.records[key] = (code,30,[])
+                assert not answers(port,True,*key,rcode=code)
+                assert key in first.questions and key not in second.questions
+            key = ("positive.empty.test",1)
+            first.records[key] = (0,30,[first.ip],["alias.test"])
+            assert [r[0] for r in answers(port,True,*key)] == [5,1] and key not in second.questions
+            key = ("last.empty.test",28)
+            assert not answers(port,False,*key)
+            assert all(s.questions.count(key) == 1 for s in (first,second))
+            key = ("unsafe.empty.test",1)
+            first.records[key] = (0,30,[])
+            second.records[key] = (0,30,["203.0.113.1"])
+            assert not answers(port,True,*key,rcode=2)
+            assert all(key in s.questions for s in (first,second))
+            print("PASS empty address: A/AAAA, alias only, cached UDP/TCP, final empty/denied, other types and RCODEs via SOCKS5",flush=True)
             name = "last.nx.test"
             for s in (first, second):
                 s.records[name, 28] = (3, 30, [])
@@ -869,7 +899,7 @@ def group_checks(core, trusted, root, contexts):
             # The relay will refuse the first destination. Neither may be dialed directly.
             dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))),
             dict(name="negative", path="direct", upstreams=list(map(endpoint, (second, third, first))),
-                 concurrent=2, threshold_ms=2500, retry_rcodes=["NXDOMAIN"])]
+                 concurrent=2, threshold_ms=2500, retry_rcodes=["NXDOMAIN"],retry_empty_address=True)]
         settings = dict(cache_entries=100, deny_ips=imported("ip_set", "203.0.113.9\n"),
                         ddns_domains=["dyn.group.test"], ddns_ttl=4, upstream_log=True)
         with start(Path(tmp), core, trusted, first, remote, relay, True,
@@ -916,17 +946,18 @@ def group_checks(core, trusted, root, contexts):
                 time.sleep(.01)
             assert all(("both.pair.test", 1) in s.questions for s in (second, third))
             assert ("both.pair.test", 1) not in first.questions
-            # Both peers return NXDOMAIN. No need to assume which one finishes first.
-            key = ("both.negative.test", 1)
-            for server in (second, third):
-                server.records[key] = (3, 30, [])
-            check(key[0], first, True)
-            for _ in range(50):
-                if all(key in server.questions for server in (second, third)):
-                    break
-                time.sleep(.01)
-            assert all(server.questions.count(key) == 1 for server in (first, second, third))
-            print("PASS parallel NXDOMAIN batch to direct DoH backup", flush=True)
+            # Identical negative results avoid assuming an arrival order.
+            for code in (3,0):
+                key = (f"both{code}.negative.test", 1)
+                for server in (second, third):
+                    server.records[key] = (code, 30, [])
+                check(key[0], first, True)
+                for _ in range(50):
+                    if all(key in server.questions for server in (second, third)):
+                        break
+                    time.sleep(.01)
+                assert all(server.questions.count(key) == 1 for server in (first, second, third))
+            print("PASS parallel NXDOMAIN and NODATA batches to direct DoH backup", flush=True)
             original = first.answer
 
             def slow(*args):

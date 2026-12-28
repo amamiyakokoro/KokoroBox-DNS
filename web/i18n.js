@@ -2,6 +2,12 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["空位址備援",["Retry missing A / AAAA answers","空地址备用"]],
+  ["至少兩批才能啟用。A 或 AAAA 回覆為 NOERROR 卻缺少所求類型時，改查下一批。這會向其他上游傳送查詢，可能繞過上游過濾。末批保留原回答。",["Requires two or more batches. Retry in the next batch if a NOERROR reply lacks the requested A or AAAA record. This shares the query with other resolvers and may bypass upstream filtering. Keep the last batch’s reply.","至少两批才能启用。A 或 AAAA 响应为 NOERROR 却缺少所请求类型时，改查下一批。这会向其他上游发送查询，可能绕过上游过滤。末批保留原响应。"]],
+  ["空位址備援需要至少兩批上游",["Retrying missing addresses requires at least two upstream batches","空地址备用需要至少两批上游"]],
+  ["缺少所求位址時啟動下一批",["Retry in the next batch if the requested address is missing","缺少所请求地址时启用下一批"]],
+  ["空位址備援未啟用",["Missing address retries are off","空地址备用未启用"]],
+  ["空位址備援僅適用於 A 和 AAAA",["Missing address retries apply only to A and AAAA","空地址备用仅适用于 A 和 AAAA"]],
   ["封鎖的 CNAME 目標",["Blocked CNAME targets","拦截的 CNAME 目标"]],
   ["每行一個網域，含子網域。啟用過濾後，選定回覆中的任一 CNAME 目標命中就封鎖整份回覆。查詢例外不會略過此檢查。",["One domain per line, including subdomains. With filtering on, any matching CNAME target blocks the selected answer. Query exceptions do not bypass this check.","每行一个域名，含子域名。启用过滤后，选定响应中的任一 CNAME 目标命中就拦截整份响应。查询例外不会跳过此检查。"]],
   ["假設回覆中的 CNAME 目標（選填）",["CNAME targets in a hypothetical answer (optional)","假设响应中的 CNAME 目标（选填）"]],
