@@ -236,7 +236,9 @@ def typed_filter_checks(root, core, agh, openssl):
             start(root, core, trusted, local, remote, relay, True, "resolver.test",
                   dict(cache_entries=32, cache_log=True, suppress_aaaa_domains=["addr.test"],
                        aaaa_exceptions=["dual.addr.test"]), filtering=filtering,
-                  groups=[address_group(local,spare)], ordered=["group:addr domain:addr.test",
+                  groups=[address_group(local,spare),
+                          dict(address_group(local,spare),name="eager",always_standby=True)],
+                  ordered=["group:eager domain:eager.addr.test","group:addr domain:addr.test",
                       "local qtype:A domain:split.test", "remote qtype:AAAA domain:split.test"]) as backend, \
             frontend(root, agh, backend, cache=True) as port:
         remote.records[allowed, 28] = (0, 30, ["2001:db8::7"])
@@ -310,6 +312,24 @@ def typed_filter_checks(root, core, agh, openssl):
         assert not answers(port,False,*key)
         assert key in local.questions and key not in spare.questions and not spare.errors
         print("PASS AGH + MosDNS empty address: backup cached on both layers, no retry on CNAME policy block", flush=True)
+        key = ("one.eager.addr.test",1)
+        # Make the winner immaterial. Both legs must see the cold lookup
+        # even with a usable primary, and neither should see a warm hit.
+        spare.records[key] = (0,30,[local.ip])
+        assert answers(port,False,*key)[0][2] == ip_address(local.ip).packed
+        for _ in range(100):
+            if all(key in s.questions for s in (local,spare)):
+                break
+            time.sleep(.01)
+        sent = udp_sent()
+        assert answers(port,True,*key)[0][2] == ip_address(local.ip).packed
+        assert sent == udp_sent()
+        assert answers(backend,True,*key)[0][2] == ip_address(local.ip).packed
+        assert all(s.questions.count(key)==1 for s in (local,spare))
+        for target in (port,backend):
+            assert not answers(target,True,key[0],28)
+        assert all((key[0],28) not in s.questions for s in (local,spare,remote))
+        print("PASS AGH group standby: both see cold A, no repeat on either cache hit, AAAA stopped first",flush=True)
     check_connections(local, remote, relay, True)
     print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, CNAME target, frontend priority and block metrics", flush=True)
 

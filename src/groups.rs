@@ -16,6 +16,8 @@ pub(super) struct Group {
     path: Path,
     concurrent: Option<usize>,
     threshold_ms: Option<u16>,
+    #[serde(default)]
+    always_standby: bool,
     #[serde(default, deserialize_with = "explicit")]
     pub(super) cache_entries: Option<u32>,
     #[serde(default, deserialize_with = "explicit")]
@@ -49,6 +51,20 @@ pub(super) fn target(action: &str, names: &HashSet<&str>) -> Option<String> {
     Some(format!("goto {route}_route"))
 }
 
+impl super::Policy {
+    pub(crate) fn group_timing(&self, name: &str) -> Option<(usize, u16, bool)> {
+        let group = self.upstream_groups.iter().find(|g| g.name == name)?;
+        let width = group.concurrent.unwrap_or(1);
+        (width > 0).then(|| {
+            (
+                group.upstreams.len().div_ceil(width),
+                group.threshold_ms.unwrap_or(500),
+                group.always_standby,
+            )
+        })
+    }
+}
+
 impl Group {
     pub(super) fn append(
         &self,
@@ -74,6 +90,9 @@ impl Group {
             .is_some_and(|n| n > 1_000_000 || n % 64 != 0)
         {
             return Err("group cache_entries must be 0 or a multiple of 64 up to 1000000".into());
+        }
+        if self.always_standby && self.upstreams.len() <= width {
+            return Err("always_standby requires a backup batch".into());
         }
         if self.retry_empty_address && self.upstreams.len() <= width {
             return Err("retry_empty_address requires a backup batch".into());
@@ -165,7 +184,7 @@ impl Group {
             plugins.push(json!({"tag":id,"type":"sequence","args":steps}));
             plugins.push(json!({"tag":tag,"type":"fallback","args":{"primary":id,
                 "secondary":format!("{base}_batch{}_next",i+1),
-                "threshold":threshold,"always_standby":false}}));
+                "threshold":threshold,"always_standby":self.always_standby}}));
         }
         // The route also checks the final selection inside its cache continuation.
         Ok(guard)

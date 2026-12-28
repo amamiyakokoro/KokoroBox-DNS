@@ -1341,6 +1341,38 @@ class Native(unittest.TestCase):
             self.assertNotIn("answer_allow_check",f.api("explain-active",q)["lookup"])
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_group_standby_in_both_editors(self):
+        f = self.f
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        original = f.source.read_bytes(), f.config.read_bytes()
+        p = json.loads(original[0])
+        def draft(revision, **options):
+            group = dict(name="edge",path="remote",upstreams=[p["local"],p["remote"]], **options)
+            return dict(revision=revision,settings=dict(default="group:edge",upstream_groups=[group]))
+        with f.running():
+            for invalid in [draft(0,always_standby=v) for v in (None,1,"yes")] + [draft(0,always_standby=True,concurrent=2)]:
+                for action in ("/api/preview","/api/save"):
+                    self.assertEqual(f.request(action,invalid)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action,invalid)
+            for revision, options in enumerate(({"always_standby":True},{"always_standby":False},{})):
+                body = draft(revision,**options)
+                q = dict(name="plain.test",qtype="A",outcomes="NODATA")
+                plan = f.api("explain",dict(body,**q))
+                self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
+                eager = options.get("always_standby",False)
+                self.assertIs(plan["lookup"]["always_standby"],eager)
+                second = plan["outcome_sample"]["batches"][1]
+                self.assertEqual(second["state"],"missing")
+                self.assertEqual(second["trigger"],"standby" if eager else "threshold_only")
+                self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+                a,b = f.api("save",body),reference.request("/api/save",body)
+                left, right = f.workspace/a["folder"], reference.workspace/b["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(),(right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertNotIn("always_standby",f.api("explain-active",dict(name="plain.test",qtype="A"))["lookup"])
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_empty_address_cli_and_both_editors(self):
         f = self.f
         reference = Editor(f.source, f.cli, f.root/"python", None)

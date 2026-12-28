@@ -877,6 +877,81 @@ def timed_rule_checks(core, trusted, root, contexts):
         print(f"PASS scoped gray/fallback, delayed {elapsed:.3f}s, strict A/AAAA, custom DoH paths, SOCKS5 and outages", flush=True)
 
 
+def group_standby_checks(core, trusted, root, contexts):
+    """Hold the primary open to distinguish early dispatch from early adoption."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.10") as first, \
+            Upstream(contexts[1], "dot", "198.51.100.20") as second, \
+            Upstream(contexts[0], "doh", "192.0.2.30") as third, \
+            Relay(first.addr, secondary=second.addr) as relay:
+        servers = first, second, third
+        nodes = [dict(transport=s.transport, server_name="resolver.test" if s is second else "local.test",
+                      dial_ip=HOST, port=s.addr[1]) for s in servers]
+        groups = [
+            dict(name="lazy", path="direct", upstreams=nodes, threshold_ms=2500),
+            dict(name="eager", path="direct", upstreams=nodes, threshold_ms=2500, always_standby=True),
+            dict(name="pair", path="direct", upstreams=nodes, threshold_ms=2500, concurrent=2, always_standby=True),
+            dict(name="tunnel", path="remote", upstreams=nodes[:2], threshold_ms=500, always_standby=True)]
+        ordered = [f"group:{g['name']} domain:{g['name']}.test" for g in groups]
+        opts = dict(cache_entries=4096,upstream_log=True)
+        with start(Path(tmp),core,trusted,first,second,relay,True,"resolver.test",opts,
+                   ordered=ordered,groups=groups) as port, ThreadPoolExecutor(1) as pool:
+            def received(key, members):
+                deadline = time.monotonic() + 1
+                while not all(key in s.questions for s in members) and time.monotonic() < deadline:
+                    time.sleep(.01)
+                assert all(key in s.questions for s in members), key
+
+            key = ("cold.lazy.test",1)
+            assert answers(port,False,*key)[0][2] == ip_address(first.ip).packed
+            assert key not in second.questions + third.questions
+            original = first.answer
+            for name, members, timed in [("all.eager.test",servers,False),("via.tunnel.test",servers[:2],True)]:
+                key = (name,1)
+                release = Event()
+                def held(*args):
+                    reply = original(*args)
+                    release.wait(3)
+                    return reply
+                first.answer = held
+                before = time.monotonic()
+                job = pool.submit(answers,port,timed,*key)
+                try:
+                    received(key,members)
+                    seen = time.monotonic() - before
+                    assert seen < (.5 if timed else 2.5) and not job.done(), (key,seen)
+                    if timed:
+                        row, = job.result(timeout=2)
+                        elapsed = time.monotonic() - before
+                        assert elapsed >= .45 and row[2] == ip_address(second.ip).packed, (elapsed,row)
+                        print(f"PASS standby SOCKS5: both queries by {seen:.3f}s, 500 ms backup returned at {elapsed:.3f}s",flush=True)
+                finally:
+                    release.set()
+                    first.answer = original
+                row, = job.result(timeout=3)
+                assert row[2] in [ip_address(s.ip).packed for s in members]
+                assert answers(port,not timed,*key)[0][2] == row[2]
+                assert all(s.questions.count(key)==1 for s in members)
+            key = ("parallel.pair.test",28)
+            for s in (first,second):
+                s.records[key] = (2,0,[])
+            third.records[key] = (0,30,["2001:db8::3"])
+            assert answers(port,True,*key)[0][2] == ip_address("2001:db8::3").packed
+            received(key,servers)
+            assert all(s.questions.count(key)==1 for s in servers)
+            for server in servers[:2]:
+                peers = [peer for peer,name,_ in server.requests if name == "via.tunnel.test"]
+                assert len(peers)==1 and peers[0] in relay.by_target[server.addr]
+            assert not relay.errors
+            relay.stop()
+            check_pair(port,"closed.tunnel.test")
+            assert all(not any(q.endswith("closed.tunnel.test") for q,_ in s.questions) for s in servers)
+        print("PASS group standby: three batches before primary release, parallel AAAA, warm hits and closed SOCKS5",flush=True)
+
+
 def group_rcode_checks(core, trusted, root, contexts):
     """Observe which resolver gets the query, including when a cached reply masks a retry."""
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
@@ -1287,6 +1362,7 @@ def run(core, openssl, root, expiry):
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))
     group_checks(core, trusted, root, (local, remote))
+    group_standby_checks(core, trusted, root, (local, remote))
     group_rcode_checks(core, trusted, root, (local, remote))
     group_cache_checks(core, trusted, root, (local, remote))
     cache_ttl_checks(core, trusted, root, (local, remote))

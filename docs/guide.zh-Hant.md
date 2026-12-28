@@ -340,6 +340,28 @@ kokorobox-dns source-restore "$session" "$FROM" "$TO" "$REVISION"
 - 預設在非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。預設保留 NXDOMAIN、NODATA。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按全域設定或[群組快取筆數](#群組快取筆數)各自分配快取，設定多組時請留意記憶體。
 - Web「分流與代理 → 上游群組」可新增、移除與調整端點順序。更名或刪除請同步修改優先規則及未分類網域的選擇。未定義的引用會阻止儲存。試算和 CLI `explain` 的 `route` 為 `group`，`lookup.group` 顯示代號，`lookup.upstreams` 按批次列出可能路徑，不顯示端點地址。
 
+#### 群組同步待命
+
+**0.4.0 之後的開發版，預設關閉。** 若主上游偶爾變慢，而備援也需要較長握手時間，可以在 Web「分流與代理 → 上游群組」開啟「所有批次同步待命」。只有各批次都適合接收查詢名稱，且可接受額外流量時才開啟。勾選後預覽差異並另存草稿，運行中的核心不變。0.4.0 不接受新欄位。
+
+在上例的 `media` 群組內加入 `"always_standby": true`。只接受布林值。省略或設為 `false` 時沿用舊的按需模式。開啟時須有至少兩批上游。若移除端點或調整 `concurrent` 後只剩一批，須先關閉開關才能儲存。
+
+| 模式 | 查詢時機 | 門檻的作用 |
+|---|---|---|
+| 按需 `ondemand` | 先查第一批 | 前一批失敗、回答被捨棄或達門檻時才啟動下一批。 |
+| 同步待命 `always` | 回源時所有批次都開始查詢，包含多層備援 | 備援可以先取得答案，等候主批結果或門檻。主批失敗或回答遭捨棄可提前採用備援。 |
+
+- `concurrent` 只控制每批的成員數。上例啟用同步待命後，即使第一批兩個成員都很快，第三個端點仍可能已收到名稱。當群組有六個端點時，單次回源可能觸及全部六個。快取命中和提前封鎖不會啟動新批次。代理、快取、回覆碼、空位址和 IP 檢查仍沿用群組設定。
+- [MosDNS v5.3.4 fallback](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/sequence/fallback/fallback.go#L108-L175) 在每一層獨立計時。主批完成也會喚醒等待中的備援。兩者時間接近時不能保證哪一批勝出。門檻不等於總查詢逾時，競速也無法證明答案正確。
+- 單筆試算列出 `lookup.always_standby`、`threshold_ms` 和備援批次的 `when`。同步待命為 `always_standby`，按需為 `primary_failed_or_threshold`。在故障情境中，所有同步備援的 `trigger` 為 `standby`。缺少樣本時仍顯示 `missing`，最終答案未知。這些資訊只反映策略，不代表實際收到查詢或節省時間。
+
+對上例加入開關後，可在 Web 分流試算或 `route-check` 核對。第二行的高優先規則走單一路徑。
+
+```text
+play.video.example A group:media 2 standby=always threshold=250ms via=socks5
+private.video.example AAAA remote 1 standby=none threshold=none
+```
+
 #### 群組快取筆數
 
 **0.4.0 之後的開發版**。可讓經代理的群組保留較多回答，讓需要立即取得最新結果的群組直接回源。在 Web「分流與代理 → 上游群組」展開群組，編輯「群組快取筆數」。預覽差異並另存草稿，不會重載服務或清除運行中的快取。
@@ -693,7 +715,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 | 計時回退 | 主回覆無位址、IP 不合條件或主轉送錯誤均使備援可用。同步待命為 `standby`。與灰名單相同，境外備援僅套用拒絕清單，不重做本地 IP 判斷。 |
 | 具名群組非末批 | 預設 SERVFAIL、REFUSED 觸發換批，開發版可用 [retry_rcodes](#按回覆碼啟動群組備援) 調整。IP 命中拒絕清單、超出群組允許範圍或轉送錯誤仍可觸發下一批。預設保留 NODATA。開發版可對 A／AAAA 另啟用[空位址備援](#空位址備援)。 |
 
-計時回退的按需模式及具名群組都可能先達門檻。若前一批所有可能結果都觸發重試，標為 `failure_or_threshold`。若僅部分觸發，標為 `conditional_or_threshold`。若全部保留，僅可能由門檻啟動下一批，標為 `threshold_only`。這些條件無法判定備援是否真的啟動或勝出。
+計時回退和具名群組在按需模式下都可能先達門檻。若前一批所有可能結果都觸發重試，標為 `failure_or_threshold`。若僅部分觸發，標為 `conditional_or_threshold`。若全部保留，僅可能由門檻啟動下一批，標為 `threshold_only`。這些條件無法判定備援是否真的啟動或勝出。
 
 依據鎖定的 MosDNS v5.3.4 [並行轉送](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/forward/forward.go#L265-L319)、[序列錯誤處理](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/sequence/chain.go#L71-L85)和[計時備援](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/sequence/fallback/fallback.go#L110-L187)，搭配本專案編譯的[分流](../src/resolution.rs)及[群組](../src/groups.rs)規則。凡需轉送，`final` 一律保留 `unknown`。命令正常結束只代表情境可分析。全程不查 DNS，不驗證實際競速、快取、憑證、代理出口或服務健康。
 
@@ -703,7 +725,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 
 ```sh
 ./target/debug/kokorobox-dns route-check examples/policy.json <<'CASES'
-# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [cache=MODE] [entries=COUNT] [cache_ttl=CAP] [ddns=CAP]
+# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [standby=MODE] [threshold=MS] [cache=MODE] [entries=COUNT] [cache_ttl=CAP] [ddns=CAP]
 www.example.cn A local - via=direct transport=doh
 example.test AAAA remote via=socks5 cache=off ddns=off
 missing.home.arpa A refused - via=none cache=none ddns=none
@@ -718,6 +740,12 @@ CASES
 - 具名選項可獨立使用、順序不限，應放在規則項次之後。重複選項、重複協定、空值或未知內容會拒絕整批。省略選項不檢查該項預期。
 - 完整批次輸出 JSON 的 `total`、`passed` 和 `failures`。失敗項記錄輸入行號（含註解及空行）、預測路徑、規則及原因。報告可能包含群組代號，省略查詢名稱。全部通過才以 0 結束。任何格式錯誤會拒絕整批且不輸出局部報告。
 - CLI 依策略檔本身試算，不接受 `--proxy` 覆寫。驗收僅比較分流決策，無法保證實際出口、上游答案、快取、TTL 或 AGH 行為。實際查詢結果另用 [遷移前離線比對](#遷移前離線比對) 核對。
+
+#### 批次核對計時備援
+
+`standby=always` 核對同步待命，`standby=ondemand` 核對按需啟動。`threshold=250ms` 核對每層門檻，接受 1–5000 的整數加小寫 ms，不加前導零。兩者可獨立使用，適用於多批群組和內建 `fallback`。灰名單、單批群組、一般轉送和本機處理沒有計時備援，使用 `standby=none threshold=none`。單批內有多個並行端點也屬於此類。
+
+`check-change DIR --routes` 可用 `play.video.example A group:media standby=ondemand => group:media standby=always` 指定預期變更。失敗項列出 `expected_standby`、`standby` 或 `expected_threshold`、`threshold`。多層回退鏈缺漏或互相矛盾時不接受試算結果。
 
 #### 批次核對快取與 DDNS
 

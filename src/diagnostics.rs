@@ -176,6 +176,10 @@ impl Language {
                 "群組允許的回覆 IP 不可涵蓋全部位址",
                 "组内允许的响应 IP 不可涵盖全部地址",
             ),
+            "always_standby requires a backup batch" => (
+                "同步待命需要至少兩批上游",
+                "同步待命需要至少两批上游",
+            ),
             "retry_empty_address requires a backup batch" => (
                 "空位址備援需要至少兩批上游",
                 "空地址备用需要至少两批上游",

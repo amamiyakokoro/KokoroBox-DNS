@@ -140,23 +140,13 @@ fn simulate(
         .ok_or(UNKNOWN)? as u16;
     // Reuse the route checker's validation of step count, protocols and
     // proxy paths. Only known local decisions may omit the lookup.
-    super::checks::upstream_path(report, kind).ok_or(UNKNOWN)?;
+    let path = super::checks::upstream_path(report, kind).ok_or(UNKNOWN)?;
     if report.get("lookup").is_none() {
         return Ok(json!({"assumption":"cache_miss","final":"not_forwarded","batches":[]}));
     }
     let steps = lookup["upstreams"].as_array().ok_or(UNKNOWN)?;
     if steps.len() > 6 {
         return Err(UNKNOWN);
-    }
-    let timer = match route {
-        "fallback" => Some(&lookup["fallback"]["threshold_ms"]),
-        "group" if steps.len() > 1 => Some(&lookup["threshold_ms"]),
-        _ => None,
-    };
-    if let Some(ms) = timer {
-        if !(1..=5000).contains(&ms.as_u64().ok_or(UNKNOWN)?) {
-            return Err(UNKNOWN);
-        }
     }
     if rows.len() > steps.len() {
         return Err(CONFLICT);
@@ -180,6 +170,10 @@ fn simulate(
         };
         if !(1..=3).contains(&width) {
             return Err(UNKNOWN);
+        }
+        // Standby is a dispatch decision, independent of previous samples.
+        if i > 0 && path.standby == "always" {
+            trigger = "standby";
         }
         let mut batch = json!({"trigger":trigger,"members":width,"possibilities":[]});
         let Some(members) = rows.get(i) else {
@@ -213,13 +207,6 @@ fn simulate(
                 "gray" if retries == 0 => "unreachable",
                 "gray" if retries == results.len() => "after_rejection",
                 "gray" => "conditional",
-                "fallback"
-                    if lookup["fallback"]["always_standby"]
-                        .as_bool()
-                        .ok_or(UNKNOWN)? =>
-                {
-                    "standby"
-                }
                 "group" | "fallback" if retries == 0 => "threshold_only",
                 "group" | "fallback" if retries < results.len() => "conditional_or_threshold",
                 "group" | "fallback" => "failure_or_threshold",
@@ -458,6 +445,43 @@ mod tests {
             p["resolution"]["fallback_threshold_ms"] = json!(n);
             assert!(run(&p, "cdn.test", "A", "TIMEOUT").is_err());
         }
+    }
+
+    #[test]
+    fn group_standby_trigger_is_known_even_with_missing_or_ambiguous_samples() {
+        let mut p = policy();
+        let nodes:Vec<_>=(1..=5).map(|n|json!({"transport":"dot","server_name":"one.test","dial_ip":format!("192.0.2.{n}"),"port":853})).collect();
+        p["upstream_groups"] = json!([{"name":"edge","path":"remote","concurrent":2,
+            "always_standby":true,"retry_rcodes":["NXDOMAIN"],"upstreams":nodes}]);
+        p["default"] = json!("group:edge");
+        for input in [
+            "NXDOMAIN NODATA",
+            "TIMEOUT TIMEOUT",
+            "IP=192.0.2.5 SERVFAIL",
+        ] {
+            let s = run(&p, "hot.test", "A", input).unwrap();
+            if input.starts_with("NX") {
+                assert_eq!(s["batches"][0]["state"], "order_dependent");
+            }
+            for i in [1, 2] {
+                assert_eq!(s["batches"][i]["trigger"], "standby");
+                assert_eq!(s["batches"][i]["state"], "missing");
+            }
+            assert_eq!(s["final"], "unknown");
+        }
+        let s = run(
+            &p,
+            "hot.test",
+            "AAAA",
+            "NXDOMAIN TIMEOUT\nTIMEOUT TIMEOUT\nREFUSED",
+        )
+        .unwrap();
+        assert_eq!(s["batches"][0]["possibilities"][0]["action"], "next_batch");
+        assert_eq!(
+            s["batches"][2]["possibilities"][0]["action"],
+            "refused_reply"
+        );
+        assert_eq!(s["final"], "unknown");
     }
 
     #[test]

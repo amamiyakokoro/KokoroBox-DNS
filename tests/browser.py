@@ -768,7 +768,8 @@ def check_answer_sample(tab, lang, managed):
             candidate(1,1,'next_batch'),{result:'NXDOMAIN',action:'negative_reply'},candidate(3,0,'eligible')]};
         const report = {mode:'offline',qtype:1,route:'group',
             lookup:{deny_ip_check:true,retry_empty_address:false,retry_rcodes:['SERVFAIL','REFUSED'],
-                    upstreams:[{route:'group',parallel:[{},{},{}]},{route:'group'}]},
+                    always_standby:false,threshold_ms:500,
+                    upstreams:[{route:'group',batch:1,parallel:[{},{},{}]},{route:'group',batch:2,when:'primary_failed_or_threshold'}]},
             outcome_sample:{assumption:'cache_miss',final:'unknown',batches:[batch,
                 {trigger:'conditional_or_threshold',members:1,state:'missing',possibilities:[]}]}};
         const text = describeOutcomes(report);
@@ -780,6 +781,12 @@ def check_answer_sample(tab, lang, managed):
         for (const flag of [null, undefined, 0, 'false']) {
             try { describeOutcomes({...report,lookup:{...report.lookup,retry_empty_address:flag}}); return false; } catch {}
         }
+        for (const value of [undefined,null,1,'true',true]) {
+            try { describeOutcomes({...report,lookup:{...report.lookup,always_standby:value}}); return false; } catch {}
+        }
+        const eager = {...report.lookup,always_standby:true,upstreams:[report.lookup.upstreams[0],
+                       {route:'group',batch:2,when:'always_standby'}]};
+        try { describeOutcomes({...report,lookup:eager}); return false; } catch {}
         for (const bad of [candidate(1,0,'eligible'),candidate(3,1,'eligible'),{result:'REFUSED',action:'next_batch'}]) {
             batch.possibilities[2] = bad;
             try { describeOutcomes(report); return false; } catch {}
@@ -1120,7 +1127,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1294,6 +1301,10 @@ def check_languages(tab, editor, tmp):
         })()""")
         custom = '[data-field="custom_retries"]'
         assert tab.js("el('group_list').querySelector('[data-field=custom_retries]').disabled")
+        standby = '[data-field="always_standby"]'
+        assert tab.js("el('group_list').querySelector('[data-field=always_standby]').disabled")
+        assert {"en":"Start all batches together","zh-Hant":"所有批次同步待命","zh-Hans":"所有批次同步待命"}[lang] in tab.text("group_list")
+        assert "threshold=250ms" in tab.text("route_timer_options")
         empty = '[data-field="retry_empty_address"]'
         assert tab.js("el('group_list').querySelector('[data-field=retry_empty_address]').disabled")
         assert {"en":"Retry missing A / AAAA answers","zh-Hant":"空位址備援","zh-Hans":"空地址备用"}[lang] in tab.text("group_list")
@@ -1308,6 +1319,15 @@ def check_languages(tab, editor, tmp):
         tab.call("Input.dispatchKeyEvent",type="keyDown",key=" ",code="Space",windowsVirtualKeyCode=32)
         tab.call("Input.dispatchKeyEvent",type="keyUp",key=" ",code="Space",windowsVirtualKeyCode=32)
         assert tab.js("settings().upstream_groups[0].retry_empty_address===true")
+        assert tab.js("""(() => {
+            const s=el('group_list').querySelector('[data-field=always_standby]');
+            s.focus();
+            return document.activeElement===s && !s.checked && s.labels.length===1 &&
+                s.getAttribute('role')==='switch' && s.getAttribute('aria-describedby')==='group_standby_hint';
+        })()""")
+        tab.call("Input.dispatchKeyEvent",type="keyDown",key=" ",code="Space",windowsVirtualKeyCode=32)
+        tab.call("Input.dispatchKeyEvent",type="keyUp",key=" ",code="Space",windowsVirtualKeyCode=32)
+        assert tab.js("settings().upstream_groups[0].always_standby===true")
         tab.click(custom)
         assert {"en":"Customize retry codes","zh-Hans":"自定义备用响应码",
                 "zh-Hant":"自訂備援回覆碼"}[lang] in tab.text("group_list")
@@ -1333,6 +1353,11 @@ def check_languages(tab, editor, tmp):
         tab.wait("!el('workspace').inert")
         assert {"en":"Retrying missing addresses","zh-Hant":"空位址備援","zh-Hans":"空地址备用"}[lang] in tab.text("notice")
         tab.click(empty)
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert {"en":"Concurrent standby requires","zh-Hant":"同步待命需要","zh-Hans":"同步待命需要"}[lang] in tab.text("notice")
+        tab.click(standby)
+        assert tab.js("!('always_standby' in settings().upstream_groups[0])")
         assert tab.js("!('retry_empty_address' in settings().upstream_groups[0])")
         assert tab.js("!('retry_rcodes' in settings().upstream_groups[0])")
         tab.click('[data-action="delete"]')
@@ -2489,6 +2514,21 @@ def exercise(tab, tmp):
         text = tab.text("test_result")
         assert "缺少所求位址時啟動下一批" in text and "NODATA → 轉往下一批" in text
         assert text.count("NODATA → 保留負面回答") == 1
+        tab.click('[data-field="always_standby"]')
+        assert not tab.text("test_result") and not tab.text("batch_result")
+        tab.fill("route_cases","play.group.test A group:media standby=ondemand threshold=500ms")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "待命模式預期 ondemand，設定為 always" in tab.text("batch_result")
+        assert "回退門檻預期 500ms，設定為 280ms" in tab.text("batch_result")
+        tab.fill("route_cases","play.group.test A group:media standby=always threshold=280ms")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "通過 1 / 1" in tab.text("batch_result")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert "同步待命" in text and "前一批失敗或超過門檻" not in text and "捨棄本批回答" in text,text
         tab.click('[data-field="limit_answers"]')
         assert not tab.text("test_result")
         group_field("answer_allow_ips","192.0.2.0/24\n2001:db8::/48")
@@ -2524,6 +2564,8 @@ def exercise(tab, tmp):
         assert native.policy["upstream_groups"][0]["cache_entries"] == 128
         assert tab.js("settings().upstream_groups[0].cache_entries===128")
         assert native.policy["upstream_groups"][0]["retry_empty_address"] is True
+        assert native.policy["upstream_groups"][0]["always_standby"] is True
+        assert tab.js("settings().upstream_groups[0].always_standby===true")
         assert native.policy["upstream_groups"][0]["answer_allow_ips"] == ["192.0.2.0/24","2001:db8::/32"]
         assert tab.js("settings().upstream_groups[0].answer_allow_ips.join()==='192.0.2.0/24,2001:db8::/32'")
         assert tab.js("settings().upstream_groups[0].retry_empty_address===true")

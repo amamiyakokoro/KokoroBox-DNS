@@ -24,6 +24,8 @@ pub enum Version {
 pub(super) struct Upstream {
     via: &'static str,
     transport: String,
+    pub(super) standby: &'static str,
+    threshold: String,
 }
 
 fn valid_cap(value: &str, max: u32) -> bool {
@@ -124,6 +126,8 @@ pub(super) fn upstream_path(report: &Value, kind: u16) -> Option<Upstream> {
             return report.get("lookup").is_none().then(|| Upstream {
                 via: "none",
                 transport: "none".into(),
+                standby: "none",
+                threshold: "none".into(),
             });
         }
         "fallback" => Some(2),
@@ -136,6 +140,28 @@ pub(super) fn upstream_path(report: &Value, kind: u16) -> Option<Upstream> {
     if expected_steps.is_some_and(|n| n != steps.len()) {
         return None;
     }
+    let timer = match route {
+        "fallback" => Some(&report["lookup"]["fallback"]),
+        "group" if steps.len() > 1 => Some(&report["lookup"]),
+        _ => None,
+    };
+    let (standby, threshold) = if let Some(timer) = timer {
+        let eager = timer["always_standby"].as_bool()?;
+        let ms = timer["threshold_ms"]
+            .as_u64()
+            .filter(|ms| (1..=5000).contains(ms))?;
+        let trigger = if eager {
+            "always_standby"
+        } else {
+            "primary_failed_or_threshold"
+        };
+        if steps.iter().skip(1).any(|step| step["when"] != trigger) {
+            return None;
+        }
+        (if eager { "always" } else { "ondemand" }, format!("{ms}ms"))
+    } else {
+        ("none", "none".into())
+    };
     let mut transports = BTreeSet::new();
     let mut direct = false;
     let mut proxy = false;
@@ -170,6 +196,8 @@ pub(super) fn upstream_path(report: &Value, kind: u16) -> Option<Upstream> {
     };
     Some(Upstream {
         via,
+        standby,
+        threshold,
         transport: transports.into_iter().collect::<Vec<_>>().join("+"),
     })
 }
@@ -234,6 +262,8 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             _ => return Err(invalid()),
         };
         let mut via = None;
+        let mut standby = None;
+        let mut threshold = None;
         let mut transport = None;
         let mut cache = None;
         let mut entries = None;
@@ -244,6 +274,19 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             match field.split_once('=') {
                 Some(("via", v @ ("direct" | "socks5" | "mixed" | "none"))) if via.is_none() => {
                     via = Some(v)
+                }
+                Some(("standby", v @ ("always" | "ondemand" | "none"))) if standby.is_none() => {
+                    standby = Some(v)
+                }
+                Some(("threshold", v))
+                    if threshold.is_none()
+                        && (v == "none"
+                            || v.strip_suffix("ms").is_some_and(|s| {
+                                s.parse::<u16>()
+                                    .is_ok_and(|n| (1..=5000).contains(&n) && n.to_string() == s)
+                            })) =>
+                {
+                    threshold = Some(v)
                 }
                 Some(("transport", value)) if transport.is_none() => {
                     transport = Some(transport_set(value).ok_or_else(invalid)?);
@@ -300,6 +343,8 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         if actual != expected
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
+            || standby.is_some_and(|v| v != path.standby)
+            || threshold.is_some_and(|v| v != path.threshold)
             || entries.is_some_and(|v| v != size)
             || cache.is_some_and(|v| v != cache_mode)
             || ddns.is_some_and(|v| v != ddns_cap)
@@ -311,6 +356,14 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = via {
                 failure["via"] = json!(path.via);
                 failure["expected_via"] = json!(v);
+            }
+            if let Some(v) = standby {
+                failure["standby"] = json!(path.standby);
+                failure["expected_standby"] = json!(v);
+            }
+            if let Some(v) = threshold {
+                failure["threshold"] = json!(path.threshold);
+                failure["expected_threshold"] = json!(v);
             }
             if let Some(v) = transport {
                 failure["expected_transport"] = json!(v);
@@ -501,6 +554,53 @@ mod tests {
             input["resolution"]["ddns_ttl"] = json!(invalid);
             let policy = serde_json::from_value(input.clone()).unwrap();
             assert!(check(&policy, "dyn.example A remote ddns=off").is_err());
+        }
+    }
+
+    #[test]
+    fn standby_modes_thresholds_and_change_cases_require_consistent_evidence() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        p["upstream_groups"] = json!([
+            {"name":"media","path":"remote","upstreams":[p["local"],p["remote"]],"threshold_ms":1},
+            {"name":"pair","path":"direct","upstreams":[p["local"],p["remote"]],"concurrent":2}]);
+        p["ordered_rules"] = json!([
+            "group:media domain:media.test",
+            "group:pair domain:pair.test",
+            "fallback domain:fb.test"
+        ]);
+        let cases = "media.test A group:media standby=ondemand threshold=1ms via=socks5
+            pair.test AAAA group:pair standby=none threshold=none
+            fb.test A fallback standby=always threshold=500ms
+            gray.example A gray standby=none threshold=none
+            localhost A loopback standby=none threshold=none";
+        let change="media.test A group:media standby=ondemand threshold=1ms => group:media standby=always threshold=5000ms";
+        let old = serde_json::from_value(p.clone()).unwrap();
+        assert_eq!(check(&old, cases).unwrap()["passed"], 5);
+        assert_eq!(
+            evaluate(&old, change, Version::Rollback).unwrap()["passed"],
+            1
+        );
+        p["upstream_groups"][0]["always_standby"] = json!(true);
+        p["upstream_groups"][0]["threshold_ms"] = json!(5000);
+        let new = serde_json::from_value(p).unwrap();
+        assert_eq!(
+            evaluate(&new, change, Version::Candidate).unwrap()["passed"],
+            1
+        );
+        let failures = check(&new, cases).unwrap()["failures"].clone();
+        assert_eq!(failures[0]["standby"], "always");
+        assert_eq!(failures[0]["threshold"], "5000ms");
+        let cfg = new.compile().unwrap();
+        let plugins = Plugins::load(&cfg, &new).unwrap();
+        let mut report = dispatch(&plugins, "media.test", 1).unwrap();
+        for bad in [Value::Null, json!(0), json!("true"), json!(false)] {
+            report["lookup"]["always_standby"] = bad;
+            assert!(upstream_path(&report, 1).is_none());
+        }
+        report["lookup"]["always_standby"] = json!(true);
+        for bad in [Value::Null, json!(0), json!(5001), json!("10")] {
+            report["lookup"]["threshold_ms"] = bad;
+            assert!(upstream_path(&report, 1).is_none());
         }
     }
 

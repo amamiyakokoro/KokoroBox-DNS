@@ -277,10 +277,6 @@ fn group_retries(
     count: usize,
     guard: Option<&Value>,
 ) -> Option<(Vec<&'static str>, bool)> {
-    let last = format!("{route}_batch{}", count.checked_sub(1)?);
-    if *p.tags.get(format!("{last}_next").as_str())? != &json!([{"exec":format!("${last}_tls")}]) {
-        return None;
-    }
     let mut expected = None;
     for i in 0..count - 1 {
         let tag = format!("{route}_batch{i}");
@@ -380,17 +376,32 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         "gray" => vec![upstream(p, "remote", first)?],
         "remote" | "local" => vec![upstream(p, route, first)?],
         r if r.starts_with("group_") => {
+            let (count, threshold, standby) = p.policy.group_timing(r.strip_prefix("group_")?)?;
             let mut batches = Vec::new();
-            while p
-                .tags
-                .contains_key(format!("{r}_batch{}_tls", batches.len()).as_str())
-            {
-                let i = batches.len();
+            for i in 0..count {
+                // Check every nested fallback link, not only the first timer.
+                let tag = if i == 0 {
+                    format!("{r}_tls")
+                } else {
+                    format!("{r}_batch{i}_next")
+                };
+                let link = p.tags.get(tag.as_str())?;
+                let expected = if i + 1 == count {
+                    json!([{"exec":format!("${r}_batch{i}_tls")}])
+                } else {
+                    json!({"primary":format!("{r}_batch{i}"),"secondary":format!("{r}_batch{}_next",i+1),
+                        "threshold":threshold,"always_standby":standby})
+                };
+                if **link != expected {
+                    return None;
+                }
                 let mut step = upstream(
                     p,
                     &format!("{r}_batch{i}"),
                     if i == 0 {
                         first
+                    } else if standby {
+                        "always_standby"
                     } else {
                         "primary_failed_or_threshold"
                     },
@@ -474,6 +485,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         if count > 1 {
             let root = p.tags.get(format!("{route}_tls").as_str())?;
             info["threshold_ms"] = root.get("threshold")?.clone();
+            info["always_standby"] = root.get("always_standby")?.clone();
             let (codes, empty) = group_retries(p, route, count, guard.as_ref())?;
             info["retry_rcodes"] = json!(codes);
             info["retry_empty_address"] = json!(empty);
@@ -964,6 +976,64 @@ mod tests {
                 assert!(dispatch(&p, "x.gray.example", 1).is_none());
             }
         }
+    }
+
+    #[test]
+    fn standby_validates_nested_links_and_legacy_defaults() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        let nodes:Vec<_>=(1..=5).map(|n|json!({"transport":"doh","server_name":"a.test","dial_ip":format!("192.0.2.{n}"),"port":443})).collect();
+        input["default"] = json!("group:edge");
+        input["upstream_groups"] =
+            json!([{"name":"edge","path":"remote","concurrent":2,"upstreams":nodes}]);
+        let compile = |p: &Value| {
+            serde_json::from_value::<Policy>(p.clone())
+                .unwrap()
+                .compile()
+                .unwrap()
+        };
+        let old = compile(&input);
+        input["upstream_groups"][0]["always_standby"] = json!(false);
+        assert_eq!(compile(&input), old);
+        for bad in [json!(null), json!(1), json!("true"), json!([])] {
+            input["upstream_groups"][0]["always_standby"] = bad;
+            assert!(serde_json::from_value::<Policy>(input.clone()).is_err());
+        }
+        input["upstream_groups"][0]["always_standby"] = json!(true);
+        let policy: Policy = serde_json::from_value(input.clone()).unwrap();
+        let cfg = policy.compile().unwrap();
+        let mut p = Plugins::load(&cfg, &policy).unwrap();
+        let report = dispatch(&p, "hot.test", 1).unwrap();
+        assert_eq!(report["lookup"]["always_standby"], true);
+        for i in [1, 2] {
+            assert_eq!(report["lookup"]["upstreams"][i]["when"], "always_standby");
+        }
+        let tag = "group_edge_batch1_next";
+        let original = p.tags[tag].clone();
+        for (key, bad) in [
+            ("primary", json!("group_edge_batch0")),
+            ("secondary", json!("group_edge_batch1_next")),
+            ("threshold", json!(499)),
+            ("always_standby", json!(false)),
+            ("always_standby", Value::Null),
+        ] {
+            let mut changed = original.clone();
+            changed[key] = bad;
+            let mut broken = Plugins::load(&cfg, &policy).unwrap();
+            broken.tags.insert(tag, &changed);
+            assert!(dispatch(&broken, "hot.test", 1).is_none());
+        }
+        p.tags.remove(tag);
+        assert!(dispatch(&p, "hot.test", 1).is_none());
+        input["upstream_groups"][0]["upstreams"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(2);
+        assert!(serde_json::from_value::<Policy>(input)
+            .unwrap()
+            .compile()
+            .unwrap_err()
+            .contains("always_standby"));
     }
 
     #[test]

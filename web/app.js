@@ -199,7 +199,7 @@ const retryCodes = ["SERVFAIL","REFUSED","NXDOMAIN"];
 function validRetryCodes(codes) {
   return Array.isArray(codes) && codes.every(code => retryCodes.includes(code)) && new Set(codes).size === codes.length;
 }
-function retryFields(row, codes, emptyAddress) {
+function retryFields(row, codes, emptyAddress, always) {
   const toggle = (parent, field, label, checked) => {
     const box = groupControl(parent, field, label);
     box.type = "checkbox";
@@ -209,6 +209,9 @@ function retryFields(row, codes, emptyAddress) {
     box.parentElement.className = "switch";
     return box;
   };
+  const standby = toggle(row, "always_standby", "所有批次同步待命", always === true);
+  standby.setAttribute("aria-describedby","group_standby_hint");
+  if (always === false) standby.dataset.explicit = "false";
   const custom = toggle(row, "custom_retries", "自訂備援回覆碼", codes !== undefined);
   const panel = document.createElement("fieldset");
   panel.className = "group-retries";
@@ -253,16 +256,19 @@ function groupAnswerScope(row, ips) {
 function describeGroup(row) {
   const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
   const items = row.querySelectorAll(".endpoint");
+  const standby = row.querySelector('[data-field="always_standby"]');
   row.querySelector("strong").textContent = value("name") || t("未命名群組");
   row.querySelector("small").textContent = t(value("path") === "direct" ? "直連" : "沿用境外路徑")
     + " · " + t("{0} 個上游", items.length)
+    + (standby.checked ? " · " + t("同步待命") : "")
     + (value("cache_entries") ? " · " + t("群組快取筆數") + " " + value("cache_entries") : "")
     + (row.querySelector('[data-field="limit_answers"]').checked ? " · " + t("限制群組回覆 IP") : "");
   const n = Number(value("concurrent") || 1);
   const batch = Number.isInteger(n) && n >= 1 && n <= 3;
   const custom = row.querySelector('[data-field="custom_retries"]');
   const empty = row.querySelector('[data-field="retry_empty_address"]');
-  for (const control of [custom,empty]) control.disabled = !control.checked && (!batch || items.length <= n);
+  row.querySelector(".group-retries legend").textContent = t(standby.checked ? "捨棄本批回答的回覆碼" : "啟動下一批的回覆碼");
+  for (const control of [custom,empty,standby]) control.disabled = !control.checked && (!batch || items.length <= n);
   row.querySelector(".group-retries").hidden = !custom.checked;
   for (const [i, item] of items.entries()) {
     item.querySelector("legend").textContent = t("上游 {0}", i + 1)
@@ -363,7 +369,7 @@ function addGroup(group = {}) {
   groupButton(actions, "append", "新增上游", () => addEndpoint(list));
   groupButton(actions, "delete", "移除群組", () => row.remove());
   row.append(fields);
-  retryFields(row, group.retry_rcodes, group.retry_empty_address);
+  retryFields(row, group.retry_rcodes, group.retry_empty_address, group.always_standby);
   groupAnswerScope(row, group.answer_allow_ips);
   row.append(list, actions);
   groupList.append(row);
@@ -410,6 +416,10 @@ function readGroups() {
     if (empty.checked && group.upstreams.length <= (group.concurrent ?? 1))
       throw Error(t("空位址備援需要至少兩批上游"));
     if (empty.checked || empty.dataset.explicit === "false") group.retry_empty_address = empty.checked;
+    const standby = row.querySelector('[data-field="always_standby"]');
+    if (standby.checked && group.upstreams.length <= (group.concurrent ?? 1))
+      throw Error(t("同步待命需要至少兩批上游"));
+    if (standby.checked || standby.dataset.explicit === "false") group.always_standby = standby.checked;
     if (row.querySelector('[data-field="limit_answers"]').checked) {
       const ips = read(row,"answer_allow_ips").split("\n").map(line => line.trim()).filter(Boolean);
       if (!ips.length || ips.length > 64) throw Error(t("群組允許的回覆 IP 須為 1 至 64 筆"));
@@ -1840,6 +1850,14 @@ el("set_apply").onclick = () => {
   note(t("已更新草稿中的來源，請檢查差異。"));
 };
 el("reset").onclick = () => { fill(); note(t("已還原至{0}。", el("version").textContent)); };
+function validGroupTiming(lookup) {
+  const steps = lookup.upstreams;
+  const eager = lookup.always_standby;
+  return typeof eager === "boolean" && Number.isInteger(lookup.threshold_ms) &&
+    lookup.threshold_ms >= 1 && lookup.threshold_ms <= 5000 &&
+    steps.every((step,i) => step?.batch === i+1 && step.route === "group" &&
+      (!i || step.when === (eager ? "always_standby" : "primary_failed_or_threshold")));
+}
 function describeOutcomes(result) {
   const sample = result.outcome_sample;
   const invalid = () => { throw Error(t("情境資料缺漏或矛盾，無法判定。")); };
@@ -1852,7 +1870,7 @@ function describeOutcomes(result) {
   if (sample.final !== "unknown" || !Array.isArray(steps) || steps.length !== sample.batches.length ||
       steps.length < 1 || steps.length > 6) invalid();
   if (result.route === "group" && steps.length > 1 &&
-      (!validRetryCodes(result.lookup.retry_rcodes) || typeof result.lookup.retry_empty_address !== "boolean" ||
+      (!validGroupTiming(result.lookup) || !validRetryCodes(result.lookup.retry_rcodes) || typeof result.lookup.retry_empty_address !== "boolean" ||
        !Number.isInteger(result.qtype) || result.qtype < 1 || result.qtype > 65535)) invalid();
   const triggers = new Map([["first","首批"],["standby","同步待命"],["after_rejection","本地回答遭拒後"],
     ["conditional","視前一批完成順序而定"],["failure_or_threshold","前一批失敗或達門檻"],
@@ -1868,6 +1886,9 @@ function describeOutcomes(result) {
         (paths !== undefined && !Array.isArray(paths))) invalid();
     if (!Array.isArray(b?.possibilities) || !Number.isInteger(b.members) || b.members < 1 || b.members > 3 ||
         b.members !== (Array.isArray(paths) ? paths.length : 1)) invalid();
+    if (i > 0 && result.route === "group" &&
+        (result.lookup.always_standby ? b.trigger !== "standby" :
+         !["threshold_only","failure_or_threshold","conditional_or_threshold","unknown"].includes(b.trigger))) invalid();
     if (b.trigger === "unreachable" && b.state === "unreachable" && i > 0 && !b.possibilities.length) {
       lines.push(label + " · " + t("前一步已結束，此批不執行"));
       continue;
@@ -2058,27 +2079,29 @@ function describeRoute(result) {
       primary_failed_or_threshold:"本地失敗或超過門檻", local_answer_rejected:"本地答案未通過"};
     const steps = Array.isArray(lookup.upstreams) ? lookup.upstreams : [];
     if (!steps.length) lines.push(t("無法判定上游路徑"));
+    const timingKnown = result.route !== "group" || steps.length < 2 || validGroupTiming(lookup);
     for (const step of steps) {
       if (!step || typeof step !== "object" || (!step.batch && !["local","remote"].includes(step.route)) ||
           ("parallel" in step && (!Array.isArray(step.parallel) || !step.parallel.length))) {
         lines.push(t("無法判定上游路徑"));
         continue;
       }
-      const trigger = step.batch > 1 ? "前一批失敗或超過門檻" : when[step.when];
+      const trigger = step.batch > 1 ? (lookup.always_standby ? "同步待命" : "前一批失敗或超過門檻") : when[step.when];
       const paths = (step.parallel || [step]).map(endpoint).join(" + ");
       const label = step.batch ? t("第 {0} 批", step.batch) : t(routes[step.route]);
-      lines.push(label + " · " + paths + (trigger ? " · " + t(trigger) : ""));
+      lines.push(label + " · " + paths + (timingKnown && trigger ? " · " + t(trigger) : ""));
       if (step.observation) lines.push(t("轉送統計 {0}", step.observation));
     }
-    if (result.route === "group" && steps.length > 1) {
+    if (!timingKnown) lines.push(t("情境資料缺漏或矛盾，無法判定。"));
+    else if (result.route === "group" && steps.length > 1) {
       const codes = lookup.retry_rcodes;
       if (!validRetryCodes(codes)) lines.push(t("情境資料缺漏或矛盾，無法判定。"));
-      else lines.push(codes.length ? t("啟動下一批的回覆碼") + " · " + codes.join(", ") : t("備援回覆碼未啟用"));
+      else lines.push(codes.length ? t(lookup.always_standby ? "捨棄本批回答的回覆碼" : "啟動下一批的回覆碼") + " · " + codes.join(", ") : t("備援回覆碼未啟用"));
       if (typeof lookup.retry_empty_address !== "boolean") lines.push(t("情境資料缺漏或矛盾，無法判定。"));
       else if (!lookup.retry_empty_address) lines.push(t("空位址備援未啟用"));
-      else lines.push(t([1,28].includes(result.qtype) ? "缺少所求位址時啟動下一批" : "空位址備援僅適用於 A 和 AAAA"));
+      else lines.push(t([1,28].includes(result.qtype) ? (lookup.always_standby ? "缺少所求位址時捨棄本批回答" : "缺少所求位址時啟動下一批") : "空位址備援僅適用於 A 和 AAAA"));
     }
-    if (lookup.threshold_ms) lines.push(t("回退門檻（毫秒）") + " " + lookup.threshold_ms);
+    if (timingKnown && lookup.threshold_ms) lines.push(t("回退門檻（毫秒）") + " " + lookup.threshold_ms);
     if (lookup.fallback) {
       const fb = lookup.fallback;
       lines.push(fb.threshold_ms + " ms · " + t(fb.primary_match === "all_local_ips" ? "要求全部 IP 符合本地清單" : "任一 IP 命中即可"));
@@ -2164,6 +2187,8 @@ async function explain(active, batch = false) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
+          (r.expected_standby && r.expected_standby !== r.standby ? " · " + t("待命模式預期 {0}，設定為 {1}",r.expected_standby,r.standby) : "") +
+          (r.expected_threshold && r.expected_threshold !== r.threshold ? " · " + t("回退門檻預期 {0}，設定為 {1}",r.expected_threshold,r.threshold) : "") +
           (r.expected_via && r.expected_via !== r.via ? " · " + t("預期 {0}，設定為 {1}",r.expected_via,r.via) : "") +
           (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : "") +
           (r.expected_entries !== undefined && r.expected_entries !== r.entries ? " · " + t("快取筆數預期 {0}，設定為 {1}",r.expected_entries,r.entries) : "") +
