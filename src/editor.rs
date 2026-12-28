@@ -204,6 +204,9 @@ fn normalized(policy: &Value, network: bool) -> Value {
             v["records"].as_object_mut().unwrap().remove(flag);
         }
     }
+    if v["filter"]["cname_domains"] == json!([]) {
+        v["filter"].as_object_mut().unwrap().remove("cname_domains");
+    }
     if let Some(lines) = v["filter"]["rules"].as_array_mut() {
         lines.retain(|l| l.as_str().is_some_and(|s| !s.trim().is_empty()));
     }
@@ -244,7 +247,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
             }
         } else if GROUPS.contains(&k) {
             let fields: &[&str] = match k {
-                "filter" => &["enabled", "rules", "response"],
+                "filter" => &["enabled", "rules", "response", "cname_domains"],
                 "records" => &[
                     "hosts",
                     "wildcard_hosts",
@@ -283,7 +286,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 ],
             };
             for &sub in fields {
-                if sub == "cache_bypass_domains" {
+                if matches!(sub, "cache_bypass_domains" | "cname_domains") {
                     let empty = json!([]);
                     compare(
                         format!("{k}.{sub}"),
@@ -359,6 +362,10 @@ fn conflicts(v: &Value, port: u16) -> bool {
 fn explain_request(policy: &Policy, req: &Value, lang: Language) -> Result<Value, String> {
     let name = req["name"].as_str().ok_or(INVALID)?;
     let kind = req["qtype"].as_str().ok_or(INVALID)?;
+    if let Some(input) = req.get("cname_targets") {
+        return crate::explain::predict_cnames(policy, name, kind, input.as_str().ok_or(INVALID)?)
+            .map_err(|e| lang.message(e));
+    }
     if let Some(input) = req.get("outcomes") {
         return crate::explain::outcomes::predict(
             policy,
@@ -526,8 +533,14 @@ impl Editor {
         if req.get("answer_ips").is_some() && req.get("outcomes").is_some() {
             return Err(lang.message(crate::explain::outcomes::CONFLICT));
         }
-        let query_fields =
-            2 + usize::from(req.get("answer_ips").is_some() || req.get("outcomes").is_some());
+        let samples = ["answer_ips", "outcomes", "cname_targets"]
+            .iter()
+            .filter(|k| req.get(**k).is_some())
+            .count();
+        if samples > 1 {
+            return Err(lang.message(crate::explain::SAMPLE_CONFLICT));
+        }
+        let query_fields = 2 + samples;
         if action == "/api/explain-active"
             && req.as_object().is_some_and(|obj| obj.len() == query_fields)
         {
@@ -681,6 +694,13 @@ impl Editor {
                 }
             } else {
                 next[key] = v.clone();
+                // Older editors replace the filter section without this field.
+                // An explicit [] clears it, omission preserves it.
+                if key == "filter" && v.is_object() && v.get("cname_domains").is_none() {
+                    if let Some(existing) = self.policy["filter"].get("cname_domains") {
+                        next[key]["cname_domains"] = existing.clone();
+                    }
+                }
             }
         }
         shape(&next)?;

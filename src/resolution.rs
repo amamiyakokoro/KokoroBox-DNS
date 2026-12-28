@@ -160,7 +160,7 @@ impl Resolution {
         Ok(())
     }
 
-    pub fn route(&self, name: &str, plugins: &mut Vec<Value>) {
+    pub fn route(&self, name: &str, plugins: &mut Vec<Value>, check_cname: bool) {
         let mut steps = Vec::new();
         if self.cache_entries > 0 {
             let cache = format!("{name}_cache");
@@ -218,13 +218,22 @@ impl Resolution {
             steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
         }
 
-        if self.ddns_ttl.is_some() || self.response_ttl_max.is_some() || !self.deny_ips.is_empty() {
+        if check_cname
+            || self.ddns_ttl.is_some()
+            || self.response_ttl_max.is_some()
+            || !self.deny_ips.is_empty()
+        {
             let lookup = format!("{name}_lookup");
             plugins.push(json!({"tag":lookup,"type":"sequence","args":steps}));
             steps = vec![
                 json!({"exec":format!("${lookup}")}),
                 json!({"matches":["!has_resp"],"exec":"reject 2"}),
             ];
+            // Run once on the selected answer, even after an inner accept
+            // (cache hit or gray local answer). Never retry a policy block.
+            if check_cname {
+                steps.push(json!({"matches":["cname $cname_targets"],"exec":"goto blocked"}));
+            }
             if let Some(max) = self.ddns_ttl {
                 steps.push(
                     json!({"matches":["qname $dynamic_names"],"exec":format!("ttl 0-{max}")}),

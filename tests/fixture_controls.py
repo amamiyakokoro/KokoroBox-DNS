@@ -53,6 +53,17 @@ def send(tls, method, packet):
 
 
 class Controls(unittest.TestCase):
+    def test_cname_chain_owners_and_terminal_address(self):
+        from tls_upstream import _response
+        req = question("one.test")
+        reply = _response(req, 1, 0, 30, ["192.0.2.8"], ["two.test","end.test"])
+        two, end = b"\x03two\x04test\0", b"\x03end\x04test\0"
+        self.assertEqual(reply[6:12], b"\0\3\0\0\0\0")
+        self.assertEqual(reply[len(req):],
+            b"\xc0\x0c" + struct.pack("!HHIH",5,1,30,len(two)) + two +
+            two + struct.pack("!HHIH",5,1,30,len(end)) + end +
+            end + struct.pack("!HHIH",1,1,30,4) + socket.inet_aton("192.0.2.8"))
+
     def test_isolation_rejects_routes_and_active_links(self):
         import trusted
         with patch.object(trusted.sys, "platform", "linux"), \

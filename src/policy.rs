@@ -411,6 +411,12 @@ pub(crate) fn group_name(name: &str) -> bool {
 }
 
 impl Policy {
+    pub fn checks_cname(&self) -> bool {
+        self.filter
+            .as_ref()
+            .is_some_and(crate::filter::Filter::checks_cname)
+    }
+
     pub fn response_ttl_max(&self) -> Option<u32> {
         self.resolution.response_ttl_max
     }
@@ -522,7 +528,8 @@ impl Policy {
         self.resolution
             .prepare(&mut plugins, gray, fallback, self.query_log)?;
         if fallback {
-            self.resolution.route("fallback", &mut plugins);
+            self.resolution
+                .route("fallback", &mut plugins, self.checks_cname());
         }
         let mut simple = Vec::new();
         for (name, domains) in [
@@ -534,7 +541,8 @@ impl Policy {
                 continue;
             }
             let chain = format!("{name}_route");
-            self.resolution.route(name, &mut plugins);
+            self.resolution
+                .route(name, &mut plugins, self.checks_cname());
             if !domains.is_empty() {
                 let set = format!("{name}_domains");
                 plugins
@@ -554,8 +562,11 @@ impl Policy {
                     observe.then_some(i + 1),
                 )
                 .map_err(|e| format!("upstream_groups[{i}]: {e}"))?;
-            self.resolution
-                .route(&format!("group_{}", group.name), &mut plugins);
+            self.resolution.route(
+                &format!("group_{}", group.name),
+                &mut plugins,
+                self.checks_cname(),
+            );
         }
         ordered(&self.ordered_rules, &names, &mut plugins, &mut rules)?;
         rules.extend(simple);

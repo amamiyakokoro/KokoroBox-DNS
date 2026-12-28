@@ -272,6 +272,60 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("status")["active"]["listen_port"],15353)
             self.assertTrue(f.api("status")["pending"])
 
+    def test_cname_targets_cli_active_and_both_editors(self):
+        f = self.f
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        original = f.source.read_bytes(), f.config.read_bytes()
+        base = dict(enabled=True, response="refused", rules=[])
+        options = dict(base, cname_domains=["ads.test","ADS.test"])
+        draft = dict(revision=0,settings=dict(filter=options))
+        q = dict(name="client.test",qtype="AAAA",cname_targets="cdn.test sub.ads.test.")
+        with f.running():
+            for invalid in [None, True, 12, {}, [], "", "bad..test", "x.test "*17, "a.test"+" "*4091]:
+                bad = dict(q,**draft,cname_targets=invalid)
+                self.assertEqual(f.request("/api/explain",bad)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/explain",bad)
+            for other in ("outcomes","answer_ips","other"):
+                mixed = dict(q,**{other:"NODATA"})
+                self.assertEqual(f.request("/api/explain-active",mixed)[0],400)
+                self.assertEqual(f.request("/api/explain",dict(mixed,**draft))[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/explain",dict(mixed,**draft))
+            for invalid in [None, 1, "ads.test", ["*.example"], [False]]:
+                bad = dict(revision=0,settings=dict(filter=dict(base,cname_domains=invalid)))
+                self.assertEqual(f.request("/api/save",bad)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/save",bad)
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            report = f.api("explain",dict(draft,**q))
+            self.assertEqual(report,reference.request("/api/explain",dict(draft,**q)))
+            self.assertEqual(report["cname_sample"],dict(count=2, matched=1, decision="block"))
+            self.assertEqual(report["lookup"]["cname_filter"],dict(suffixes=1, block_rcode=5))
+            self.assertNotIn(".test",json.dumps(report))
+            preview = f.api("preview",draft)
+            self.assertEqual(preview, reference.request("/api/preview",draft))
+            self.assertIn(dict(field="filter.cname_domains",added=2,removed=0),preview["diff"]["changes"])
+            a,b = f.api("save",draft),reference.request("/api/save",draft)
+            folder = f.workspace/a["folder"]
+            self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state")["settings"]["filter"],options)
+            args=[q["name"],q["qtype"],"--cname-targets"]
+            content=q["cname_targets"].encode()
+            cmd=[f.cli,"explain",folder/"policy.json",*args]
+            self.assertEqual(json.loads(subprocess.check_output(cmd,input=content)),report)
+            self.assertNotEqual(subprocess.run([*cmd,"--proxy","on"],input=content,capture_output=True).returncode,0)
+            active=f.api("explain-active",q)
+            self.assertEqual(active["cname_sample"]["decision"],"disabled")
+            self.assertEqual(json.loads(subprocess.check_output([f.cli,"status",f.session,*args],input=content)),active)
+            for changes,removed in [(base,False),(dict(base,cname_domains=[]),True)]:
+                body=dict(revision=1,settings=dict(filter=changes))
+                result=f.api("preview",body)
+                self.assertEqual(result,reference.request("/api/preview",body))
+                self.assertEqual(result["diff"]["changes"],
+                    [dict(field="filter.cname_domains",added=0,removed=2)] if removed else [])
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_answer_samples_draft_active_and_python_editor(self):
         f = self.f
         reference = Editor(f.source, f.cli, f.root/"python", None)

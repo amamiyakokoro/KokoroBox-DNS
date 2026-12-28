@@ -100,19 +100,27 @@ class _DoH(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-def _response(question, kind, rcode, ttl, addresses):
+def _response(question, kind, rcode, ttl, addresses, cnames=()):
     if not 0 <= rcode <= 15 or not 0 <= ttl <= 0x7fffffff or (rcode and addresses):
         raise ValueError("invalid test reply")
     # NODATA and NXDOMAIN carry a cacheable SOA in the authority section.
     negative = not addresses and rcode in (0, 3)
     flags = 0x8080 | ((question[2] & 1) << 8) | rcode
-    header = question[:2] + struct.pack("!5H", flags, 1, len(addresses), int(negative), 0)
+    header = question[:2] + struct.pack("!5H", flags, 1, len(addresses) + len(cnames), int(negative), 0)
     rows = []
+    owner = b"\xc0\x0c"
+    for target in cnames:
+        labels = target.split(".")
+        if len(target) > 253 or not all(1 <= len(label) <= 63 for label in labels):
+            raise ValueError("invalid test alias")
+        encoded = b"".join(bytes([len(label)]) + label.encode("ascii") for label in labels) + b"\0"
+        rows.append(owner + struct.pack("!HHIH", 5, 1, ttl, len(encoded)) + encoded)
+        owner = encoded
     for value in addresses:
         addr = ip_address(value)
         if kind != (1 if addr.version == 4 else 28):
             raise ValueError("IP family does not match the DNS question")
-        rows.append(struct.pack("!HHHIH", 0xC00C, kind, 1, ttl, len(addr.packed)) + addr.packed)
+        rows.append(owner + struct.pack("!HHIH", kind, 1, ttl, len(addr.packed)) + addr.packed)
     if negative:
         # Point at the parent suffix of the first label in the echoed question.
         zone = struct.pack("!H", 0xC000 | (13 + question[12]))
@@ -129,7 +137,7 @@ class Upstream(ThreadingTCPServer):
             raise ValueError("expected dot or doh")
         self.context, self.transport, self.ip = context, transport, ip
         self.peers, self.snis, self.requests, self.errors = [], [], [], []
-        # (lowercase name, qtype) -> (rcode, ttl, addresses)
+        # (lowercase name, qtype) -> (rcode, ttl, addresses[, ordered CNAME targets])
         self.doh_path = "/dns-query"
         self.records = {}
         self.questions = []

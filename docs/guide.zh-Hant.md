@@ -886,9 +886,9 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 }
 ```
 
-1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"` 或開發版的 `"nodata"`。自訂轉址會額外檢查目標名稱，不解析網頁或上游回應中的別名。
+1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"` 或開發版的 `"nodata"`。自訂轉址會額外檢查目標名稱。上游回覆中的別名可另設 [CNAME 目標清單](#過濾上游-cname-目標)。
 2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。Web 以查詢 ID、類型和結果合併同一核心的標記，將轉址後的命中計入原始名稱，顯示最近查詢、封鎖數、錯誤數和常見封鎖網域。這是有限視窗的近似統計，切檔、截斷或混用多個進程可能漏算。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
-3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意記錄重寫、上游 CNAME 過濾、清單訂閱更新、每客戶端策略、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
+3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意記錄重寫、完整 CNAME 鏈驗證、清單訂閱更新、每客戶端策略、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
 
 ### 依記錄類型過濾
 
@@ -908,7 +908,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 ```
 
 - `$dnstype=` 限用於以上兩種後綴格式，包含名稱本身與子網域。接受大寫 A、AAAA、CNAME、MX、TXT、SVCB、HTTPS，以 `|` 分隔。空值、重複、數字、反選、其他修飾符或套在純網域與 Hosts 行都會被拒絕。關閉過濾時仍驗證語法。PTR 依原本的反查策略處理。
-- 同一名稱與類型只要有符合的例外，即可略過當次過濾，包括沒有指定類型的封鎖。未指定類型的例外也適用於指定類型的封鎖。例外不會跳過其他分流規則，轉址目標會再次過濾。只看問題中的查詢類型，不檢查回覆中的 CNAME 或其他附帶記錄。預覽分列通用及限定類型的編譯項目數。多類型規則每類各計一次，同一類型的重複項目只計一次。
+- 同一名稱與類型只要有符合的例外，即可略過當次過濾，包括沒有指定類型的封鎖。未指定類型的例外也適用於指定類型的封鎖。例外不會跳過其他分流規則，轉址目標會再次過濾。`$dnstype=CNAME` 只看問題中的查詢類型。要檢查其他類型回覆中的 CNAME，請使用下一節的目標清單。預覽分列通用及限定類型的編譯項目數。多類型規則每類各計一次，同一類型的重複項目只計一次。
 - `filter.response` 適用於**所有封鎖**。建議選 `nodata`，由 MosDNS 回 NOERROR（RCODE 0）且不提供所求記錄，轉址可能保留 CNAME。預設 `nxdomain` 代表整個名稱不存在，下游快取可能影響其他類型。`refused` 代表拒絕查詢。請另行核對實際用戶端的快取及重試行為。
 - 可將範例的 `filter` 加入 [範例策略](../examples/policy.json)，在 Web 或 `kokorobox-dns route-check POLICY.json` 的標準輸入使用以下案例。另用 `kokorobox-dns explain POLICY.json media.example HTTPS` 檢查 `blocked` 與 `rcode: 0`。試算僅檢查後端設定，不發 DNS 查詢。AGH 的前端封鎖或快取可能先行回答。
 
@@ -921,6 +921,34 @@ ok.media.example SVCB blocked via=none
 ```
 
 [核心隔離測試](../tests/trusted.py) 涵蓋 UDP／TCP 的三種封鎖回應、轉址、類型例外及受控加密上游的實收查詢。[雙核心測試](../tests/agh.py) 另核對 AGH 前端優先、同名 AAAA 被擋後 A 仍可快取、指定子網域放行及後端封鎖計數。
+
+### 過濾上游 CNAME 目標
+
+**0.4.0 之後的開發版，預設關閉**。例如查詢 `shop.example` 的 A 記錄，回覆經過 `cdn.tracker.example` 再指向其他名稱。要保留原本的查詢分流，同時攔下含此目標的回答，可在「廣告過濾 → 過濾規則 → 封鎖的 CNAME 目標」每行填一個網域，啟用過濾並預覽草稿。以下是策略片段。
+
+```json
+{
+  "filter": {
+    "enabled": true,
+    "rules": [],
+    "cname_domains": ["tracker.example"],
+    "response": "nodata"
+  }
+}
+```
+
+- `cname_domains` 比對名稱本身與子網域，忽略大小寫並在編譯時去重。使用至少兩段的 ASCII 網域，不加尾點、萬用字元或過濾修飾符。停用時仍驗證格式。省略或清空陣列即可停用此項，儲存草稿不會重載服務。
+- MosDNS v5.3.4 檢查選定回覆 Answer 區內**任一筆 CNAME 的目標**，包括中間目標。命中時用 `filter.response` 封鎖整份回覆，不因這次封鎖另試備援。查詢名稱的 `@@` 例外只略過查詢過濾。直接查詢清單中的名稱如需一併封鎖，另加 `rules`。
+- 檢查在上游選擇、IP 判斷和快取取答之後，TTL 調整之前。未命中快取時，查詢已送往上游。原始回覆可能留在 MosDNS 記憶體，每次取出都會再檢查。快取持久化略過含 CNAME 的回覆。前置 AGH 可先從自己的快取回答或封鎖。
+- 本地靜態回答與本地轉址自行加上的 CNAME 不受此項過濾。轉址後若有轉送，仍檢查實際取得的上游回答。此功能不追查鏈是否完整、連通或可信，不檢查 DNAME、HTTPS／SVCB、Authority 或 Additional，也不驗證 DNSSEC。
+
+在「分流試算 → 假設回覆中的 CNAME 目標」輸入樣本，或使用以下指令。使用 `status SESSION.json` 取代 `explain POLICY.json` 可向本機管理介面試算啟動時的策略。
+
+```sh
+printf 'safe.test cdn.tracker.example end.test\n' | kokorobox-dns explain POLICY.json shop.example A --cname-targets
+```
+
+樣本限 1 至 16 個以空白分隔的目標，共 4096 位元組以內，可帶一個尾點。不可與 `--answer-ips`、`--outcomes` 或 `--proxy on` 共用標準輸入。`route` 仍顯示查詢的分流，`lookup.cname_filter` 列出啟用的後綴數量與封鎖回覆碼。`cname_sample.decision` 分為命中 `block`、樣本未命中 `no_match`、停用 `disabled` 和未轉送 `not_forwarded`。試算只根據提供的目標判斷，不發 DNS 查詢，無法確認實際回答、競速或快取命中。
 
 ### 上游轉送統計
 

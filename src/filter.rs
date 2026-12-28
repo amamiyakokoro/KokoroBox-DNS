@@ -11,6 +11,8 @@ pub struct Filter {
     enabled: bool,
     rules: Vec<String>,
     #[serde(default)]
+    cname_domains: Vec<String>,
+    #[serde(default)]
     response: Response,
 }
 
@@ -122,6 +124,10 @@ fn parse(line: &str) -> Result<Option<(bool, String)>, &'static str> {
 }
 
 impl Filter {
+    pub fn checks_cname(&self) -> bool {
+        self.enabled && !self.cname_domains.is_empty()
+    }
+
     pub fn append(
         &self,
         plugins: &mut Vec<Value>,
@@ -137,8 +143,22 @@ impl Filter {
             insert(line, &mut deny, &mut allow)
                 .map_err(|e| format!("filter line {}: {e}", i + 1))?;
         }
-        if !self.enabled || deny.is_empty() {
+        let mut targets = BTreeSet::new();
+        for (i, name) in self.cname_domains.iter().enumerate() {
+            if !valid_name(name) || !name.contains('.') {
+                return Err(format!("filter.cname_domains[{i}]: invalid CNAME suffix"));
+            }
+            targets.insert(format!("domain:{}", name.to_ascii_lowercase()));
+        }
+        if !self.enabled || (deny.is_empty() && targets.is_empty()) {
             return Ok(());
+        }
+        if !targets.is_empty() {
+            plugins
+                .push(json!({"tag":"cname_targets","type":"domain_set","args":{"exps":targets}}));
+        }
+        if deny.is_empty() {
+            allow.clear();
         }
         let mut scoped = BTreeSet::new();
         for (prefix, sets) in [("deny", &deny), ("allow", &allow)] {

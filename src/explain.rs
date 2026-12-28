@@ -12,6 +12,7 @@ pub mod outcomes;
 struct Plugins<'a> {
     ordered: &'a [String],
     response_ttl_max: Option<u32>,
+    check_cname: bool,
     tags: BTreeMap<&'a str, &'a Value>,
     regex: BTreeMap<&'a str, regex::bytes::Regex>,
 }
@@ -45,6 +46,7 @@ impl<'a> Plugins<'a> {
             regex,
             ordered: &policy.ordered_rules,
             response_ttl_max: policy.response_ttl_max(),
+            check_cname: policy.checks_cname(),
         })
     }
 }
@@ -277,6 +279,16 @@ fn group_retries(p: &Plugins, route: &str, count: usize) -> Option<Vec<&'static 
     expected
 }
 
+fn block_rcode(p: &Plugins) -> Option<u8> {
+    let reject = p.tags.get("blocked")?.as_array()?.last()?;
+    match reject["exec"].as_str()? {
+        "reject 0" => Some(0),
+        "reject 3" => Some(3),
+        "reject 5" => Some(5),
+        _ => None,
+    }
+}
+
 fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let CachePlan {
         cache_enabled,
@@ -336,6 +348,19 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let mut info = json!({"cache_enabled":cache_enabled,"cache_eligible":cache,
                 "ddns_enabled":ddns_enabled,"ddns_ttl":ttl,
                 "deny_ip_check":p.tags.contains_key("unsafe_ips"),"upstreams":steps});
+    if p.check_cname {
+        // Require the guard on the returned answer, outside the cache and
+        // before TTL rewriting. A missing step cannot mean a safe answer.
+        let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
+        let targets = p.tags.get("cname_targets")?["exps"].as_array()?;
+        if outer.get(2)? != &json!({"matches":["cname $cname_targets"],"exec":"goto blocked"})
+            || !p.tags.contains_key(format!("{route}_lookup").as_str())
+            || targets.is_empty()
+        {
+            return None;
+        }
+        info["cname_filter"] = json!({"suffixes":targets.len(),"block_rcode":block_rcode(p)?});
+    }
     if p.tags.contains_key("uncached_names") {
         info["cache_bypass_match"] = json!(listed);
     }
@@ -512,13 +537,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             "goto static_route" => ("static", "hosts"),
             "goto wildcard_route" => ("static", "wildcard_hosts"),
             "goto blocked" => {
-                let reject = p.tags.get("blocked")?.as_array()?.last()?;
-                report["rcode"] = match reject["exec"].as_str()? {
-                    "reject 0" => json!(0),
-                    "reject 3" => json!(3),
-                    "reject 5" => json!(5),
-                    _ => return None,
-                };
+                report["rcode"] = json!(block_rcode(p)?);
                 ("blocked", "filter")
             }
             "$aliases" => {
@@ -700,6 +719,62 @@ fn assess_answer(
     Some(sample)
 }
 
+pub const CNAME_LIMIT: usize = 4096;
+pub const INVALID_CNAME: &str = "expected 1..16 CNAME targets within 4096 bytes";
+pub const SAMPLE_CONFLICT: &str = "choose only one answer sample";
+
+// Assume the listed targets occur in the selected Answer section. No
+// recursive lookups, chain inference, race prediction or actual DNS input.
+pub fn predict_cnames(
+    policy: &Policy,
+    query: &str,
+    kind: &str,
+    text: &str,
+) -> Result<Value, &'static str> {
+    if text.len() > CNAME_LIMIT {
+        return Err(INVALID_CNAME);
+    }
+    let mut targets = Vec::new();
+    for token in text.split_ascii_whitespace() {
+        let name = token.strip_suffix('.').unwrap_or(token);
+        if targets.len() == 16 || !valid_name(name) {
+            return Err(INVALID_CNAME);
+        }
+        targets.push(name.to_ascii_lowercase());
+    }
+    if targets.is_empty() {
+        return Err(INVALID_CNAME);
+    }
+    let (query, kind) = parse_query(query, kind)?;
+    let compiled = policy.compile().map_err(|_| "invalid policy, run check")?;
+    let plugins = Plugins::load(&compiled, policy)?;
+    let mut report = dispatch(&plugins, &query, kind).ok_or("unsupported compiled policy")?;
+    let mut sample = json!({"count":targets.len()});
+    let decision = if report.get("lookup").is_none() {
+        "not_forwarded"
+    } else if !plugins.check_cname {
+        "disabled"
+    } else {
+        let mut hits = 0;
+        for target in targets {
+            if matches_name(&plugins, &target, "$cname_targets")
+                .ok_or("unsupported compiled policy")?
+            {
+                hits += 1;
+            }
+        }
+        sample["matched"] = json!(hits);
+        if hits > 0 {
+            "block"
+        } else {
+            "no_match"
+        }
+    };
+    sample["decision"] = json!(decision);
+    report["cname_sample"] = sample;
+    Ok(report)
+}
+
 pub fn predict(policy: &Policy, query: &str, kind: &str) -> Result<Value, &'static str> {
     predict_sample(policy, query, kind, None)
 }
@@ -725,6 +800,122 @@ pub fn predict_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cname_samples_check_only_the_selected_forwarded_answer() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["filter"] = json!({"enabled":true,"cname_domains":["ads.test","Ads.TEST"],
+            "rules":["||deny.test^","@@||ok.deny.test^"],"response":"nodata"});
+        p["ordered_rules"] = json!([
+            "gray full:gray.test",
+            "fallback full:fallback.test",
+            "group:edge full:pair.test"
+        ]);
+        p["upstream_groups"] =
+            json!([{"name":"edge","path":"remote","upstreams":[p["remote"],p["local"]]}]);
+        p["resolution"] = json!({"cache_entries":32,"local_ips":["192.0.2.0/24"],"deny_ips":["203.0.113.1"],
+            "ddns_domains":["dyn.test"],"ddns_ttl":3,"response_ttl_max":10});
+        let policy: Policy = serde_json::from_value(p.clone()).unwrap();
+        for (name, route) in [
+            ("a.cn", "local"),
+            ("ok.deny.test", "remote"),
+            ("dyn.test", "remote"),
+            ("gray.test", "gray"),
+            ("fallback.test", "fallback"),
+            ("pair.test", "group"),
+        ] {
+            let r = predict_cnames(
+                &policy,
+                name,
+                "AAAA",
+                "safe.test ADs.test. sub.ads.test end.test",
+            )
+            .unwrap();
+            assert_eq!(r["route"], route);
+            assert_eq!(
+                r["lookup"]["cname_filter"],
+                json!({"suffixes":1,"block_rcode":0})
+            );
+            assert_eq!(
+                r["cname_sample"],
+                json!({"count":4,"matched":2,"decision":"block"})
+            );
+            assert!(!r.to_string().contains("ads.test") && r.get("rcode").is_none());
+            assert_eq!(r["filter_exception"], name == "ok.deny.test");
+            assert_eq!(r["lookup"]["cache_eligible"], name != "dyn.test");
+            assert_eq!(
+                r["lookup"]["effective_ttl_max"],
+                if name == "dyn.test" { 3 } else { 10 }
+            );
+        }
+        let r = predict_cnames(&policy, "ads.test", "CNAME", "notads.test ads.test.not").unwrap();
+        assert_eq!(
+            r["cname_sample"],
+            json!({"count":2,"matched":0,"decision":"no_match"})
+        );
+        for q in ["deny.test", "localhost", "x.home.arpa"] {
+            let r = predict_cnames(&policy, q, "A", "ads.test").unwrap();
+            assert_eq!(
+                r["cname_sample"],
+                json!({"count":1,"decision":"not_forwarded"})
+            );
+        }
+        let compiled = policy.compile().unwrap();
+        let mut plugins = Plugins::load(&compiled, &policy).unwrap();
+        let mut wrong = plugins.tags["remote_route"].clone();
+        wrong[2]["exec"] = json!("accept");
+        plugins.tags.insert("remote_route", &wrong);
+        assert!(dispatch(&plugins, "q.test", 1).is_none());
+        plugins.tags.remove("cname_targets");
+        assert!(dispatch(&plugins, "q.cn", 1).is_none());
+        p["filter"]["enabled"] = false.into();
+        let off: Policy = serde_json::from_value(p).unwrap();
+        assert_eq!(
+            predict_cnames(&off, "q.test", "A", "ads.test").unwrap()["cname_sample"],
+            json!({"count":1,"decision":"disabled"})
+        );
+    }
+
+    #[test]
+    fn cname_sample_and_suffix_limits_are_strict() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        let policy: Policy = serde_json::from_value(p.clone()).unwrap();
+        let sample = |text: &str| predict_cnames(&policy, "q.test", "A", text);
+        let exact = format!("{:4096}", "a.test ".repeat(16));
+        assert_eq!(sample(&exact).unwrap()["cname_sample"]["count"], 16);
+        assert_eq!(sample(&(exact + " ")), Err(INVALID_CNAME));
+        assert_eq!(sample(&"a.test ".repeat(17)), Err(INVALID_CNAME));
+        for bad in [
+            "",
+            " \t",
+            "invalid..name",
+            "host.test..",
+            "*.test",
+            "ads.test <img>",
+            "192.0.2.1",
+        ] {
+            assert_eq!(sample(bad), Err(INVALID_CNAME));
+        }
+        for bad in [
+            "",
+            "test",
+            "ad.test.",
+            "*.ad.test",
+            "ad.test\nnext.test",
+            "@@||ok.test^",
+            "192.0.2.1",
+        ] {
+            p["filter"] = json!({"enabled":false,"rules":[],"cname_domains":["valid.test",bad]});
+            let model: Policy = serde_json::from_value(p.clone()).unwrap();
+            assert_eq!(
+                model.compile().unwrap_err(),
+                "filter.cname_domains[1]: invalid CNAME suffix"
+            );
+        }
+        p["filter"] = json!({"enabled":true,"rules":[],"cname_domains":[]});
+        let model: Policy = serde_json::from_value(p).unwrap();
+        assert_eq!(model.compile().unwrap(), policy.compile().unwrap());
+    }
 
     #[test]
     fn answer_sample_mixed_lists_and_compiled_priority() {

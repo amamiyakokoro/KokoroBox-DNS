@@ -51,9 +51,11 @@ kokorobox-dns diagnose SESSION.json NAME
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns status SESSION.json NAME A|AAAA --answer-ips < IPS.txt
 kokorobox-dns status SESSION.json NAME QTYPE --outcomes < BATCHES.txt
+kokorobox-dns status SESSION.json NAME QTYPE --cname-targets < TARGETS.txt
 kokorobox-dns explain POLICY.json NAME QTYPE
 kokorobox-dns explain POLICY.json NAME A|AAAA --answer-ips < IPS.txt
 kokorobox-dns explain POLICY.json NAME QTYPE --outcomes < BATCHES.txt
+kokorobox-dns explain POLICY.json NAME QTYPE --cname-targets < TARGETS.txt
 kokorobox-dns route-check POLICY.json < CASES.txt
 kokorobox-dns import-set domain_set|ip_set|hosts [SHA256] < FILE
 kokorobox-dns source-add DIR ID TARGET [SHA256] < FILE
@@ -89,6 +91,7 @@ route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=dire
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
 Use ttl=1s..86400s|off|none for the effective forwarded response cap.
+--cname-targets tests 1..16 whitespace-separated CNAME targets in a hypothetical selected answer. No lookups or chain validation.
 --outcomes simulates a cache miss. One line per batch, one IP=..., NXDOMAIN, NODATA, SERVFAIL, REFUSED or TIMEOUT per member. No live results.
 --answer-ips tests a hypothetical first answer against IP rules (1..32 whitespace-separated IPs, no DNS). Cannot share stdin with --proxy on.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
@@ -122,6 +125,7 @@ route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|sock
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
 可用 ttl=1s..86400s|off|none 核對轉送回覆適用的上限。
+--cname-targets 以空白分隔的 1 至 16 個 CNAME 目標試算選定回覆。不查 DNS 或驗證別名鏈。
 --outcomes 假設快取未命中。每批一行，每個成員填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。僅供試算。
 --answer-ips 以 1 至 32 個空白分隔的 IP 試算首批回覆，不查 DNS。無法與 --proxy on 共用標準輸入。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
@@ -154,6 +158,7 @@ route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|sock
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
 可用 ttl=1s..86400s|off|none 核对转发响应适用的上限。
+--cname-targets 用空白分隔的 1 至 16 个 CNAME 目标试算选定响应。不查 DNS 或验证别名链。
 --outcomes 假设缓存未命中。每批一行，每个成员填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。仅供试算。
 --answer-ips 用 1 至 32 个空白分隔的 IP 试算首批响应，不查 DNS。无法与 --proxy on 共用标准输入。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。
@@ -243,6 +248,7 @@ fn write_config(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
 fn read_sample(flag: &str) -> Result<String, &'static str> {
     use std::io::Read;
     let (limit, error) = match flag {
+        "--cname-targets" => (explain::CNAME_LIMIT, explain::INVALID_CNAME),
         "--outcomes" => (explain::outcomes::LIMIT, explain::outcomes::INVALID),
         "--answer-ips" => (explain::ANSWER_LIMIT, explain::INVALID_ANSWER),
         _ => return Err("invalid sample flag"),
@@ -289,6 +295,11 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
                 && matches!(rest, [cmd, _, _, _, opt] if cmd == "explain" && opt == "--outcomes")
             {
                 return Err("--outcomes and --proxy on both require stdin".into());
+            }
+            if value == "on"
+                && matches!(rest, [cmd, _, _, _, opt] if cmd == "explain" && opt == "--cname-targets")
+            {
+                return Err("--cname-targets and --proxy on both require stdin".into());
             }
             (rest, Some(proxy::parse(value)?))
         }
@@ -407,6 +418,13 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             management::print(file, "metrics", serde_json::json!({}))?
         }
         [cmd, file] if cmd == "status" => management::print(file, "status", serde_json::json!({}))?,
+        [cmd, file, name, kind, flag] if cmd == "status" && flag == "--cname-targets" => {
+            management::print(
+                file,
+                "explain-active",
+                serde_json::json!({"name":name,"qtype":kind,"cname_targets":read_sample(flag)?}),
+            )?
+        }
         [cmd, file, name, kind, flag] if cmd == "status" && flag == "--outcomes" => {
             management::print(
                 file,
@@ -484,6 +502,13 @@ fn execute(args: &[String], lang: Language) -> Result<(), String> {
             if report["total"] != report["passed"] {
                 return Err("route expectations failed".into());
             }
+        }
+        [cmd, policy, name, kind, flag] if cmd == "explain" && flag == "--cname-targets" => {
+            let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;
+            println!(
+                "{}",
+                explain::predict_cnames(&policy, name, kind, &read_sample(flag)?)?
+            );
         }
         [cmd, policy, name, kind, flag] if cmd == "explain" && flag == "--outcomes" => {
             let policy = load_policy(policy, via).map_err(|_| "cannot load policy, run check")?;

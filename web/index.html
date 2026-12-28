@@ -240,6 +240,9 @@
       </div>
       <textarea autocomplete="off" id="rules" rows="12" wrap="off" spellcheck="false" placeholder="||ads.example^"></textarea>
       <div class="row"><p id="count"></p><button id="open_sources">匯入與更新</button></div>
+      <label for="cname_domains">封鎖的 CNAME 目標</label>
+      <p id="cname_hint">每行一個網域，含子網域。啟用過濾後，選定回覆中的任一 CNAME 目標命中就封鎖整份回覆。查詢例外不會略過此檢查。</p>
+      <textarea id="cname_domains" rows="3" aria-describedby="cname_hint" autocomplete="off" spellcheck="false" placeholder="tracker.example"></textarea>
       <details>
         <summary>規則格式</summary>
         <code>||ads.example^</code><p>封鎖網域和子網域</p>
@@ -547,6 +550,9 @@
       <label for="answer_ips">首批回覆 IP（選填）</label>
       <p id="answer_help">僅限 A 或 AAAA。輸入 1–32 個同類型 IP，以空白分隔。假設快取未命中且首批回覆成功，僅核對 IP 規則，不預測競速或實際出口。</p>
       <textarea id="answer_ips" aria-describedby="answer_help" rows="2" autocomplete="off" spellcheck="false" placeholder="192.0.2.1 192.0.2.128"></textarea>
+      <label for="cname_targets">假設回覆中的 CNAME 目標（選填）</label>
+      <p id="cname_help">以空白分隔 1–16 個目標。只試算最終選定的回答，不驗證別名鏈或發出查詢。與回覆 IP 或備援情境擇一。</p>
+      <textarea id="cname_targets" rows="2" aria-describedby="cname_help" autocomplete="off" spellcheck="false" placeholder="edge.example cdn.tracker.example"></textarea>
       <label for="outcomes">並行與備援情境（選填）</label>
       <p id="outcomes_help">與首批回覆 IP 擇一。每批一行，依成員順序填 IP=192.0.2.1、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT，以空白分隔。可省略後續批次。</p>
       <p id="outcomes_scope">IP= 僅限 A 或 AAAA，每個成員可填 1–32 個同類位址，以半形逗號分隔。TIMEOUT 指單一成員逾時。總計限 512 位元組。</p>

@@ -84,6 +84,7 @@ fn request(file: &str, action: &str, body: Value) -> Option<Value> {
                 "invalid DNS reply"
                     | "DNS listener unavailable or timed out"
                     | "invalid query name"
+                    | crate::explain::INVALID_CNAME
                     | crate::explain::INVALID_ANSWER
                     | crate::explain::outcomes::INVALID
                     | crate::explain::outcomes::CONFLICT

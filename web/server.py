@@ -25,7 +25,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 # Defaults for editable sections mirror the Rust policy.  Treat remote_path as
 # a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
 DEFAULTS = {
-    "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
+    "filter": {"enabled": False, "rules": [], "response": "nxdomain", "cname_domains": []},
     "records": {"hosts": [], "wildcard_hosts": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
     "resolution": {"suppress_upstream_aaaa": False, "cache_entries": 0, "cache_bypass_domains": [], "cache_log": None, "upstream_log": None, "response_ttl_max": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
@@ -160,6 +160,8 @@ def projection(policy, network=False):
     for key in ("ptr_from_hosts", "disable_hosts"):
         if not view["records"][key]:
             del view["records"][key]
+    if not view["filter"]["cname_domains"]:
+        del view["filter"]["cname_domains"]
     view["filter"]["rules"] = [line for line in view["filter"]["rules"] if line.strip()]
     return view
 
@@ -196,7 +198,7 @@ def policy_diff(base, draft, network=False):
                 compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         elif field in DEFAULTS:
             for key in DEFAULTS[field]:
-                missing = [] if key == "cache_bypass_domains" else None
+                missing = [] if key in ("cache_bypass_domains","cname_domains") else None
                 compare(f"{field}.{key}", before[field].get(key, missing), after[field].get(key, missing))
         else:
             missing = [] if field in ("ordered_rules", "upstream_groups") else None
@@ -290,12 +292,13 @@ class Editor:
             fields = {"revision", "settings"}
             if action == "/api/explain":
                 fields.update(("name", "qtype"))
-                for key in ("answer_ips","outcomes"):
+                samples = ("answer_ips", "outcomes", "cname_targets")
+                for key in samples:
                     if key in body:
                         fields.add(key)
                         if not isinstance(body[key], str):
                             raise ValueError("invalid request")
-                if "answer_ips" in body and "outcomes" in body:
+                if sum(key in body for key in samples) > 1:
                     raise ValueError("invalid request")
                 if not all(isinstance(body.get(k), str) and len(body[k]) <= 254 for k in ("name", "qtype")):
                     raise ValueError("invalid query")
@@ -311,6 +314,9 @@ class Editor:
             if not isinstance(settings, dict) or not set(settings) <= (FIELDS | {"client_tls"}):
                 raise ValueError("unsupported fields")
             candidate = {**self.policy, **settings}
+            previous = self.policy.get("filter") or {}
+            if isinstance(settings.get("filter"), dict) and "cname_domains" in previous:
+                candidate["filter"] = {"cname_domains": previous["cname_domains"], **settings["filter"]}
             if "client_tls" in settings:
                 ports = settings["client_tls"]
                 if (not self.policy.get("client_tls") or not isinstance(ports,dict)
@@ -400,8 +406,9 @@ class Editor:
                 return json.loads(self.render("route-check", policy.absolute(), language=language,
                                               content=body["cases"].encode()))
             if action == "/api/explain":
-                sample = body.get("outcomes",body.get("answer_ips"))
-                flags = ["--outcomes"] if "outcomes" in body else ["--answer-ips"] if sample is not None else []
+                field = next((k for k in ("answer_ips","outcomes","cname_targets") if k in body), None)
+                sample = body.get(field)
+                flags = ["--" + field.replace("_","-")] if field else []
                 return json.loads(self.render("explain", policy.absolute(), body["name"],
                                               body["qtype"], *flags, language=language,
                                               content=sample.encode() if sample is not None else None))

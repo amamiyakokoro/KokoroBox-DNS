@@ -690,6 +690,7 @@ function fill() {
   el("importStatus").textContent = "";
   resetTypedRule();
   el("rules").value = (f.rules || []).join("\n");
+  el("cname_domains").value = (f.cname_domains || []).join("\n");
   el("response").value = f.response || "nxdomain";
   groupList.replaceChildren();
   for (const group of v.upstream_groups || []) addGroup(group);
@@ -753,6 +754,8 @@ function settings() {
     remote_path: el("proxy").checked ? {[el("lanProxy").checked ? "lan_socks5" : "socks5"]: el("address").value.trim()} : "direct",
     query_log: el("querylog").checked
   };
+  const targets = names("cname_domains");
+  if (targets.length || data.settings.filter?.cname_domains) next.filter.cname_domains = targets;
   if (groupList.children.length || data.settings.upstream_groups) next.upstream_groups = readGroups();
   next.listen_port = port("listen_port");
   if (data.settings.client_tls) {
@@ -1889,6 +1892,27 @@ function describeSample(result, member = false, more = false) {
   if (result.route === "gray") lines.push(t("要求全部 IP 符合本地清單"));
   return lines.join("\n");
 }
+function validCnameFilter(check) {
+  return Number.isInteger(check?.suffixes) && check.suffixes > 0 && [0,3,5].includes(check.block_rcode);
+}
+function describeCnames(result) {
+  const sample = result.cname_sample, check = result.lookup?.cname_filter;
+  const unknown = t("情境資料缺漏或矛盾，無法判定。");
+  if (!Number.isInteger(sample?.count) || sample.count < 1 || sample.count > 16) return unknown;
+  if (!result.lookup) {
+    return sample.decision === "not_forwarded" && sample.matched === undefined &&
+      ["blocked","loopback","static","static_ptr","refused","nxdomain","empty"].includes(result.route)
+      ? t("未轉送，樣本不適用") : unknown;
+  }
+  if (!["gray","local","remote","fallback","group"].includes(result.route)) return unknown;
+  if (sample.decision === "disabled" && check === undefined && sample.matched === undefined)
+    return t("CNAME 目標檢查未啟用");
+  if (!validCnameFilter(check) || !Number.isInteger(sample.matched)) return unknown;
+  if (sample.decision === "no_match" && sample.matched === 0) return t("假設目標均未命中，實際回答未知");
+  if (sample.decision !== "block" || sample.matched < 1 || sample.matched > sample.count) return unknown;
+  return t("假設回覆有 {0} 個目標命中，將封鎖整份回覆", sample.matched) + " · " +
+    ({0:"NODATA",3:"NXDOMAIN",5:"REFUSED"})[check.block_rcode];
+}
 function describeRoute(result) {
   const routes = {empty:"空答案", gray:"灰名單", local:"本地上游", remote:"境外上游", fallback:"計時回退",
     blocked:"已封鎖", loopback:"本機回環", static:"固定解析", static_ptr:"反向解析",
@@ -1982,6 +2006,8 @@ function describeRoute(result) {
       lines.push(fb.threshold_ms + " ms · " + t(fb.primary_match === "all_local_ips" ? "要求全部 IP 符合本地清單" : "任一 IP 命中即可"));
     }
     if (lookup.deny_ip_check) lines.push(t("檢查拒絕 IP"));
+    if (lookup.cname_filter !== undefined) lines.push(validCnameFilter(lookup.cname_filter)
+      ? t("選定回答後檢查 CNAME 目標，含快取命中") : t("情境資料缺漏或矛盾，無法判定。"));
   }
   return lines.join("\n");
 }
@@ -1993,7 +2019,7 @@ el("explain_active").onclick = () => explain(true);
 // alone. Check raw values too, including edits that did not fire input.
 function routeGuard(active, batch, output) {
   const session = generation, revision = data.revision;
-  const query = () => batch ? [el("route_cases").value] : [el("test_name").value, el("test_qtype").value, el("answer_ips").value, el("outcomes").value];
+  const query = () => batch ? [el("route_cases").value] : [el("test_name").value, el("test_qtype").value, el("answer_ips").value, el("outcomes").value, el("cname_targets").value];
   const fields = () => active ? query() : query().concat(draftValues());
   const original = fields();
   return node => {
@@ -2042,6 +2068,10 @@ async function explain(active, batch = false) {
     const action = batch ? "route-check" : "explain";
     const query = batch ? {cases:el("route_cases").value} : {name:el("test_name").value.trim(), qtype:el("test_qtype").value};
     if (!batch && el("answer_ips").value) query.answer_ips = el("answer_ips").value;
+    if (!batch && el("cname_targets").value) {
+      if (query.answer_ips || el("outcomes").value) throw Error(t("每次只能提供一種回覆樣本"));
+      query.cname_targets = el("cname_targets").value;
+    }
     if (!batch && el("outcomes").value) {
       if (query.answer_ips) throw Error(t("回覆 IP 與故障情境只能填一項。"));
       query.outcomes = el("outcomes").value;
@@ -2060,7 +2090,8 @@ async function explain(active, batch = false) {
           (r.expected_ttl && r.expected_ttl !== r.ttl ? " · " + t("回覆 TTL 上限預期 {0}，設定為 {1}",r.expected_ttl,r.ttl) : "") +
           (r.expected_ddns && r.expected_ddns !== r.ddns ? " · " + t("DDNS 預期 {0}，設定為 {1}",r.expected_ddns,r.ddns) : ""))].join("\n");
     } else {
-      const sample = query.outcomes ? "\n" + describeOutcomes(result) :
+      const sample = query.cname_targets ? "\n" + describeCnames(result) :
+        query.outcomes ? "\n" + describeOutcomes(result) :
         query.answer_ips ? "\n" + describeSample(result) : "";
       output.textContent = title + "\n" + describeRoute(result) + sample;
     }
@@ -2091,7 +2122,7 @@ el("workspace").oninput = e => {
   if (e.target.id !== "set_file" && pendingSet) discardSet();
   if (lastSet && e.target.id === lastSet.field) forgetSet();
   el("test_result").textContent = "";
-  if (["test_name", "test_qtype", "answer_ips", "outcomes"].includes(e.target.id)) {
+  if (["test_name", "test_qtype", "answer_ips", "outcomes", "cname_targets"].includes(e.target.id)) {
     el("active_result").textContent = "";
     return;
   }
@@ -2107,7 +2138,7 @@ const labels = {
   listen_port:"回環 DNS 埠", transport:"傳輸協定", server_name:"TLS 伺服器名稱", dial_ip:"固定 IP", port:"上游埠",
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
-  enabled:"過濾開關", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
+  enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
   ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
@@ -2219,8 +2250,9 @@ function showDiff(result, base) {
   const typed = prefix => Object.entries(result.counts).reduce((sum,[key,n]) =>
     key.startsWith(prefix + "_") ? sum + n : sum, 0);
   const blocks = typed("deny"), exceptions = typed("allow");
+  const cname = result.counts.cname_targets ? " " + t("CNAME 目標後綴 {0} 個。", result.counts.cname_targets) : "";
   const extra = blocks || exceptions ? " " + t("另按類型計算，封鎖 {0}，例外 {1}。", blocks, exceptions) : "";
-  note(status + t("封鎖 {0}，例外 {1}。與「{2}」相比{3}。", result.counts.deny || 0, result.counts.allow || 0, base, detail) + extra);
+  note(status + t("封鎖 {0}，例外 {1}。與「{2}」相比{3}。", result.counts.deny || 0, result.counts.allow || 0, base, detail) + extra + cname);
   el("hashes").textContent = t("可編輯欄位 SHA-256") + "　" + before.slice(0,12) + " → " + after.slice(0,12);
   el("before").textContent = base + "　" + before;
   el("after").textContent = (result.folder ? t("已儲存草稿") : t("預覽草稿")) + "　" + after;

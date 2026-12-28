@@ -848,6 +848,63 @@ def check_typed_rules(tab, lang):
     print("PASS keyboard dnstype builder, scoped counts, NODATA, exception and stale preview",lang)
 
 
+def check_cname_targets(tab, lang, managed):
+    def enter(key, value):
+        tab.fill(key, value)
+        tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
+
+    def explain():
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        return tab.text("test_result")
+
+    label, blocked, miss, disabled, conflict = {
+        "en": ("Blocked CNAME targets","would be blocked","Actual answer unknown","checks are off","only one"),
+        "zh-Hans": ("拦截的 CNAME 目标","拦截整份响应","实际响应未知","检查未启用","只能提供一种"),
+        "zh-Hant": ("封鎖的 CNAME 目標","封鎖整份回覆","實際回答未知","檢查未啟用","只能提供一種"),
+    }[lang]
+    assert tab.js("el('cname_domains').labels[0].textContent") == label
+    assert tab.js("""el('cname_domains').getAttribute('aria-describedby')==='cname_hint'
+        && el('cname_targets').getAttribute('aria-describedby')==='cname_help'
+        && el('cname_targets').labels.length===1""")
+    enter("cname_domains","track.test\nTRACK.test")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert label in tab.text("notice") and "track.test" not in tab.text("notice")
+    tab.click("[data-view=routing]")
+    tab.click("#show_route_test")
+    tab.js("el('cname_targets').focus()")
+    assert tab.js("document.activeElement===el('cname_targets')")
+    enter("test_name","front.test")
+    enter("test_qtype","A")
+    enter("cname_targets","safe.test\nimg.track.test.")
+    text = explain()
+    assert blocked in text and "NXDOMAIN" in text and ".test" not in text, text
+    if managed:
+        tab.click("#explain_active")
+        tab.wait("!el('workspace').inert")
+        assert disabled in tab.text("active_result")
+    enter("cname_targets","nottrack.test")
+    assert not tab.text("test_result") and not tab.text("active_result")
+    assert miss in explain()
+    enter("outcomes","NODATA")
+    assert conflict in explain()
+    enter("outcomes","")
+    enter("cname_targets","<img>")
+    assert "4096" in explain() and tab.js("!el('test_result').querySelector('img')")
+    assert tab.js("""[null,{}, {count:1,matched:0,decision:'block'}, {count:1,matched:1,decision:'no_match'},
+          {count:1,decision:'disabled'}, {count:1,matched:2,decision:'block'}].every(cname_sample =>
+          describeCnames({route:'remote',lookup:{cname_filter:{suffixes:1,block_rcode:3}},cname_sample})
+          === t('情境資料缺漏或矛盾，無法判定。'))""")
+    enter("cname_targets","track.test")
+    assert blocked in explain()
+    enter("cname_domains","")
+    assert not tab.text("test_result") and disabled in explain()
+    enter("cname_targets","")
+    tab.click("[data-view=filters]")
+    print("PASS CNAME filter, target samples, unknowns, keyboard focus and invalidation",lang)
+
+
 def check_languages(tab, editor, tmp):
     # Switch only on the lock screen. Never persist a token or language.
     digest = None
@@ -904,6 +961,7 @@ def check_languages(tab, editor, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert rule_error in tab.text("notice") and "private" not in tab.text("notice")
         check_typed_rules(tab, lang)
+        check_cname_targets(tab, lang, hasattr(editor,"pid"))
         tab.fill("rules", "! 本機管理\n||ads.example^")
         tab.click("#preview")
         tab.wait("!document.getElementById('comparison').hidden")
@@ -1554,6 +1612,8 @@ def check_lock(tab, server, origin, peer):
     tab.fill("hosts", "unsaved.home.arpa 192.0.2.7")
     tab.fill("response", "refused")
     tab.fill("typed_domain","unsaved.test")
+    tab.fill("cname_domains","unsaved.test")
+    tab.fill("cname_targets","unsaved.test")
     assert tab.js("!!token && !!data && recent.length > 0 && !!document.getElementById('after').textContent")
     fields = """(() => {
         const get = id => document.getElementById(id);

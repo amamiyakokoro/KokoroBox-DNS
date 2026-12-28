@@ -2,6 +2,16 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["封鎖的 CNAME 目標",["Blocked CNAME targets","拦截的 CNAME 目标"]],
+  ["每行一個網域，含子網域。啟用過濾後，選定回覆中的任一 CNAME 目標命中就封鎖整份回覆。查詢例外不會略過此檢查。",["One domain per line, including subdomains. With filtering on, any matching CNAME target blocks the selected answer. Query exceptions do not bypass this check.","每行一个域名，含子域名。启用过滤后，选定响应中的任一 CNAME 目标命中就拦截整份响应。查询例外不会跳过此检查。"]],
+  ["假設回覆中的 CNAME 目標（選填）",["CNAME targets in a hypothetical answer (optional)","假设响应中的 CNAME 目标（选填）"]],
+  ["以空白分隔 1–16 個目標。只試算最終選定的回答，不驗證別名鏈或發出查詢。與回覆 IP 或備援情境擇一。",["Separate 1–16 targets with spaces. Tests the selected answer only. No DNS requests or chain validation. Leave IP and backup samples blank.","以空白分隔 1–16 个目标。只试算最终选定的回答，不验证别名链或发出查询。与响应 IP 或备用情境任选一项。"]],
+  ["每次只能提供一種回覆樣本",["Choose only one answer sample","每次只能提供一种响应样本"]],
+  ["CNAME 目標檢查未啟用",["CNAME target checks are off","CNAME 目标检查未启用"]],
+  ["假設回覆有 {0} 個目標命中，將封鎖整份回覆",["Matching targets in sample: {0}. The entire answer would be blocked.","假设响应有 {0} 个目标命中，将拦截整份响应"]],
+  ["假設目標均未命中，實際回答未知",["No sample target matched. Actual answer unknown.","假设目标均未命中，实际响应未知"]],
+  ["選定回答後檢查 CNAME 目標，含快取命中",["Check CNAME targets after answer selection, including cache hits","选定回答后检查 CNAME 目标，含缓存命中"]],
+  ["CNAME 目標後綴 {0} 個。",["CNAME target suffixes {0}.","CNAME 目标后缀 {0} 个。"]],
   ["NODATA · 空回答",["NODATA · Empty answer","NODATA · 空回答"]],
   ["依記錄類型新增規則",["Add rule by record type","按记录类型添加规则"]],
   ["網域（含子網域）",["Domain and subdomains","域名（含子域名）"]],

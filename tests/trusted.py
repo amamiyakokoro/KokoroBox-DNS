@@ -409,6 +409,54 @@ def hosts_switch_check(core, trusted, root, contexts):
     print("PASS IP-first dual-stack import, Hosts switch, manual and derived PTR, private refusal, UDP/TCP via SOCKS5")
 
 
+def cname_check(core, trusted, root, contexts):
+    """Observe the selected answer, not just the original QTYPE or the first alias."""
+    for enabled, mode, code in [(False,"refused",None),(True,"refused",5),
+                                (True,"nodata",0),(True,"nxdomain",3)]:
+        with tempfile.TemporaryDirectory(dir=root) as tmp, \
+                Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+                Upstream(contexts[1], "dot", "198.51.100.29") as remote, \
+                Relay(remote.addr) as relay:
+            opts = dict(cache_entries=32, cache_log=True, response_ttl_max=12,
+                        local_ips=["192.0.2.0/24"], fallback_always_standby=False,
+                        fallback_threshold_ms=2500, ddns_domains=["dyn.test"], ddns_ttl=3)
+            nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
+                     for s,n in [(local,"local.test"),(remote,"resolver.test")]]
+            group = dict(name="pair",path="direct",upstreams=nodes,threshold_ms=2500,
+                         retry_rcodes=["NXDOMAIN","REFUSED"])
+            rules = ["gray full:gray.test","fallback full:fallback.test","group:pair full:group.test"]
+            filtering = dict(enabled=enabled, rules=[], response=mode, cname_domains=["AdS.test"])
+            with start(Path(tmp), core, trusted, local, remote, relay, True, "resolver.test",
+                       opts, filtering=filtering, ordered=rules, groups=[group]) as port:
+                for name, kind, server, chain in [
+                    ("middle.remote.example",1,remote,["ok.test","Edge.ADS.test","safe.test"]),
+                    ("last.remote.example",28,remote,["ok.test","ads.test"]),
+                    ("gray.test",1,local,["ads.test"]),
+                    ("fallback.test",1,local,["sub.ads.test"]),
+                    ("group.test",1,local,["ads.test"]),
+                    ("dyn.test",1,local,["ads.test"]),
+                    ("clean.test",1,local,["notads.test","ads.test.safe.test"]),
+                    ("ads.test",1,local,[])]:  # the owner is not a CNAME target
+                    ip = server.ip if kind==1 else "2001:db8::7"
+                    server.records[name,kind] = (0,60,[ip],chain)
+                    block = enabled and name not in ("clean.test","ads.test")
+                    for tcp in (False, True):
+                        rows = answers(port,tcp,name,kind,code if block else 0)
+                        if block:
+                            assert not rows, (name,mode,rows)
+                        else:
+                            assert [r[0] for r in rows] == [5] * len(chain) + [kind], (name,rows)
+                            assert rows[-1][2] == ip_address(ip).packed and rows[-1][1] <= 12
+                    assert server.questions.count((name,kind)) == (2 if name=="dyn.test" else 1)
+                assert len(local.questions)==7 and len(remote.questions)==2, (local.questions,remote.questions)
+                session = Path(tmp) / "policy.web" / "session.json"
+                metrics = json.loads(subprocess.check_output([CLI, "metrics", session]))
+                assert metrics["cache"]["hit"] == 7 and metrics["cache"]["bypass"] == 2, metrics
+                assert metrics["blocked"] == (12 if enabled else 0), metrics
+            check_connections(local, remote, relay, True)
+    print("PASS CNAME targets: mixed chains, gray, fallback, group, DDNS, cached UDP/TCP and SOCKS5",flush=True)
+
+
 def typed_filter_check(core, trusted, root, contexts):
     rules = ["||remote.example^$dnstype=AAAA|HTTPS|SVCB", "@@||ok.remote.example^$dnstype=AAAA",
              "@@||pass.remote.example^", "||all.test^", "@@||ok.all.test^$dnstype=A",
@@ -986,6 +1034,7 @@ def run(core, openssl, root, expiry):
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
     lan_down_check(core, trusted, root, (local, remote))
     hosts_switch_check(core, trusted, root, (local, remote))
+    cname_check(core, trusted, root, (local, remote))
     typed_filter_check(core, trusted, root, (local, remote))
     aaaa_policy_check(core, trusted, root, (local, remote))
     wildcard_hosts_check(core, trusted, root, (local, remote))

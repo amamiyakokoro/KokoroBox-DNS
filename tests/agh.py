@@ -219,7 +219,7 @@ def typed_filter_checks(root, core, agh, openssl):
     trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
     name = "typed.remote.example"
     allowed = "ok." + name
-    filtering = dict(enabled=True, response="nodata", rules=[
+    filtering = dict(enabled=True, response="nodata", cname_domains=["tracker.test"], rules=[
         "||typed.remote.example^$dnstype=AAAA|HTTPS", "@@||ok.typed.remote.example^$dnstype=AAAA",
         "||ads.remote.example^", "@@||ads.remote.example^$dnstype=A"])
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
@@ -237,13 +237,16 @@ def typed_filter_checks(root, core, agh, openssl):
         assert answers(port, True, name)[0][2] == ip_address(remote.ip).packed
         assert sent == udp_sent(), "expected a cached A at AGH"
         assert answers(port, True, allowed, 28)[0][2] == ip_address("2001:db8::7").packed
-        assert remote.questions == [(name, 1), (allowed, 28)]
+        alias = "alias.remote.example"
+        remote.records[alias,1] = (0,30,[remote.ip],["hop.test","sub.tracker.test","end.test"])
+        assert not answers(port,True,alias)
+        assert remote.questions == [(name, 1), (allowed, 28), (alias,1)]
         assert answers(port, False, "control.local.example")[0][2] == ip_address(local.ip).packed
         session = root / "policy.web" / "session.json"
         metrics = json.loads(subprocess.check_output([CLI, "metrics", session]))
-        assert metrics["blocked"] == 2 and metrics["failed"] == 0, metrics
+        assert metrics["blocked"] == 3 and metrics["failed"] == 0, metrics
     check_connections(local, remote, relay, True)
-    print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, frontend priority and block metrics", flush=True)
+    print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, CNAME target, frontend priority and block metrics", flush=True)
 
 
 def bypass_checks(root, core, agh, openssl):
