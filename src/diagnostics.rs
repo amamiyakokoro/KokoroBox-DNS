@@ -244,6 +244,14 @@ impl Language {
                 "DoH 和 DoT 不可共用 TCP 端口",
             ),
             "invalid or conflicting port" => ("連接埠無效或衝突", "端口无效或冲突"),
+            "group cache_entries must be 0 or a multiple of 64 up to 1000000" => (
+                "群組快取筆數須為 0 或 64 的倍數，最多 1000000",
+                "组缓存条数须为 0 或 64 的倍数，最多 1000000",
+            ),
+            "--cache-dir requires cache_entries > 0 on at least one route" => (
+                "--cache-dir 需要至少一條路徑的 cache_entries 大於 0",
+                "--cache-dir 需要至少一条路径的 cache_entries 大于 0",
+            ),
             "cache_entries exceeds 1000000 per route" => (
                 "每條路徑的 cache_entries 不得超過 1000000",
                 "每条路径的 cache_entries 不得超过 1000000",

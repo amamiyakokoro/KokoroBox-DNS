@@ -446,6 +446,20 @@ pub(crate) fn group_name(name: &str) -> bool {
 }
 
 impl Policy {
+    pub fn has_cache_bypass_list(&self) -> bool {
+        !self.resolution.cache_bypass_domains.is_empty()
+    }
+
+    pub fn route_cache(&self, route: &str) -> Option<(u32, bool)> {
+        if let Some(name) = route.strip_prefix("group_") {
+            let group = self.upstream_groups.iter().find(|g| g.name == name)?;
+            if let Some(size) = group.cache_entries {
+                return Some((size, true));
+            }
+        }
+        Some((self.resolution.cache_entries, false))
+    }
+
     pub fn restricted_groups(&self) -> impl Iterator<Item = &str> {
         self.upstream_groups
             .iter()
@@ -565,11 +579,21 @@ impl Policy {
         let gray =
             self.default == "gray" || targeted("gray ") || !self.resolution.gray_domains.is_empty();
         let fallback = self.default == "fallback" || targeted("fallback ");
+        let base_cache = self.resolution.cache_entries;
+        let group_cache = self
+            .upstream_groups
+            .iter()
+            .any(|g| g.cache_entries.is_some_and(|n| n > 0));
         self.resolution
-            .prepare(&mut plugins, gray, fallback, self.query_log)?;
+            .prepare(&mut plugins, gray, fallback, self.query_log, group_cache)?;
         if fallback {
-            self.resolution
-                .route("fallback", &mut plugins, self.checks_cname(), None);
+            self.resolution.route(
+                "fallback",
+                &mut plugins,
+                self.checks_cname(),
+                None,
+                base_cache,
+            );
         }
         let mut simple = Vec::new();
         for (name, domains) in [
@@ -582,7 +606,7 @@ impl Policy {
             }
             let chain = format!("{name}_route");
             self.resolution
-                .route(name, &mut plugins, self.checks_cname(), None);
+                .route(name, &mut plugins, self.checks_cname(), None, base_cache);
             if !domains.is_empty() {
                 let set = format!("{name}_domains");
                 plugins
@@ -607,6 +631,7 @@ impl Policy {
                 &mut plugins,
                 self.checks_cname(),
                 guard,
+                group.cache_entries.unwrap_or(base_cache),
             );
         }
         ordered(&self.ordered_rules, &names, &mut plugins, &mut rules)?;

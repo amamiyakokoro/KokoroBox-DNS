@@ -13,7 +13,7 @@ pub struct Resolution {
     suppress_upstream_aaaa: bool,
     suppress_aaaa_domains: Vec<String>,
     aaaa_exceptions: Vec<String>,
-    cache_entries: u32,
+    pub cache_entries: u32,
     cache_log: bool,
     pub upstream_log: bool,
     fallback_threshold_ms: Option<u16>,
@@ -22,7 +22,7 @@ pub struct Resolution {
     pub response_ttl_max: Option<u32>,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
-    cache_bypass_domains: Vec<String>,
+    pub cache_bypass_domains: Vec<String>,
     deny_ips: Vec<String>,
     pub gray_domains: Vec<String>,
     local_ips: Vec<String>,
@@ -112,6 +112,7 @@ impl Resolution {
         gray: bool,
         fallback: bool,
         query_log: bool,
+        group_cache: bool,
     ) -> Result<(), String> {
         if self
             .fallback_threshold_ms
@@ -122,7 +123,8 @@ impl Resolution {
         if self.upstream_log && !query_log {
             return Err("upstream_log requires query_log".into());
         }
-        if self.cache_log && (!query_log || self.cache_entries == 0) {
+        let any_cache = group_cache || self.cache_entries > 0;
+        if self.cache_log && (!query_log || !any_cache) {
             return Err("cache_log requires query_log and cache_entries > 0".into());
         }
         if self.cache_entries > 1_000_000 {
@@ -150,7 +152,7 @@ impl Resolution {
         {
             return Err("cache_bypass_domains requires valid domain suffixes".into());
         }
-        if self.cache_entries > 0 && !self.cache_bypass_domains.is_empty() {
+        if any_cache && !self.cache_bypass_domains.is_empty() {
             plugins.push(json!({"tag":"uncached_names","type":"domain_set",
                 "args":{"exps":suffixes(&self.cache_bypass_domains)}}));
         }
@@ -225,12 +227,13 @@ impl Resolution {
         plugins: &mut Vec<Value>,
         check_cname: bool,
         group_guard: Option<Value>,
+        cache_entries: u32,
     ) {
         let mut steps = Vec::new();
-        if self.cache_entries > 0 {
+        if cache_entries > 0 {
             let cache = format!("{name}_cache");
             plugins.push(json!({"tag":cache,"type":"cache",
-                "args":{"size":self.cache_entries,"lazy_cache_ttl":0}}));
+                "args":{"size":cache_entries,"lazy_cache_ttl":0}}));
             let mut call = json!({"exec":format!("${cache}")});
             let bypass = bypass_matcher(
                 self.ddns_ttl.is_some(),

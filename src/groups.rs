@@ -16,19 +16,23 @@ pub(super) struct Group {
     path: Path,
     concurrent: Option<usize>,
     threshold_ms: Option<u16>,
-    #[serde(default, deserialize_with = "explicit_list")]
+    #[serde(default, deserialize_with = "explicit")]
+    pub(super) cache_entries: Option<u32>,
+    #[serde(default, deserialize_with = "explicit")]
     retry_rcodes: Option<Vec<String>>,
     #[serde(default)]
     retry_empty_address: bool,
-    #[serde(default, deserialize_with = "explicit_list")]
+    #[serde(default, deserialize_with = "explicit")]
     pub(super) answer_allow_ips: Option<Vec<String>>,
     pub upstreams: Vec<Upstream>,
 }
 
 // Omission preserves v0.4.0. An explicit empty list disables RCODE retries.
 // Reject null rather than silently restoring defaults.
-fn explicit_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    Vec::<String>::deserialize(d).map(Some)
+fn explicit<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 pub(super) fn target(action: &str, names: &HashSet<&str>) -> Option<String> {
@@ -62,6 +66,14 @@ impl Group {
             || !(1..=5000).contains(&threshold)
         {
             return Err("invalid group size, concurrency or threshold".into());
+        }
+        // v5.3.4 divides size across 64 shards. A zero per-shard limit
+        // disables eviction, so never send sizes 1..63 for new overrides.
+        if self
+            .cache_entries
+            .is_some_and(|n| n > 1_000_000 || n % 64 != 0)
+        {
+            return Err("group cache_entries must be 0 or a multiple of 64 up to 1000000".into());
         }
         if self.retry_empty_address && self.upstreams.len() <= width {
             return Err("retry_empty_address requires a backup batch".into());

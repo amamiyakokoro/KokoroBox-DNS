@@ -38,6 +38,10 @@ fn valid_cap(value: &str, max: u32) -> bool {
 // DDNS cap applies. Missing evidence and contradictory flags are errors.
 fn cache_settings(lookup: &Value) -> Option<(&'static str, String, String)> {
     let enabled = lookup["cache_enabled"].as_bool()?;
+    let size = lookup["cache_entries"].as_u64()?;
+    if size > 1_000_000 || enabled != (size > 0) {
+        return None;
+    }
     let eligible = lookup["cache_eligible"].as_bool()?;
     let ddns = lookup["ddns_enabled"].as_bool()?;
     let ttl = lookup.get("ddns_ttl")?;
@@ -223,6 +227,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut via = None;
         let mut transport = None;
         let mut cache = None;
+        let mut entries = None;
         let mut ddns = None;
         let mut ttl = None;
         for field in fields {
@@ -237,6 +242,14 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if cache.is_none() =>
                 {
                     cache = Some(v)
+                }
+                Some(("entries", v))
+                    if entries.is_none()
+                        && (v == "none"
+                            || v.parse::<u32>()
+                                .is_ok_and(|n| n <= 1_000_000 && n.to_string() == v)) =>
+                {
+                    entries = Some(v)
                 }
                 Some(("ddns", v)) if ddns.is_none() && (v == "unmatched" || valid_cap(v, 3600)) => {
                     ddns = Some(v)
@@ -266,9 +279,15 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         } else {
             cache_settings(&result["lookup"]).ok_or("unsupported compiled policy")?
         };
+        let size = if path.via == "none" {
+            "none".to_owned()
+        } else {
+            result["lookup"]["cache_entries"].to_string()
+        };
         if actual != expected
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
+            || entries.is_some_and(|v| v != size)
             || cache.is_some_and(|v| v != cache_mode)
             || ddns.is_some_and(|v| v != ddns_cap)
             || ttl.is_some_and(|v| v != effective_cap)
@@ -282,6 +301,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = transport {
                 failure["expected_transport"] = json!(v);
                 failure["transport"] = json!(path.transport);
+            }
+            if let Some(v) = entries {
+                failure["expected_entries"] = json!(v);
+                failure["entries"] = json!(size);
             }
             if let Some(v) = cache {
                 failure["expected_cache"] = json!(v);
@@ -344,8 +367,7 @@ mod tests {
 
     #[test]
     fn missing_or_inconsistent_cache_evidence_is_not_off() {
-        let valid =
-            json!({"cache_enabled":true,"cache_eligible":false,"ddns_enabled":true,"ddns_ttl":20});
+        let valid = json!({"cache_enabled":true,"cache_entries":128,"cache_eligible":false,"ddns_enabled":true,"ddns_ttl":20});
         assert_eq!(
             cache_settings(&valid),
             Some(("bypass", "20s".into(), "20s".into()))
@@ -360,6 +382,7 @@ mod tests {
         }
         for key in [
             "cache_enabled",
+            "cache_entries",
             "cache_eligible",
             "ddns_enabled",
             "ddns_ttl",
@@ -367,6 +390,17 @@ mod tests {
             let mut missing = valid.clone();
             missing.as_object_mut().unwrap().remove(key);
             assert!(cache_settings(&missing).is_none());
+        }
+        for bad in [
+            json!(null),
+            json!(0),
+            json!("64"),
+            json!(-1),
+            json!(1_000_001),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["cache_entries"] = bad;
+            assert!(cache_settings(&invalid).is_none());
         }
         for ttl in [
             json!(null),
@@ -411,7 +445,7 @@ mod tests {
         ] {
             assert!(check(&policy, &format!("other.test A remote ttl={v}")).is_err());
         }
-        let mut evidence = json!({"cache_enabled":true,"cache_eligible":false,"ddns_enabled":true,"ddns_ttl":20,"response_ttl_max":10});
+        let mut evidence = json!({"cache_enabled":true,"cache_entries":128,"cache_eligible":false,"ddns_enabled":true,"ddns_ttl":20,"response_ttl_max":10});
         assert!(cache_settings(&evidence).is_none());
         evidence["effective_ttl_max"] = json!(20);
         assert!(cache_settings(&evidence).is_none());
@@ -449,6 +483,58 @@ mod tests {
             let policy = serde_json::from_value(input.clone()).unwrap();
             assert!(check(&policy, "dyn.example A remote ddns=off").is_err());
         }
+    }
+
+    #[test]
+    fn group_cache_batch_checks_zero_none_and_inherited_sizes() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        p["resolution"]["cache_bypass_domains"] = json!(["fresh.test"]);
+        p["ordered_rules"] = json!([
+            "group:off qtype:A domain:fresh.test",
+            "group:media domain:fresh.test",
+            "group:off full:x.dyn.example",
+            "group:media domain:dyn.example",
+            "group:media domain:media.test"
+        ]);
+        p["upstream_groups"] = json!([
+            {"name":"media","path":"remote","cache_entries":128,"upstreams":[p["remote"]]},
+            {"name":"off","path":"direct","cache_entries":0,"upstreams":[p["local"]]}]);
+        let cases = "a.fresh.test A group:off 1 cache=off entries=0
+            a.fresh.test AAAA group:media 2 cache=bypass entries=128
+            x.dyn.example A group:off 3 cache=off entries=0 ddns=20s ttl=20s
+            y.dyn.example A group:media 4 cache=bypass entries=128 ttl=20s
+            media.test A group:media 5 cache=eligible entries=128
+            nas.home.arpa A static entries=none";
+        let change = "a.fresh.test A group:off entries=0 => group:off entries=64";
+        let policy = serde_json::from_value(p.clone()).unwrap();
+        assert_eq!(check(&policy, cases).unwrap()["passed"], 6);
+        assert_eq!(
+            check(&policy, "other.test A remote entries=1024").unwrap()["passed"],
+            1
+        );
+        assert_eq!(
+            evaluate(&policy, change, Version::Rollback).unwrap()["passed"],
+            1
+        );
+        for bad in [
+            "nas.home.arpa A static entries=0",
+            "a.fresh.test A group:off entries=none",
+        ] {
+            assert_eq!(check(&policy, bad).unwrap()["passed"], 0);
+        }
+        p["resolution"]["cache_entries"] = json!(0);
+        let policy = serde_json::from_value(p.clone()).unwrap();
+        assert_eq!(check(&policy, cases).unwrap()["passed"], 6);
+        assert_eq!(
+            check(&policy, "other.test A remote entries=0 cache=off").unwrap()["passed"],
+            1
+        );
+        p["upstream_groups"][1]["cache_entries"] = json!(64);
+        let candidate = serde_json::from_value(p).unwrap();
+        assert_eq!(
+            evaluate(&candidate, change, Version::Candidate).unwrap()["passed"],
+            1
+        );
     }
 
     #[test]

@@ -1963,6 +1963,79 @@ fn bypass_without_ddns_preserves_ttl_and_rejects_invalid_suffixes() {
 }
 
 #[test]
+fn group_cache_size_inherits_overrides_and_validates_shard_boundaries() {
+    let mut p = policy();
+    p["resolution"] =
+        json!({"cache_entries":63, "cache_bypass_domains":["fresh.test"], "cache_log":true});
+    p["query_log"] = json!(true);
+    p["default"] = json!("group:media");
+    p["upstream_groups"] =
+        json!([{"name":"media","path":"remote","upstreams":[p["local"],p["remote"]]}]);
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let inherited = crate::explain::predict(&model, "other.test", "A").unwrap();
+    assert_eq!(
+        inherited["lookup"]["cache_size_warning"],
+        "below_shard_count"
+    );
+    assert_eq!(inherited["lookup"]["cache_entries"], 63);
+    assert_eq!(inherited["lookup"]["cache_source"], "resolution");
+    for value in [
+        json!(null),
+        json!(true),
+        json!(-1),
+        json!(1),
+        json!(63),
+        json!(65),
+        json!(1_000_064),
+        json!("64"),
+        json!(64.0),
+    ] {
+        p["upstream_groups"][0]["cache_entries"] = value;
+        assert!(compile(p.clone()).is_err());
+    }
+    for n in [0, 64, 128, 1_000_000] {
+        p["upstream_groups"][0]["cache_entries"] = json!(n);
+        let cfg = compile(p.clone()).unwrap();
+        assert_eq!(plugin(&cfg, "local_cache")["args"]["size"], 63);
+        let model = serde_json::from_value(p.clone()).unwrap();
+        let plan = crate::explain::predict(&model, "x.fresh.test", "AAAA").unwrap();
+        let info = &plan["lookup"];
+        assert_eq!(info["cache_entries"], n);
+        assert_eq!(info["cache_source"], "group");
+        assert_eq!(info["cache_enabled"], n > 0);
+        assert_eq!(info["cache_eligible"], false);
+        assert!(info.get("cache_size_warning").is_none());
+        if n == 0 {
+            assert!(!cfg.to_string().contains("group_media_cache"));
+            assert!(info.get("cache_bypass_match").is_none() && info.get("cache_log").is_none());
+        } else {
+            assert_eq!(
+                plugin(&cfg, "group_media_cache")["args"],
+                json!({"size":n,"lazy_cache_ttl":0})
+            );
+            assert_eq!(info["cache_bypass_match"], true);
+            assert_eq!(info["cache_log"], "bypass");
+        }
+    }
+    p["resolution"]["cache_entries"] = json!(0);
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(
+        cfg["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["type"] == "cache")
+            .count(),
+        1
+    );
+    p["query_log"] = json!(false);
+    assert!(compile(p.clone()).is_err());
+    p["query_log"] = json!(true);
+    p["upstream_groups"][0]["cache_entries"] = json!(0);
+    assert!(compile(p).is_err());
+}
+
+#[test]
 fn response_ttl_bounds_and_forwarding_scope() {
     let mut p = policy();
     let baseline = compile(p.clone()).unwrap();

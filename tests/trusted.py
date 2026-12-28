@@ -1111,6 +1111,37 @@ def group_checks(core, trusted, root, contexts):
         print(f"PASS groups: priority, batches, delayed {elapsed:.3f}s, SOCKS5 isolation, cache, DDNS, RCODE and outages", flush=True)
 
 
+def group_cache_checks(core, trusted, root, contexts):
+    """Only the named remote group caches. Cold global routes stay unmarked."""
+    opts = dict(cache_entries=0, cache_log=True, cache_bypass_domains=["fresh.media.test"],
+                ddns_domains=["dyn.media.test"], ddns_ttl=3, response_ttl_max=9)
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "dot", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        node = dict(server_name="resolver.test",transport="doh",dial_ip=HOST,port=remote.addr[1])
+        group = dict(name="media",path="remote",cache_entries=4096,upstreams=[node])
+        ordered = ["group:media domain:media.test"]
+        with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",opts,
+                   groups=[group],ordered=ordered) as port:
+            for name, server, kind, ttl, cached in [
+                ("live.local.example",local,1,9,False), ("normal.media.test",remote,1,9,True),
+                ("normal.media.test",remote,28,9,True), ("dyn.media.test",remote,28,3,False),
+                ("x.fresh.media.test",remote,1,9,False)]:
+                key = (name,kind)
+                a,b = ("192.0.2.10","192.0.2.11") if kind==1 else ("2001:db8::1","2001:db8::2")
+                for tcp, value in [(False,a),(True,b)]:
+                    server.records[key]=(0,30,[value])
+                    row, = answers(port,tcp,*key)
+                    assert row == (kind,ttl,ip_address(a if cached else value).packed), (key,row)
+                assert server.questions.count(key)==(1 if cached else 2),key
+            admin = Path(tmp)/"policy.web"/"session.json"
+            counts = json.loads(subprocess.check_output([CLI,"metrics",admin]))["cache"]
+            assert counts == dict(hit=2,miss=2,bypass=4,unknown=3), counts
+            assert not any(name.endswith("media.test") for name,_ in local.questions)
+        check_connections(local,remote,relay,True)
+    print("PASS group-only SOCKS5 cache, UDP/TCP, A/AAAA, DDNS, bypass, cap and metrics",flush=True)
+
+
 def response_ttl_checks(core, trusted, root, contexts):
     """A downstream TTL ceiling must not expire the MosDNS cache early."""
     opts = dict(cache_entries=64, response_ttl_max=2, ddns_domains=["dynamic.example"],
@@ -1204,6 +1235,7 @@ def run(core, openssl, root, expiry):
     timed_rule_checks(core, trusted, root, (local, remote))
     group_checks(core, trusted, root, (local, remote))
     group_rcode_checks(core, trusted, root, (local, remote))
+    group_cache_checks(core, trusted, root, (local, remote))
     response_ttl_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):

@@ -2,6 +2,14 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["群組快取筆數",["Group cache entries","组缓存条数"]],
+  ["全域快取筆數",["Global cache entries","全局缓存条数"]],
+  ["沿用全域設定",["Use global setting","沿用全局设置"]],
+  ["群組快取筆數須為 0 或 64 的倍數，最多 1000000",["Group cache entries must be 0 or a multiple of 64 up to 1000000","组缓存条数须为 0 或 64 的倍数，最多 1000000"]],
+  ["群組快取留白沿用全域設定。0 停用，正數須為 64 的倍數，最多 1000000 筆。只影響 MosDNS，AGH 仍可快取。",["Leave blank to inherit the global cache setting. Use 0 to disable or a multiple of 64 up to 1000000. This affects MosDNS only. AGH may still cache answers.","组缓存留空沿用全局设置。0 停用，正数须为 64 的倍数，最多 1000000 条。只影响 MosDNS，AGH 仍可缓存。"]],
+  ["建議使用 64 的倍數。MosDNS v5.3.4 的 1–63 筆設定無法限制筆數。上游群組可個別覆寫。",["Use multiples of 64. Values from 1 to 63 do not limit entry counts in MosDNS v5.3.4. Individual groups can override this setting.","建议使用 64 的倍数。MosDNS v5.3.4 的 1–63 条设置无法限制条数。上游组可单独覆盖。"]],
+  ["此設定無法限制快取筆數，請改用 64 或更大值。",["This value leaves the cache unbounded. Use 64 or more.","此设置无法限制缓存条数，请改用 64 或更大值。"]],
+  ["快取筆數預期 {0}，設定為 {1}",["Expected cache entries {0}, configured {1}","缓存条数预期 {0}，配置为 {1}"]],
   ["限制群組回覆 IP",["Restrict group answer IPs","限制组内响应 IP"]],
   ["允許的回覆 IP 或網段",["Allowed answer IPs or networks","允许的响应 IP 或网段"]],
   ["群組允許的回覆 IP 須為 1 至 64 筆",["Enter 1–64 allowed answer IPs or networks","组内允许的响应 IP 须为 1 至 64 条"]],
@@ -85,7 +93,7 @@ const messages = new Map([
   ["拒絕清單命中 {0} / {1}",["Deny list matches {0} / {1}","拒绝列表命中 {0} / {1}"]],
   ["無法判定回覆 IP 條件",["Answer IP checks unavailable","无法判断响应 IP 条件"]],
   ["無法判定上游路徑",["Upstream path unknown","无法判断上游路径"]],
-  ["可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。",["Use cache=eligible, bypass, off or none (no forwarding). Use ddns=20s for a cap in seconds, unmatched for a nonmatching name, off or none. Use ttl=10s, off or none for the effective response cap. Configuration only.","可加 cache=eligible（可用）、bypass（跳过）、off（停用）或 none（不转发）。ddns=20s 核对秒数上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核对适用的响应上限，另可用 off 或 none。仅核对配置。"]],
+  ["entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。",["Use entries=128 for configured cache size, 0 for disabled or none for no forwarding. Use cache=eligible, bypass, off or none (no forwarding). Use ddns=20s for a cap in seconds, unmatched for a nonmatching name, off or none. Use ttl=10s, off or none for the effective response cap. Configuration only.","entries=128 核对缓存设置条数，0 停用，none 不转发。可加 cache=eligible（可用）、bypass（跳过）、off（停用）或 none（不转发）。ddns=20s 核对秒数上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核对适用的响应上限，另可用 off 或 none。仅核对配置。"]],
   ["快取預期 {0}，設定為 {1}",["Expected cache {0}, configured {1}","缓存预期 {0}，配置为 {1}"]],
   ["回覆 TTL 上限預期 {0}，設定為 {1}",["Expected response TTL cap {0}, configured {1}","响应 TTL 上限预期 {0}，配置为 {1}"]],
   ["DDNS 預期 {0}，設定為 {1}",["Expected DDNS {0}, configured {1}","DDNS 预期 {0}，配置为 {1}"]],

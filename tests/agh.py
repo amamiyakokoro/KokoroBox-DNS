@@ -376,11 +376,18 @@ def response_cap_checks(root, core, agh, openssl, *, stacked):
     warm = "cap.remote.example"
     dynamic = "dyn.remote.example"
     zero = "zero.remote.example"
+    # Reverse the global choice on one group. Probe both legs before and
+    # after the AGH TTL expires, without changing the frontend cache.
+    scoped = "scoped.remote.example"
+    def scoped_group(server):
+        node = dict(server_name="resolver.test",transport="doh",dial_ip=HOST,port=server.addr[1])
+        return dict(name="media",path="remote",upstreams=[node],cache_entries=0 if stacked else 128)
     opts = dict(cache_entries=128 if stacked else 0, response_ttl_max=3,
                 ddns_domains=[dynamic], ddns_ttl=1)
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
             Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
-            start(root, core, trusted, local, remote, relay, True, "resolver.test", opts) as backend, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test", opts,
+                  groups=[scoped_group(remote)], ordered=["group:media full:" + scoped]) as backend, \
             frontend(root, agh, backend, cache=True) as port:
         def probe(owner, ip, cap, tcp, layer):
             kind = 28 if ":" in ip else 1
@@ -396,6 +403,9 @@ def response_cap_checks(root, core, agh, openssl, *, stacked):
         old, new = remote.ip, "198.51.100.30"
         old6, new6 = "2001:db8::1", "2001:db8::2"
         remote.records[warm, 28] = (0, 30, [old6])
+        assert probe(scoped, old, 3, True, "upstream") == 3
+        remote.records[scoped, 1] = (0, 30, [new])
+        probe(scoped, old, 3, False, "agh")
         assert probe(warm, old, 3, False, "upstream") == 3
         assert probe(warm, old6, 3, True, "upstream") == 3
         remote.records[warm, 1] = (0, 30, [new])
@@ -412,6 +422,10 @@ def response_cap_checks(root, core, agh, openssl, *, stacked):
         probe(dynamic, new, 1, True, "upstream")
         probe(warm, old, 3, False, "agh")
         time.sleep(2.1)
+        scoped_layer = "upstream" if stacked else "mosdns"
+        probe(scoped, new if stacked else old, 3, False, scoped_layer)
+        probe(scoped, new if stacked else old, 3, True, "agh")
+        print("PASS AGH expiry with opposite group cache override:", scoped_layer, flush=True)
         layer = "mosdns" if stacked else "upstream"
         probe(warm, old if stacked else new, 3, True, layer)
         probe(warm, old6 if stacked else new6, 3, False, layer)

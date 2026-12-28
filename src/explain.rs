@@ -10,6 +10,7 @@ pub mod checks;
 pub mod outcomes;
 
 struct Plugins<'a> {
+    policy: &'a Policy,
     restricted_groups: Vec<&'a str>,
     ordered: &'a [String],
     response_ttl_max: Option<u32>,
@@ -43,6 +44,7 @@ impl<'a> Plugins<'a> {
             }
         }
         Ok(Self {
+            policy,
             tags,
             regex,
             restricted_groups: policy.restricted_groups().collect(),
@@ -147,7 +149,8 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
 }
 
 struct CachePlan {
-    cache_enabled: bool,
+    entries: u32,
+    overridden: bool,
     ddns_enabled: bool,
     listed: bool,
     ttl: Option<u32>,
@@ -155,7 +158,11 @@ struct CachePlan {
 
 fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
     let ddns_enabled = p.tags.contains_key("dynamic_names");
-    let has_list = p.tags.contains_key("uncached_names");
+    let (entries, overridden) = p.policy.route_cache(route)?;
+    let has_list = entries > 0 && p.tags.contains_key("uncached_names");
+    if entries > 0 && p.policy.has_cache_bypass_list() != has_list {
+        return None;
+    }
     let listed = has_list && matches_name(p, name, "$uncached_names")?;
     let bypass = crate::resolution::bypass_matcher(ddns_enabled, has_list);
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
@@ -201,16 +208,17 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
         _ => return None,
     };
     let cache_tag = format!("{route}_cache");
-    let cache_enabled = match p.tags.get(cache_tag.as_str()) {
+    match p.tags.get(cache_tag.as_str()) {
         Some(args) => {
-            if !(1..=1_000_000).contains(&args["size"].as_u64()?)
+            if entries == 0
+                || args["size"] != entries
+                || args["lazy_cache_ttl"] != 0
                 || first_step["exec"] != format!("${cache_tag}")
                 || first_step.get("matches")
                     != bypass.map(|expr| json!([format!("!{expr}")])).as_ref()
             {
                 return None;
             }
-            true
         }
         None => {
             let forward = match route {
@@ -218,14 +226,14 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
                 "gray" => "$local_tls".to_string(),
                 _ => format!("${route}_tls"),
             };
-            if has_list || first_step["exec"] != forward {
+            if entries != 0 || first_step["exec"] != forward {
                 return None;
             }
-            false
         }
-    };
+    }
     Some(CachePlan {
-        cache_enabled,
+        entries,
+        overridden,
         ddns_enabled,
         listed,
         ttl,
@@ -313,11 +321,13 @@ fn block_rcode(p: &Plugins) -> Option<u8> {
 
 fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let CachePlan {
-        cache_enabled,
+        entries,
+        overridden,
         ddns_enabled,
         listed,
         ttl,
     } = cache_plan(p, route, name)?;
+    let cache_enabled = entries > 0;
     let bypass = ttl.is_some() || listed;
     let cache = !bypass && cache_enabled;
     let first = if cache { "cache_miss" } else { "lookup" };
@@ -383,7 +393,12 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         }
         info["cname_filter"] = json!({"suffixes":targets.len(),"block_rcode":block_rcode(p)?});
     }
-    if p.tags.contains_key("uncached_names") {
+    info["cache_entries"] = json!(entries);
+    info["cache_source"] = json!(if overridden { "group" } else { "resolution" });
+    if (1..64).contains(&entries) {
+        info["cache_size_warning"] = json!("below_shard_count");
+    }
+    if cache_enabled && p.tags.contains_key("uncached_names") {
         info["cache_bypass_match"] = json!(listed);
     }
     if let Some(max) = p.response_ttl_max {
@@ -888,6 +903,32 @@ pub fn predict_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_cache_rejects_missing_and_inconsistent_compiled_evidence() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["resolution"] = json!({"cache_bypass_domains":["fresh.test"]});
+        input["default"] = json!("group:edge");
+        input["upstream_groups"] = json!([{"name":"edge","path":"direct","upstreams":[input["local"]],"cache_entries":64}]);
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        let config = policy.compile().unwrap();
+        for (slot, replacement) in [
+            ("group_edge_cache", Value::Null),
+            ("group_edge_cache", json!({"size":128,"lazy_cache_ttl":0})),
+            ("group_edge_cache", json!({"size":64,"lazy_cache_ttl":12})),
+            ("group_edge_route", json!([{"exec":"$group_edge_tls"}])),
+            ("uncached_names", Value::Null),
+        ] {
+            let mut plugins = Plugins::load(&config, &policy).unwrap();
+            if replacement.is_null() {
+                plugins.tags.remove(slot);
+            } else {
+                plugins.tags.insert(slot, &replacement);
+            }
+            assert!(dispatch(&plugins, "x.fresh.test", 1).is_none());
+        }
+    }
 
     #[test]
     fn group_answer_ranges_validate_limits_and_detect_missing_guards() {

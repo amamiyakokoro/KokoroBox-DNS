@@ -337,8 +337,30 @@ kokorobox-dns source-restore "$session" "$FROM" "$TO" "$REVISION"
 - 最多 16 組，名稱為 1–32 個小寫 ASCII 英數或連字號，第一字須為字母。每組 1–6 個加密端點，沿用原有的 TLS、固定 IP、DoH 路徑及埠檢查。同組不可重複 IP 與埠的組合。
 - `path` 必填。`remote` 沿用策略的 `remote_path` 及 `--proxy` 覆寫，可能為直連或 SOCKS5。`direct` 一律直連。同組的所有批次使用相同路徑，不會因代理故障改走直連。
 - `concurrent` 預設 1，最多 3 且不可超過端點數。上例同時向前兩個端點查詢，失敗或超過 250 毫秒才啟動第三個。[MosDNS forward](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L232-L299) 在每批內選擇結果，同批端點無先後保證，競速不能驗證答案。`threshold_ms` 預設 500，範圍 1–5000，每批分別計時。開啟下一批後，前一批仍可能先回覆，整體仍受核心查詢期限限制。
-- 預設在非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。預設保留 NXDOMAIN、NODATA。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按 `cache_entries` 各自分配快取，設定多組時請留意記憶體。
+- 預設在非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。預設保留 NXDOMAIN、NODATA。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按全域設定或[群組快取筆數](#群組快取筆數)各自分配快取，設定多組時請留意記憶體。
 - Web「分流與代理 → 上游群組」可新增、移除與調整端點順序。更名或刪除請同步修改優先規則及未分類網域的選擇。未定義的引用會阻止儲存。試算和 CLI `explain` 的 `route` 為 `group`，`lookup.group` 顯示代號，`lookup.upstreams` 按批次列出可能路徑，不顯示端點地址。
+
+#### 群組快取筆數
+
+**0.4.0 之後的開發版**。可讓經代理的群組保留較多回答，讓需要立即取得最新結果的群組直接回源。在 Web「分流與代理 → 上游群組」展開群組，編輯「群組快取筆數」。預覽差異並另存草稿，不會重載服務或清除運行中的快取。
+
+| `upstream_groups[]` 的 `cache_entries` | 效果 |
+|---|---|
+| 省略，Web 留白 | 沿用 `resolution.cache_entries`。舊策略編譯結果不變。 |
+| `0` | 不建立該組的 MosDNS 快取，仍套用 DDNS 及回覆 TTL 上限。 |
+| `64` 至 `1000000` 的 64 倍數 | 每組建立一份快取，同組的並行和備援批次共用。全域為 0 也能單獨啟用。 |
+
+只接受整數，拒絕 `null`、字串、負數和超界值。在上例的 `media` 群組內加入 `"cache_entries": 4096`，全域設為 0，保留原有優先規則。可將以下三行貼入「分流試算」或傳給 `route-check POLICY.json` 的標準輸入。
+
+```text
+play.video.example A group:media 2 cache=eligible entries=4096
+private.video.example AAAA remote 1 cache=off entries=0
+localhost A loopback cache=none entries=none
+```
+
+- `explain` 的 `lookup.cache_source` 為 `group` 或 `resolution`，`cache_entries` 是設定值。命中 DDNS 或略過清單時，已啟用的分支仍報 `cache=bypass`，容量不變。已停用的分支報 `cache=off`，不寫入命中、未命中或略過標記。前端 AGH 和客戶端仍可獨立快取。
+- **注意舊版小容量。** MosDNS v5.3.4 的[快取實作](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/pkg/concurrent_map/map.go) 將設定值除以 64 後取整，分別限制每個分片。全域設定為 1–63 時分片上限為 0，不依筆數淘汰，TTL 仍有效。沿用舊值的試算會顯示 `cache_size_warning=below_shard_count`。建議全域也選 64 的倍數。分片分布不均可讓部分記錄提早被淘汰，設定值無法預測用量或命中率。
+- 只有群組啟用時仍可選用 `cache_log`（需要 `query_log`）與 [重啟快照](#開發版的快取持久化)。變更容量使編譯設定不同時，舊快照整份不再相容，下一次啟動會冷啟動。請勿用 0.4.0 讀取帶有群組新欄位的策略。
 
 #### 限制群組回覆 IP
 
@@ -681,7 +703,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 
 ```sh
 ./target/debug/kokorobox-dns route-check examples/policy.json <<'CASES'
-# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [cache=MODE] [ddns=CAP]
+# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [cache=MODE] [entries=COUNT] [ddns=CAP]
 www.example.cn A local - via=direct transport=doh
 example.test AAAA remote via=socks5 cache=off ddns=off
 missing.home.arpa A refused - via=none cache=none ddns=none
@@ -713,15 +735,16 @@ CASES
 |---|---|
 | `cache=eligible` | 所選路徑有快取，此名稱符合使用資格。是否命中仍未知。 |
 | `cache=bypass` | 有快取，但該名稱命中 DDNS 或後端快取略過清單。 |
-| `cache=off` | 轉送路徑未啟用快取。容量省略或明列 0 都會停用，DDNS 上限仍可生效。 |
+| `cache=off` | 轉送路徑未啟用快取。依群組覆寫或全域值判斷，DDNS 上限仍可生效。 |
+| `entries=128` | 開發版核對編譯後設定的快取筆數。轉送時接受 0–1000000 的十進位整數，不加前導零。略過快取也可核對。 |
 | `ddns=20s` | 命中 DDNS 規則，指定的 TTL 上限須恰為 20 秒。使用 1 至 3600 的十進位整數加小寫 s，不加前導零。 |
 | `ddns=unmatched` | 已啟用 DDNS，該名稱未匹配後綴。 |
 | `ddns=off` | 轉送路徑未配置 DDNS。 |
 | `ttl=10s` | 開發版核對轉送回覆適用的上限，取一般和命中 DDNS 規則的較小值。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
 | `ttl=off` | 已選轉送路徑，該名稱沒有任何適用的上限。 |
-| `cache=none`、`ddns=none`、`ttl=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
+| `cache=none`、`entries=none`、`ddns=none`、`ttl=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
 
-沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache`、`expected_ddns`、`ddns` 或 `expected_ttl`、`ttl`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。`ddns_ttl` 為 `null` 代表此查詢不套用 DDNS 上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
+沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache`、`expected_entries`、`entries`、`expected_ddns`、`ddns` 或 `expected_ttl`、`ttl`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。`ddns_ttl` 為 `null` 代表此查詢不套用 DDNS 上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
 
 設定上限不允許 0 秒。實際 DNS 記錄的 TTL 可以是 0 秒，缺測仍屬未知。這些檢查不送出查詢，無法證明 TLS 握手、實際代理出口、快取讀寫、DDNS 更新或客戶端收到的 TTL。AGH 的前端快取另行驗證。
 
@@ -772,7 +795,7 @@ CASES
 }
 ```
 
-- 省略或空陣列維持既有行為。接受至少兩段的 ASCII 網域後綴，忽略大小寫，包含自身與各層子網域。不加星號、前導點或尾點。快取筆數為 0 時保留清單但不啟用，試算顯示 `cache=off`。
+- 省略或空陣列維持既有行為。接受至少兩段的 ASCII 網域後綴，忽略大小寫，包含自身與各層子網域。不加星號、前導點或尾點。所選路徑的快取筆數為 0 時保留清單但該路徑不使用，試算顯示 `cache=off`。
 - 先處理本地紀錄、私有區、過濾及分流，依轉址後的名稱判斷。命中時不讀寫該路徑的 MosDNS 快取，包含負面回答。上游順序、代理和故障處理不變。清單本身不改 TTL，同時命中 DDNS 仍限制 TTL，若另設一般上限則取較小者。
 - 若只需調整用戶端可保留多久，可單用 `response_ttl_max`。若某些名稱還需要後端每次回源，可搭配此清單。AGH 或客戶端仍可命中自己的快取。這兩種設定都不能清除前端已有資料。
 - 啟用清單和快取後，`explain` 的 `lookup.cache_bypass_match` 顯示後綴是否命中，`cache_eligible` 則同時考慮 DDNS。以 `examples/policy.json` 合併上例後，可用下列批次試算確認邊界。試算不會送出 DNS 查詢。
@@ -866,7 +889,7 @@ notv4.test AAAA remote - via=socks5
 | `deny_ips` | 任一上游最終 Answer 區的 A／AAAA 命中時，捨棄整包並回 SERVFAIL，不把該答案存入快取。 |
 | `gray_domains` | 明確同意先向本地查詢 A／AAAA 的後綴。其他類型走境外路徑，前置保護仍適用。 |
 | `local_ips`、`remote_ips` | 適用於灰名單、gray 及 fallback 預設路徑。前者必填，後者可選，重疊時優先向境外重查。接受單一 IP 或網路位址對齊的 IPv4／IPv6 CIDR。IPv4 請直接用點分十進位。 |
-| `cache_entries` | 每個啟用的分支各自的記憶體快取上限，0 或省略為停用，最多 1,000,000 筆／分支。預設不寫入磁碟，不使用過期答覆。核心也可能快取負面結果。 |
+| `cache_entries` | 各分支的預設快取筆數，0 或省略為停用，最多 1,000,000 筆／分支。建議正數用 64 的倍數，詳見[群組覆寫及小容量限制](#群組快取筆數)。預設不寫入磁碟，不使用過期答覆。核心也可能快取負面結果。 |
 | `ddns_domains`、`ddns_ttl` | 動態網域後綴與 1–3600 秒上限需一起提供。跳過本服務的路由快取，只縮短較長的上游 TTL。客戶端或前端仍可另行快取。 |
 
 **灰名單會向本地上游透露查詢名稱。** 需保密的名稱請在優先規則最前方指定 remote，或確認 `remote_domains` 未被更早的規則覆蓋。灰名單僅在本地回覆 NOERROR、有要求的記錄類型，且 Answer 內全部 A／AAAA 都屬於 `local_ips`、都未命中 `remote_ips` 或 `deny_ips` 時採用。其餘回覆（含混合 IP、空答案和 NXDOMAIN）丟棄後由境外重新查詢，境外結果仍套用 `deny_ips`。本地 TLS 失敗時停止，不以境外重查掩蓋連線錯誤。境外失敗也不回用已丟棄的答案。

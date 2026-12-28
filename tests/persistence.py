@@ -184,6 +184,51 @@ def exercise(root, core, openssl):
         print(f"PASS: {len(names)} cache hits after restart, UDP/TCP, no re-query, "
               f"{size} snapshot bytes, stop and save {elapsed:.3f}s", flush=True)
 
+        # The lock and snapshot bind only the compiled cache branches. With
+        # global caching disabled, only this group's positive answer survives.
+        saved, fresh = "hold.group.test", "fresh.group.test"
+        data.update(resolution=dict(cache_entries=0),ordered_rules=[
+            "group:hold full:" + saved, "group:fresh full:" + fresh],
+            upstream_groups=[dict(name="hold",path="direct",upstreams=[tls],cache_entries=128),
+                             dict(name="fresh",path="direct",upstreams=[tls],cache_entries=0)])
+        render()
+        with session(cold=True):
+            check(saved,new)
+            check(fresh,new)
+        assert json.loads(subprocess.check_output(inspect))["eligible"] == 1
+        server.ip = a
+        before = len(server.questions)
+        with session():
+            check(saved,new,tcp=True)
+            check(fresh,a,tcp=True)
+        assert server.questions[before:] == [(fresh,1)]
+        data["upstream_groups"][0]["cache_entries"] = 64
+        render()
+        incompatible = subprocess.run(inspect, capture_output=True, timeout=10)
+        assert incompatible.returncode == 1 and json.loads(incompatible.stdout)["state"] == "invalid", incompatible
+        with session():
+            check(saved,a)
+        assert server.questions.count((saved,1)) == 2
+        print("PASS group-only restart, disabled peer re-queries, resize invalidates snapshot",flush=True)
+
+        # v5.3.4 divides capacity over 64 shards. Count actual retained
+        # entries without assuming uniform hashing or predicting eviction.
+        names = [f"shard-{i}.test" for i in range(96)]
+        sizes = {}
+        for size in (63,64):
+            data.update(resolution=dict(cache_entries=size), ordered_rules=[], upstream_groups=[])
+            if size == 64:
+                data["resolution"]["cache_entries"] = 0
+                data["ordered_rules"] = ["group:hold keyword:shard-"]
+                data["upstream_groups"] = [dict(name="hold",path="direct",upstreams=[tls],cache_entries=size)]
+            render()
+            with session(cold=True):
+                for name in names:
+                    check(name,a)
+            sizes[size] = json.loads(subprocess.check_output(inspect))["eligible"]
+        assert sizes[63] == 96 and 0 < sizes[64] <= 64, sizes
+        print("PASS 96 distinct answers, snapshot entries by configured capacity:",sizes,flush=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

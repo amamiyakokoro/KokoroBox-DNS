@@ -256,6 +256,7 @@ function describeGroup(row) {
   row.querySelector("strong").textContent = value("name") || t("未命名群組");
   row.querySelector("small").textContent = t(value("path") === "direct" ? "直連" : "沿用境外路徑")
     + " · " + t("{0} 個上游", items.length)
+    + (value("cache_entries") ? " · " + t("群組快取筆數") + " " + value("cache_entries") : "")
     + (row.querySelector('[data-field="limit_answers"]').checked ? " · " + t("限制群組回覆 IP") : "");
   const n = Number(value("concurrent") || 1);
   const batch = Number.isInteger(n) && n >= 1 && n <= 3;
@@ -351,6 +352,10 @@ function addGroup(group = {}) {
     input.placeholder = fallback;
     input.inputMode = "numeric";
   }
+  const cache = groupControl(fields, "cache_entries", "群組快取筆數", group.cache_entries);
+  cache.inputMode = "numeric";
+  cache.placeholder = t("沿用全域設定");
+  cache.setAttribute("aria-describedby","group_cache_hint");
   const list = document.createElement("div");
   for (const server of group.upstreams || [{}]) addEndpoint(list, server);
   const actions = document.createElement("div");
@@ -380,6 +385,12 @@ function readGroups() {
     for (const key of ["concurrent", "threshold_ms"]) {
       const text = read(row, key);
       if (text) group[key] = number(text);
+    }
+    const capacity = read(row,"cache_entries");
+    if (capacity !== "") {
+      const entries = number(capacity);
+      if (entries > 1000000 || entries % 64 !== 0) throw Error(t("群組快取筆數須為 0 或 64 的倍數，最多 1000000"));
+      group.cache_entries = entries;
     }
     group.upstreams = [...row.querySelectorAll(".endpoint")].map(item => {
       const server = {port:number(read(item, "port"))};
@@ -2003,7 +2014,11 @@ function describeRoute(result) {
     const max = lookup.response_ttl_max;
     const hasMax = max !== undefined || lookup.effective_ttl_max !== undefined;
     const listed = lookup.cache_bypass_match;
-    if ((listed !== undefined && (!lookup.cache_enabled || typeof listed !== "boolean")) ||
+    const size = lookup.cache_entries;
+    const custom = lookup.cache_source === "group";
+    if (!Number.isInteger(size) || size < 0 || size > 1000000 || lookup.cache_enabled !== (size > 0) ||
+        (custom ? result.route !== "group" || size % 64 !== 0 : lookup.cache_source !== "resolution") ||
+        (listed !== undefined && (!lookup.cache_enabled || typeof listed !== "boolean")) ||
         (hasMax && (!Number.isInteger(max) || max < 1 || max > 86400 ||
         lookup.effective_ttl_max !== (capped ? Math.min(cap, max) : max))) ||
         typeof lookup.cache_enabled !== "boolean" || typeof lookup.ddns_enabled !== "boolean" ||
@@ -2013,6 +2028,8 @@ function describeRoute(result) {
     } else {
       lines.push(t(!lookup.cache_enabled ? "未啟用路徑快取" :
         lookup.cache_eligible ? "符合快取條件" : listed ? "清單命中，略過 MosDNS 快取" : "動態 DNS 略過快取"));
+      lines.push(t(custom ? "群組快取筆數" : "全域快取筆數") + " · " + size);
+      if (size > 0 && size < 64) lines.push(t("此設定無法限制快取筆數，請改用 64 或更大值。"));
       lines.push(capped ? t("動態 DNS TTL") + " ≤ " + cap + " s" :
         t(lookup.ddns_enabled ? "DDNS 規則未命中" : "DDNS 未啟用"));
       if (hasMax) lines.push(t("適用的回覆 TTL 上限") + " ≤ " + lookup.effective_ttl_max + " s");
@@ -2146,6 +2163,7 @@ async function explain(active, batch = false) {
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
           (r.expected_via && r.expected_via !== r.via ? " · " + t("預期 {0}，設定為 {1}",r.expected_via,r.via) : "") +
           (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : "") +
+          (r.expected_entries !== undefined && r.expected_entries !== r.entries ? " · " + t("快取筆數預期 {0}，設定為 {1}",r.expected_entries,r.entries) : "") +
           (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
           (r.expected_ttl && r.expected_ttl !== r.ttl ? " · " + t("回覆 TTL 上限預期 {0}，設定為 {1}",r.expected_ttl,r.ttl) : "") +
           (r.expected_ddns && r.expected_ddns !== r.ddns ? " · " + t("DDNS 預期 {0}，設定為 {1}",r.expected_ddns,r.ddns) : ""))].join("\n");

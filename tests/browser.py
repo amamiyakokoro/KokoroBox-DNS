@@ -1135,7 +1135,9 @@ def check_languages(tab, editor, tmp):
         bypass = {"en":"List matched, bypassing the MosDNS cache",
                   "zh-Hans":"列表命中，跳过 MosDNS 缓存","zh-Hant":"清單命中，略過 MosDNS 快取"}[lang]
         assert bypass in tab.text("test_result")
-        tab.fill("route_cases","x.fresh.test A remote cache=bypass ddns=off ttl=off")
+        assert {"en":"unbounded","zh-Hant":"無法限制快取筆數","zh-Hans":"无法限制缓存条数"}[lang] in tab.text("test_result")
+        assert "entries=128" in tab.text("route_cache_options")
+        tab.fill("route_cases","x.fresh.test A remote cache=bypass entries=32 ddns=off ttl=off")
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert summary + " 1 / 1" in tab.text("batch_result")
@@ -1229,6 +1231,23 @@ def check_languages(tab, editor, tmp):
         assert tab.js("!('idle_timeout' in settings().remote) && !('enable_pipeline' in settings().remote)")
         tab.click("#show_groups")
         tab.click("#add_group")
+        assert {"en":"Group cache entries","zh-Hant":"群組快取筆數","zh-Hans":"组缓存条数"}[lang] in tab.text("group_list")
+        assert tab.js("""(() => {
+            const c=el('group_list').querySelector('[data-field=cache_entries]');
+            c.focus();
+            if(document.activeElement!==c || c.labels.length!==1 || c.inputMode!=='numeric' ||
+               c.getAttribute('aria-describedby')!=='group_cache_hint') return false;
+            for(const value of ['','0','64','1000000']) {
+                c.value=value;
+                if(settings().upstream_groups[0].cache_entries!==(value===''?undefined:Number(value))) return false;
+            }
+            c.value='63';
+            return true;
+        })()""")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "64" in tab.text("notice") and "1000000" in tab.text("notice")
+        tab.js("el('group_list').querySelector('[data-field=cache_entries]').value=''")
         assert {"en":"Restrict group answer IPs","zh-Hant":"限制群組回覆 IP","zh-Hans":"限制组内响应 IP"}[lang] in tab.text("group_list")
         assert tab.js("""(() => {
             const box = el('group_list').querySelector('[data-field=limit_answers]');
@@ -2420,9 +2439,22 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert all(k in tab.text("test_result") for k in ["group:media", "第 2 批", "280", "DoT", "DoH"]), tab.text("test_result")
         assert "DoT 查詢管線" in tab.text("test_result") and "閒置 12 秒" in tab.text("test_result")
+        assert "全域快取筆數 · 256" in tab.text("test_result")
+        group_field("cache_entries","0")
+        assert not tab.text("test_result")
+        tab.fill("route_cases","play.group.test A group:media entries=128")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "快取筆數預期 128，設定為 0" in tab.text("batch_result"),tab.text("batch_result")
+        group_field("cache_entries","128")
+        assert not tab.text("batch_result")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "通過 1 / 1" in tab.text("batch_result")
         tab.fill("outcomes","NXDOMAIN\nREFUSED")
         tab.click("#explain")
         tab.wait("!el('workspace').inert")
+        assert "群組快取筆數 · 128" in tab.text("test_result")
         assert "NXDOMAIN → 轉往下一批" in tab.text("test_result"), tab.text("test_result")
         tab.click('[data-field="NXDOMAIN"]')
         assert not tab.text("test_result")
@@ -2474,6 +2506,8 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('fallback').value") == "group:media"
         assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
         assert native.policy["upstream_groups"][0]["retry_rcodes"] == ["NXDOMAIN"]
+        assert native.policy["upstream_groups"][0]["cache_entries"] == 128
+        assert tab.js("settings().upstream_groups[0].cache_entries===128")
         assert native.policy["upstream_groups"][0]["retry_empty_address"] is True
         assert native.policy["upstream_groups"][0]["answer_allow_ips"] == ["192.0.2.0/24","2001:db8::/32"]
         assert tab.js("settings().upstream_groups[0].answer_allow_ips.join()==='192.0.2.0/24,2001:db8::/32'")

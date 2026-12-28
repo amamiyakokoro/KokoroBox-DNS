@@ -361,6 +361,7 @@
       <p id="group_retry_hint">至少兩批才能自訂備援回覆碼。預設為 SERVFAIL 和 REFUSED。加入 NXDOMAIN 會將查詢送往其他上游，可能改變過濾結果。</p>
       <p id="empty_address_hint">至少兩批才能啟用。A 或 AAAA 回覆為 NOERROR 卻缺少所求類型時，改查下一批。這會向其他上游傳送查詢，可能繞過上游過濾。末批保留原回答。</p>
       <p id="group_ips_hint">每行一個 IPv4、IPv6 或 CIDR，最多 64 筆。任何 A 或 AAAA 超出範圍就捨棄整份回答，有備援時改查下一批。關閉並儲存會移除此限制與清單。</p>
+      <p id="group_cache_hint">群組快取留白沿用全域設定。0 停用，正數須為 64 的倍數，最多 1000000 筆。只影響 MosDNS，AGH 仍可快取。</p>
       <div id="group_list"></div>
       <p id="no_groups">尚無群組，可新增一組專用上游。</p>
       <details><summary>群組設定說明</summary>
@@ -567,7 +568,7 @@
       <label for="route_cases">批次驗收（最多 32 筆）</label>
       <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
-      <p id="route_cache_options">可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
+      <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
       <textarea id="route_cases" aria-describedby="route_options route_cache_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
@@ -696,7 +697,8 @@
           <input autocomplete="off" id="response_ttl_max" inputmode="numeric" aria-describedby="response_ttl_hint" placeholder="1–86400">
           <p id="response_ttl_hint">留白不限制。只縮短回覆的 TTL，不改變核心快取期限。與 DDNS 同時適用時取較小值。</p>
           <label for="cache_entries">每條路徑的快取筆數</label>
-          <input autocomplete="off" id="cache_entries" inputmode="numeric" placeholder="上限 1000000，留白或 0 停用">
+          <input autocomplete="off" id="cache_entries" inputmode="numeric" aria-describedby="cache_size_hint" placeholder="上限 1000000，留白或 0 停用">
+          <p id="cache_size_hint">建議使用 64 的倍數。MosDNS v5.3.4 的 1–63 筆設定無法限制筆數。上游群組可個別覆寫。</p>
         </div>
       </div>
     </div>

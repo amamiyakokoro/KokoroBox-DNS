@@ -81,7 +81,7 @@ impl Store {
         let routes = plugins.iter().filter(|p| p["type"] == "cache").count();
         if routes == 0 {
             return Err(io::Error::other(
-                "--cache-dir requires resolution.cache_entries > 0",
+                "--cache-dir requires cache_entries > 0 on at least one route",
             ));
         }
         let meta = dir.symlink_metadata()?;
