@@ -10,6 +10,7 @@ pub mod checks;
 pub mod outcomes;
 
 struct Plugins<'a> {
+    restricted_groups: Vec<&'a str>,
     ordered: &'a [String],
     response_ttl_max: Option<u32>,
     check_cname: bool,
@@ -44,6 +45,7 @@ impl<'a> Plugins<'a> {
         Ok(Self {
             tags,
             regex,
+            restricted_groups: policy.restricted_groups().collect(),
             ordered: &policy.ordered_rules,
             response_ttl_max: policy.response_ttl_max(),
             check_cname: policy.checks_cname(),
@@ -232,7 +234,12 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
 
 // Read both retry controls from the compiled batch sequences. Never
 // infer a trigger from a bare rcode 0 or a different group's settings.
-fn group_retries(p: &Plugins, route: &str, count: usize) -> Option<(Vec<&'static str>, bool)> {
+fn group_retries(
+    p: &Plugins,
+    route: &str,
+    count: usize,
+    guard: Option<&Value>,
+) -> Option<(Vec<&'static str>, bool)> {
     let last = format!("{route}_batch{}", count.checked_sub(1)?);
     if *p.tags.get(format!("{last}_next").as_str())? != &json!([{"exec":format!("${last}_tls")}]) {
         return None;
@@ -244,6 +251,13 @@ fn group_retries(p: &Plugins, route: &str, count: usize) -> Option<(Vec<&'static
         let (forward, mut filters) = seq.split_first()?;
         if forward["exec"] != format!("${tag}_tls") {
             return None;
+        }
+        if let Some(guard) = guard {
+            let (last, rest) = filters.split_last()?;
+            if last != guard {
+                return None;
+            }
+            filters = rest;
         }
         if p.tags.contains_key("unsafe_ips") {
             let (deny, rest) = filters.split_last()?;
@@ -390,11 +404,32 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     }
     if let Some(group) = route.strip_prefix("group_") {
         info["group"] = json!(group);
+        let restricted = p.restricted_groups.contains(&group);
+        let outside = format!("{route}_outside");
+        if restricted != p.tags.contains_key(outside.as_str()) {
+            return None;
+        }
+        let guard = if restricted {
+            let blocks = p.tags.get(outside.as_str())?["ips"].as_array()?;
+            let steps = p.tags.get(format!("{route}_lookup").as_str())?.as_array()?;
+            let expected = json!({"matches":[format!("resp_ip ${outside}")],"exec":"drop_resp"});
+            let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
+            if blocks.is_empty()
+                || steps.last()? != &expected
+                || outer.get(1)? != &json!({"matches":["!has_resp"],"exec":"reject 2"})
+            {
+                return None;
+            }
+            info["answer_allow_check"] = json!(true);
+            Some(expected)
+        } else {
+            None
+        };
         let count = info["upstreams"].as_array()?.len();
         if count > 1 {
             let root = p.tags.get(format!("{route}_tls").as_str())?;
             info["threshold_ms"] = root.get("threshold")?.clone();
-            let (codes, empty) = group_retries(p, route, count)?;
+            let (codes, empty) = group_retries(p, route, count, guard.as_ref())?;
             info["retry_rcodes"] = json!(codes);
             info["retry_empty_address"] = json!(empty);
         }
@@ -706,6 +741,16 @@ fn assess_answer(
     } else {
         false
     };
+    let outside = if route == "group" && p.restricted_groups.contains(&lookup["group"].as_str()?) {
+        if lookup["answer_allow_check"] != true {
+            return None;
+        }
+        let hits = count(&format!("{branch}_outside"))?;
+        sample["outside"] = json!(hits);
+        Some(hits)
+    } else {
+        None
+    };
     let decision = if batch == 0 && matches!(route, "gray" | "fallback") {
         let strict = route == "gray"
             || match lookup["fallback"]["primary_match"].as_str()? {
@@ -747,13 +792,13 @@ fn assess_answer(
         } else {
             "eligible"
         }
-    } else if denied {
+    } else if denied || outside.is_some_and(|hits| hits > 0) {
         if route == "group" && lookup["upstreams"].as_array()?.len() > batch + 1 {
             "next_batch"
         } else {
             "drop"
         }
-    } else if deny_enabled {
+    } else if deny_enabled || outside.is_some() {
         "eligible"
     } else {
         "unchecked"
@@ -843,6 +888,77 @@ pub fn predict_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_answer_ranges_validate_limits_and_detect_missing_guards() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["default"] = json!("group:edge");
+        p["upstream_groups"] =
+            json!([{"name":"edge","path":"remote","upstreams":[p["local"],p["remote"]]}]);
+        let model = |value| serde_json::from_value::<Policy>(value).unwrap();
+        let plain = model(p.clone());
+        assert_eq!(
+            predict_sample(&plain, "a.test", "A", Some("192.0.2.1")).unwrap()["answer_sample"]
+                ["decision"],
+            "unchecked"
+        );
+        for invalid in [json!(null), json!("192.0.2.0/24"), json!([false])] {
+            p["upstream_groups"][0]["answer_allow_ips"] = invalid;
+            assert!(serde_json::from_value::<Policy>(p.clone()).is_err());
+        }
+        for invalid in [
+            json!([]),
+            json!(["192.0.2.1/24"]),
+            json!(["::ffff:192.0.2.1"]),
+            json!(["0.0.0.0/0", "::/0"]),
+            json!(["::/129"]),
+            json!(vec!["::1"; 65]),
+        ] {
+            p["upstream_groups"][0]["answer_allow_ips"] = invalid;
+            assert!(model(p.clone())
+                .compile()
+                .unwrap_err()
+                .contains("answer_allow_ips"));
+        }
+        p["upstream_groups"][0]["answer_allow_ips"] = json!(vec!["192.0.2.0/24"; 64]);
+        let policy = model(p.clone());
+        let cfg = policy.compile().unwrap();
+        let plugins = Plugins::load(&cfg, &policy).unwrap();
+        let plan = dispatch(&plugins, "q.test", 1).unwrap();
+        assert_eq!(plan["lookup"]["answer_allow_check"], true);
+        assert!(dispatch(&plugins, "q.cn", 1).unwrap()["lookup"]
+            .get("answer_allow_check")
+            .is_none());
+        for slot in [
+            "group_edge_lookup",
+            "group_edge_batch0",
+            "group_edge_outside",
+        ] {
+            let mut plugins = Plugins::load(&cfg, &policy).unwrap();
+            let original = plugins.tags.remove(slot).unwrap();
+            assert!(dispatch(&plugins, "q.test", 1).is_none());
+            let mut wrong = original.clone();
+            if slot.ends_with("outside") {
+                wrong["ips"] = json!([]);
+            } else {
+                wrong.as_array_mut().unwrap().last_mut().unwrap()["exec"] = json!("accept");
+            }
+            plugins.tags.insert(slot, &wrong);
+            assert!(dispatch(&plugins, "q.test", 1).is_none());
+        }
+        p["upstream_groups"][0]["concurrent"] = json!(2);
+        let single = model(p);
+        for (kind, ips, decision, outside) in [
+            ("A", "192.0.2.0 192.0.2.255", "eligible", 0),
+            ("A", "192.0.2.255 192.0.3.0", "drop", 1),
+            ("AAAA", "2001:db8::1", "drop", 1),
+        ] {
+            let report = predict_sample(&single, "a.test", kind, Some(ips)).unwrap();
+            assert_eq!(report["answer_sample"]["decision"], decision);
+            assert_eq!(report["answer_sample"]["outside"], outside);
+            assert!(!report.to_string().contains(ips));
+        }
+    }
 
     #[test]
     fn empty_address_controls_are_scoped_and_checked_across_batches() {

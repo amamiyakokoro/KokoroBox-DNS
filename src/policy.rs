@@ -446,6 +446,13 @@ pub(crate) fn group_name(name: &str) -> bool {
 }
 
 impl Policy {
+    pub fn restricted_groups(&self) -> impl Iterator<Item = &str> {
+        self.upstream_groups
+            .iter()
+            .filter(|g| g.answer_allow_ips.is_some())
+            .map(|g| g.name.as_str())
+    }
+
     pub fn checks_cname(&self) -> bool {
         self.filter
             .as_ref()
@@ -562,7 +569,7 @@ impl Policy {
             .prepare(&mut plugins, gray, fallback, self.query_log)?;
         if fallback {
             self.resolution
-                .route("fallback", &mut plugins, self.checks_cname());
+                .route("fallback", &mut plugins, self.checks_cname(), None);
         }
         let mut simple = Vec::new();
         for (name, domains) in [
@@ -575,7 +582,7 @@ impl Policy {
             }
             let chain = format!("{name}_route");
             self.resolution
-                .route(name, &mut plugins, self.checks_cname());
+                .route(name, &mut plugins, self.checks_cname(), None);
             if !domains.is_empty() {
                 let set = format!("{name}_domains");
                 plugins
@@ -586,7 +593,7 @@ impl Policy {
             }
         }
         for (i, group) in self.upstream_groups.iter().enumerate() {
-            group
+            let guard = group
                 .append(
                     &mut plugins,
                     listen,
@@ -599,6 +606,7 @@ impl Policy {
                 &format!("group_{}", group.name),
                 &mut plugins,
                 self.checks_cname(),
+                guard,
             );
         }
         ordered(&self.ordered_rules, &names, &mut plugins, &mut rules)?;

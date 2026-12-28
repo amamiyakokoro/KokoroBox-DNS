@@ -1275,6 +1275,35 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("explain-active",q)["route"],"remote")
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_group_answer_ranges_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        def draft(ips):
+            g = dict(name="edge",path="direct",upstreams=[p["local"],p["remote"]],answer_allow_ips=ips)
+            return dict(revision=0,settings=dict(default="group:edge",upstream_groups=[g]))
+        with f.running():
+            for invalid in [None, [], ["::/0","0.0.0.0/0"], ["192.0.2.7/24"], ["::1"]*65]:
+                self.assertEqual(f.request("/api/save",draft(invalid))[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/save",draft(invalid))
+            body = draft(["192.0.2.0/24","2001:db8::/32"])
+            q = dict(name="other.test",qtype="A",answer_ips="192.0.2.1 198.51.100.1")
+            report = f.api("explain",dict(body,**q))
+            self.assertEqual(report,reference.request("/api/explain",dict(body,**q)))
+            self.assertEqual(report["answer_sample"],dict(count=2,outside=1,decision="next_batch"))
+            self.assertNotIn("192.0.2.",json.dumps(report))
+            self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+            a,b = f.api("save",body),reference.request("/api/save",body)
+            folder = f.workspace/a["folder"]
+            self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+            cmd = [f.cli,"explain",folder/"policy.json",q["name"],"A","--answer-ips"]
+            self.assertEqual(json.loads(subprocess.check_output(cmd,input=q["answer_ips"].encode())),report)
+            self.assertNotIn("answer_allow_check",f.api("explain-active",q)["lookup"])
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_empty_address_cli_and_both_editors(self):
         f = self.f
         reference = Editor(f.source, f.cli, f.root/"python", None)

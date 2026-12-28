@@ -889,6 +889,9 @@ def group_rcode_checks(core, trusted, root, contexts):
                        retry_rcodes=codes) for key, codes in [("nx", ["NXDOMAIN"]), ("keep", [])]]
         groups.append(dict(name="empty", path="remote", upstreams=nodes, threshold_ms=2500,
                            retry_rcodes=[], retry_empty_address=True))
+        groups.append(dict(name="single", path="remote", upstreams=nodes[:1], answer_allow_ips=[second.ip]))
+        groups.append(dict(name="bounded", path="remote", upstreams=nodes, threshold_ms=2500,
+                           retry_rcodes=[], answer_allow_ips=["198.51.100.0/24","2001:db8::/48","203.0.113.1"]))
         ordered = [f"group:{g['name']} domain:{g['name']}.test" for g in groups]
         opts = dict(cache_entries=32, deny_ips=["203.0.113.1"])
         with start(Path(tmp), core, trusted, first, second, relay, True, "resolver.test",
@@ -934,6 +937,37 @@ def group_rcode_checks(core, trusted, root, contexts):
             assert not answers(port,True,*key,rcode=2)
             assert all(key in s.questions for s in (first,second))
             print("PASS empty address: A/AAAA, alias only, cached UDP/TCP, final empty/denied, other types and RCODEs via SOCKS5",flush=True)
+            for kind, good, bad in [(1, second.ip, first.ip), (28, "2001:db8::2", "2001:db8:1::2")]:
+                key = ("mixed.bounded.test", kind)
+                first.records[key] = (0,30,[good,bad],["alias.test"])
+                second.records[key] = (0,30,[good])
+                for tcp in (False,True):
+                    row, = answers(port,tcp,*key)
+                    assert row[2] == ip_address(good).packed
+                assert all(s.questions.count(key)==1 for s in (first,second))
+                # No rejected response (including the last batch) may warm the cache.
+                key = ("retry.bounded.test",kind)
+                first.records[key] = second.records[key] = (0,30,[bad])
+                assert not answers(port,True,*key,rcode=2)
+                first.records[key] = (0,30,[good])
+                row, = answers(port,False,*key)
+                assert row[2] == ip_address(good).packed
+                assert first.questions.count(key)==2 and second.questions.count(key)==1
+            for code in (0,3):
+                key = (f"empty{code}.bounded.test",1)
+                first.records[key] = (code,30,[])
+                assert not answers(port,False,*key,rcode=code)
+                assert key in first.questions and key not in second.questions
+            key = ("single.test",1)
+            assert not answers(port,False,*key,rcode=2)
+            first.records[key] = (0,30,[second.ip])
+            assert answers(port,True,*key)[0][2] == ip_address(second.ip).packed
+            assert first.questions.count(key)==2 and key not in second.questions
+            key = ("deny.bounded.test",1)
+            first.records[key] = (0,30,["203.0.113.1"])
+            assert answers(port,True,*key)[0][2] == ip_address(second.ip).packed
+            assert all(key in s.questions for s in (first,second))
+            print("PASS group ranges: mixed A/AAAA and CNAME, SOCKS5 backup, global deny, final SERVFAIL and recovery",flush=True)
             name = "last.nx.test"
             for s in (first, second):
                 s.records[name, 28] = (3, 30, [])
@@ -982,7 +1016,8 @@ def group_checks(core, trusted, root, contexts):
             # The relay will refuse the first destination. Neither may be dialed directly.
             dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))),
             dict(name="negative", path="direct", upstreams=list(map(endpoint, (second, third, first))),
-                 concurrent=2, threshold_ms=2500, retry_rcodes=["NXDOMAIN"],retry_empty_address=True)]
+                 concurrent=2, threshold_ms=2500, retry_rcodes=["NXDOMAIN"],retry_empty_address=True,
+                 answer_allow_ips=[first.ip])]
         settings = dict(cache_entries=100, deny_ips=imported("ip_set", "203.0.113.9\n"),
                         ddns_domains=["dyn.group.test"], ddns_ttl=4, upstream_log=True)
         with start(Path(tmp), core, trusted, first, remote, relay, True,
@@ -1041,6 +1076,14 @@ def group_checks(core, trusted, root, contexts):
                     time.sleep(.01)
                 assert all(server.questions.count(key) == 1 for server in (first, second, third))
             print("PASS parallel NXDOMAIN and NODATA batches to direct DoH backup", flush=True)
+            key = ("range.negative.test",1)
+            check(key[0],first)
+            for _ in range(50):
+                if all(key in s.questions for s in (second,third)):
+                    break
+                time.sleep(.01)
+            assert all(s.questions.count(key)==1 for s in (first,second,third))
+            print("PASS parallel direct DoH answers outside group range reach allowed backup",flush=True)
             original = first.answer
 
             def slow(*args):

@@ -16,16 +16,18 @@ pub(super) struct Group {
     path: Path,
     concurrent: Option<usize>,
     threshold_ms: Option<u16>,
-    #[serde(default, deserialize_with = "explicit_codes")]
+    #[serde(default, deserialize_with = "explicit_list")]
     retry_rcodes: Option<Vec<String>>,
     #[serde(default)]
     retry_empty_address: bool,
+    #[serde(default, deserialize_with = "explicit_list")]
+    pub(super) answer_allow_ips: Option<Vec<String>>,
     pub upstreams: Vec<Upstream>,
 }
 
 // Omission preserves v0.4.0. An explicit empty list disables RCODE retries.
 // Reject null rather than silently restoring defaults.
-fn explicit_codes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+fn explicit_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
     Vec::<String>::deserialize(d).map(Some)
 }
 
@@ -51,7 +53,7 @@ impl Group {
         proxy: Option<SocketAddr>,
         deny: bool,
         observed_group: Option<usize>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<Value>, String> {
         let width = self.concurrent.unwrap_or(1);
         let threshold = self.threshold_ms.unwrap_or(500);
         if !(1..=6).contains(&self.upstreams.len())
@@ -88,6 +90,23 @@ impl Group {
             Path::Direct => None,
         };
         let base = format!("group_{}", self.name);
+        // resp_ip matches ANY A/AAAA in Answer. Test the complement so a
+        // mixed reply cannot pass on the strength of one allowed address.
+        let guard = if let Some(allowed) = &self.answer_allow_ips {
+            if !(1..=64).contains(&allowed.len()) {
+                return Err("answer_allow_ips requires 1..64 entries".into());
+            }
+            let outside = crate::networks::cidrs(allowed, true)
+                .map_err(|e| format!("answer_allow_ips: {e}"))?;
+            if outside.is_empty() {
+                return Err("answer_allow_ips cannot cover all addresses".into());
+            }
+            let tag = format!("{base}_outside");
+            plugins.push(json!({"tag":tag,"type":"ip_set","args":{"ips":outside}}));
+            Some(json!({"matches":[format!("resp_ip ${tag}")],"exec":"drop_resp"}))
+        } else {
+            None
+        };
         let mut sockets = HashSet::new();
         let mut endpoints = Vec::new();
         for (i, server) in self.upstreams.iter().enumerate() {
@@ -130,12 +149,14 @@ impl Group {
             if deny {
                 steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
             }
+            steps.extend(guard.iter().cloned());
             plugins.push(json!({"tag":id,"type":"sequence","args":steps}));
             plugins.push(json!({"tag":tag,"type":"fallback","args":{"primary":id,
                 "secondary":format!("{base}_batch{}_next",i+1),
                 "threshold":threshold,"always_standby":false}}));
         }
-        Ok(())
+        // The route also checks the final selection inside its cache continuation.
+        Ok(guard)
     }
 }
 

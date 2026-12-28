@@ -228,12 +228,35 @@ function retryFields(row, codes, emptyAddress) {
   empty.setAttribute("aria-describedby","empty_address_hint");
   if (emptyAddress === false) empty.dataset.explicit = "false";
 }
+function groupAnswerScope(row, ips) {
+  const enabled = groupControl(row,"limit_answers","限制群組回覆 IP");
+  enabled.type = "checkbox";
+  enabled.checked = ips !== undefined;
+  enabled.setAttribute("role","switch");
+  enabled.setAttribute("aria-describedby","group_ips_hint");
+  enabled.parentElement.className = "switch";
+  const label = document.createElement("label");
+  label.textContent = t("允許的回覆 IP 或網段");
+  const field = document.createElement("textarea");
+  field.dataset.field = "answer_allow_ips";
+  field.setAttribute("aria-describedby","group_ips_hint");
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.rows = 3;
+  field.placeholder = "192.0.2.0/24\n2001:db8::/32";
+  field.value = (ips ?? []).join("\n");
+  label.append(field);
+  row.append(label);
+  enabled.onchange = () => { label.hidden = field.disabled = !enabled.checked; };
+  enabled.onchange();
+}
 function describeGroup(row) {
   const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
   const items = row.querySelectorAll(".endpoint");
   row.querySelector("strong").textContent = value("name") || t("未命名群組");
   row.querySelector("small").textContent = t(value("path") === "direct" ? "直連" : "沿用境外路徑")
-    + " · " + t("{0} 個上游", items.length);
+    + " · " + t("{0} 個上游", items.length)
+    + (row.querySelector('[data-field="limit_answers"]').checked ? " · " + t("限制群組回覆 IP") : "");
   const n = Number(value("concurrent") || 1);
   const batch = Number.isInteger(n) && n >= 1 && n <= 3;
   const custom = row.querySelector('[data-field="custom_retries"]');
@@ -336,6 +359,7 @@ function addGroup(group = {}) {
   groupButton(actions, "delete", "移除群組", () => row.remove());
   row.append(fields);
   retryFields(row, group.retry_rcodes, group.retry_empty_address);
+  groupAnswerScope(row, group.answer_allow_ips);
   row.append(list, actions);
   groupList.append(row);
   return name;
@@ -375,6 +399,11 @@ function readGroups() {
     if (empty.checked && group.upstreams.length <= (group.concurrent ?? 1))
       throw Error(t("空位址備援需要至少兩批上游"));
     if (empty.checked || empty.dataset.explicit === "false") group.retry_empty_address = empty.checked;
+    if (row.querySelector('[data-field="limit_answers"]').checked) {
+      const ips = read(row,"answer_allow_ips").split("\n").map(line => line.trim()).filter(Boolean);
+      if (!ips.length || ips.length > 64) throw Error(t("群組允許的回覆 IP 須為 1 至 64 筆"));
+      group.answer_allow_ips = ips;
+    }
     return group;
   });
 }
@@ -1887,21 +1916,29 @@ function describeSample(result, member = false, more = false) {
   }
   if (!Number.isInteger(s?.count) || s.count < 1 || s.count > 32 || !decisions.has(s.decision)) invalid();
   const primary = ["gray","fallback"].includes(result.route);
+  const restricted = result.lookup?.answer_allow_check;
+  if (restricted !== undefined || s.outside !== undefined) {
+    if (restricted !== true || result.route !== "group" || !Number.isInteger(s.outside) ||
+        s.outside < 0 || s.outside > s.count || !Array.isArray(result.lookup.upstreams) ||
+        !result.lookup.upstreams.length || result.lookup.deny_ip_check !== (s.denied !== undefined)) invalid();
+    const backup = member ? more : result.lookup.upstreams.length > 1;
+    if (s.decision !== (s.outside || s.denied ? (backup ? "next_batch" : "drop") : "eligible")) invalid();
+  }
   if ((primary && (!["any","all"].includes(s.require) || s.local === undefined)) ||
       (result.lookup?.deny_ip_check && s.denied === undefined) ||
-      (s.decision === "eligible" && ((!primary && s.denied !== 0) || s.denied || s.prefer_remote ||
+      (s.decision === "eligible" && ((!primary && !restricted && s.denied !== 0) || s.denied || s.prefer_remote ||
         (primary && (s.local === 0 || (s.require === "all" && s.local !== s.count)))))) invalid();
   if (member) {
     if (result.lookup?.deny_ip_check !== (s.denied !== undefined) ||
         (!primary && [s.local,s.prefer_remote,s.require].some(v => v !== undefined))) invalid();
     const rejected = s.denied || s.prefer_remote || s.local === 0 || (s.require === "all" && s.local !== s.count);
     const expected = primary ? (rejected ? "remote_backup" : "eligible") :
-      s.denied ? (more ? "next_batch" : "drop") : s.denied === 0 ? "eligible" : "unchecked";
+      s.denied || s.outside ? (more ? "next_batch" : "drop") : s.denied === 0 || restricted ? "eligible" : "unchecked";
     if (s.decision !== expected) invalid();
   }
   const lines = [t("假設回覆 · {0} 筆 IP",s.count) + " · " + t(decisions.get(s.decision))];
   for (const [key,label] of [["local","本地清單命中 {0} / {1}"],["prefer_remote","偏好境外清單命中 {0} / {1}"],
-                             ["denied","拒絕清單命中 {0} / {1}"]]) {
+                             ["outside","群組允許範圍外 {0} / {1}"], ["denied","拒絕清單命中 {0} / {1}"]]) {
     if (s[key] === undefined) continue;
     if (!Number.isInteger(s[key]) || s[key] < 0 || s[key] > s.count) invalid();
     lines.push(t(label,s[key],s.count));
@@ -2026,6 +2063,8 @@ function describeRoute(result) {
       const fb = lookup.fallback;
       lines.push(fb.threshold_ms + " ms · " + t(fb.primary_match === "all_local_ips" ? "要求全部 IP 符合本地清單" : "任一 IP 命中即可"));
     }
+    if (lookup.answer_allow_check !== undefined) lines.push(result.route === "group" && lookup.answer_allow_check === true
+      ? t("限制群組回覆 IP") : t("無法判定回覆 IP 條件"));
     if (lookup.deny_ip_check) lines.push(t("檢查拒絕 IP"));
     if (lookup.cname_filter !== undefined) lines.push(validCnameFilter(lookup.cname_filter)
       ? t("選定回答後檢查 CNAME 目標，含快取命中") : t("情境資料缺漏或矛盾，無法判定。"));

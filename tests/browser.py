@@ -1229,6 +1229,35 @@ def check_languages(tab, editor, tmp):
         assert tab.js("!('idle_timeout' in settings().remote) && !('enable_pipeline' in settings().remote)")
         tab.click("#show_groups")
         tab.click("#add_group")
+        assert {"en":"Restrict group answer IPs","zh-Hant":"限制群組回覆 IP","zh-Hans":"限制组内响应 IP"}[lang] in tab.text("group_list")
+        assert tab.js("""(() => {
+            const box = el('group_list').querySelector('[data-field=limit_answers]');
+            box.focus();
+            return document.activeElement===box && box.labels.length===1 && !box.checked &&
+              box.getAttribute('role')==='switch' && box.getAttribute('aria-describedby')==='group_ips_hint';
+        })()""")
+        tab.call("Input.dispatchKeyEvent",type="keyDown",key=" ",code="Space",windowsVirtualKeyCode=32)
+        tab.call("Input.dispatchKeyEvent",type="keyUp",key=" ",code="Space",windowsVirtualKeyCode=32)
+        assert tab.js("""(() => {
+            const field=el('group_list').querySelector('[data-field=answer_allow_ips]');
+            field.focus();
+            return document.activeElement===field && field.labels.length===1 &&
+              field.getAttribute('aria-describedby')==='group_ips_hint';
+        })()""")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "64" in tab.text("notice"),tab.text("notice")
+        tab.click('[data-field="limit_answers"]')
+        assert tab.js("!('answer_allow_ips' in settings().upstream_groups[0])")
+        assert tab.js("""(() => {
+            const lookup={answer_allow_check:true,deny_ip_check:false,upstreams:[{}]};
+            const test=outside=>describeSample({route:'group',lookup,answer_sample:{count:1,decision:'eligible',outside}});
+            if (!test(0).includes('0 / 1')) return false;
+            for (const bad of [undefined,null,'0',-1,1,2]) {
+                try { test(bad); return false; } catch {}
+            }
+            return true;
+        })()""")
         custom = '[data-field="custom_retries"]'
         assert tab.js("el('group_list').querySelector('[data-field=custom_retries]').disabled")
         empty = '[data-field="retry_empty_address"]'
@@ -2413,6 +2442,16 @@ def exercise(tab, tmp):
         text = tab.text("test_result")
         assert "缺少所求位址時啟動下一批" in text and "NODATA → 轉往下一批" in text
         assert text.count("NODATA → 保留負面回答") == 1
+        tab.click('[data-field="limit_answers"]')
+        assert not tab.text("test_result")
+        group_field("answer_allow_ips","192.0.2.0/24\n2001:db8::/48")
+        tab.fill("outcomes","IP=192.0.2.10,198.51.100.7\nIP=192.0.2.11")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert "群組允許範圍外 1 / 2" in text and "群組允許範圍外 0 / 1" in text and "本批回覆遭拒" in text,text
+        group_field("answer_allow_ips","192.0.2.0/24\n2001:db8::/32")
+        assert not tab.text("test_result")
         tab.click('[data-field="NXDOMAIN"]')
         tab.fill("outcomes","")
         group_field("path", "direct")
@@ -2436,6 +2475,8 @@ def exercise(tab, tmp):
         assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
         assert native.policy["upstream_groups"][0]["retry_rcodes"] == ["NXDOMAIN"]
         assert native.policy["upstream_groups"][0]["retry_empty_address"] is True
+        assert native.policy["upstream_groups"][0]["answer_allow_ips"] == ["192.0.2.0/24","2001:db8::/32"]
+        assert tab.js("settings().upstream_groups[0].answer_allow_ips.join()==='192.0.2.0/24,2001:db8::/32'")
         assert tab.js("settings().upstream_groups[0].retry_empty_address===true")
         assert tab.js("settings().upstream_groups[0].retry_rcodes.join() === 'NXDOMAIN'")
         backup = native.policy["upstream_groups"][0]["upstreams"][1]

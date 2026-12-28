@@ -219,7 +219,13 @@ impl Resolution {
         Ok(())
     }
 
-    pub fn route(&self, name: &str, plugins: &mut Vec<Value>, check_cname: bool) {
+    pub fn route(
+        &self,
+        name: &str,
+        plugins: &mut Vec<Value>,
+        check_cname: bool,
+        group_guard: Option<Value>,
+    ) {
         let mut steps = Vec::new();
         if self.cache_entries > 0 {
             let cache = format!("{name}_cache");
@@ -277,7 +283,10 @@ impl Resolution {
             steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
         }
 
+        let restricted = group_guard.is_some();
+        steps.extend(group_guard);
         if check_cname
+            || restricted
             || self.ddns_ttl.is_some()
             || self.response_ttl_max.is_some()
             || !self.deny_ips.is_empty()

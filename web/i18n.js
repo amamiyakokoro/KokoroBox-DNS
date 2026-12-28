@@ -2,6 +2,11 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["限制群組回覆 IP",["Restrict group answer IPs","限制组内响应 IP"]],
+  ["允許的回覆 IP 或網段",["Allowed answer IPs or networks","允许的响应 IP 或网段"]],
+  ["群組允許的回覆 IP 須為 1 至 64 筆",["Enter 1–64 allowed answer IPs or networks","组内允许的响应 IP 须为 1 至 64 条"]],
+  ["群組允許範圍外 {0} / {1}",["Outside group range: {0} / {1}","组内允许范围外 {0} / {1}"]],
+  ["每行一個 IPv4、IPv6 或 CIDR，最多 64 筆。任何 A 或 AAAA 超出範圍就捨棄整份回答，有備援時改查下一批。關閉並儲存會移除此限制與清單。",["One IPv4, IPv6 or CIDR per line, up to 64. Any out-of-range A or AAAA discards the whole answer and triggers the next batch if available. Turning this off and saving removes the restriction and list.","每行一个 IPv4、IPv6 或 CIDR，最多 64 条。任何 A 或 AAAA 超出范围就丢弃整份回答，有备用时改查下一批。关闭并保存会移除此限制与列表。"]],
   ["空位址備援",["Retry missing A / AAAA answers","空地址备用"]],
   ["至少兩批才能啟用。A 或 AAAA 回覆為 NOERROR 卻缺少所求類型時，改查下一批。這會向其他上游傳送查詢，可能繞過上游過濾。末批保留原回答。",["Requires two or more batches. Retry in the next batch if a NOERROR reply lacks the requested A or AAAA record. This shares the query with other resolvers and may bypass upstream filtering. Keep the last batch’s reply.","至少两批才能启用。A 或 AAAA 响应为 NOERROR 却缺少所请求类型时，改查下一批。这会向其他上游发送查询，可能绕过上游过滤。末批保留原响应。"]],
   ["空位址備援需要至少兩批上游",["Retrying missing addresses requires at least two upstream batches","空地址备用需要至少两批上游"]],
