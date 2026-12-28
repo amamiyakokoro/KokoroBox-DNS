@@ -456,6 +456,59 @@ fn upstream_connection_cli_rejects_ignored_dot_timeout() {
 }
 
 #[test]
+fn typed_filter_cli_explain_and_validation() {
+    let dir = std::env::temp_dir().join(format!("kb-filter-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("policy.json");
+    let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+    p["filter"] = serde_json::json!({"enabled":true,"response":"nodata",
+        "rules":["||ads.example^$dnstype=HTTPS|SVCB","@@||ok.ads.example^$dnstype=HTTPS"]});
+    std::fs::write(&source, p.to_string()).unwrap();
+    for (name, kind, route, exception) in [
+        ("ads.example", "svcb", "blocked", false),
+        ("ads.example", "A", "remote", false),
+        ("ok.ads.example", "65", "remote", true),
+        ("ok.ads.example", "64", "blocked", false),
+    ] {
+        let result = cli()
+            .arg("explain")
+            .arg(&source)
+            .args([name, kind])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["route"], route);
+        assert_eq!(report["filter_exception"], exception);
+        if route == "blocked" {
+            assert_eq!(report["rcode"], 0);
+        }
+    }
+    p["filter"]["rules"][1] = "||private.example^$dnstype=HTTPS|HTTPS".into();
+    std::fs::write(&source, p.to_string()).unwrap();
+    for (lang, error) in [
+        ("en", "filter line 2"),
+        ("zh-Hant", "過濾規則 #2"),
+        ("zh-Hans", "过滤规则 #2"),
+    ] {
+        let result = cli()
+            .args(["--lang", lang, "check"])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            message.contains(error)
+                && message.contains("dnstype")
+                && !message.contains("private.example"),
+            "{message}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn group_rcode_overrides_drive_cli_outcomes() {
     let dir = std::env::temp_dir().join(format!("kb-retry-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

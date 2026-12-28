@@ -367,6 +367,13 @@ dialog .fields{gap:12px}
 .control-bar select,.filter-heading select{width:auto}
 .control-bar .find>svg{width:16px;height:16px}
 #filters .filter-heading{margin-bottom:16px}
+.typed-fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-bottom:10px}
+.typed-fields label{min-width:0;flex:1 1 128px}
+.typed-fields label:first-child{flex:2 1 230px}
+.typed-fields :is(select,input,button){margin:6px 0 0;height:40px}
+#typed_status:not(:empty){display:block;margin-top:8px}
+#typed_status.bad{color:var(--red)}
+@media(max-width:540px){.typed-fields label:first-child,.typed-fields button{flex-basis:100%}}
 .filter-heading>div{margin-right:auto;font-size:16px}
 .filter-heading>label,#ad_match,#log_count{color:var(--muted);font-size:12px}
 #filters .import-feedback{margin-top:-5px}

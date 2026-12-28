@@ -127,6 +127,7 @@ function listSources() {
 }
 
 function updateCount() {
+  clearTypedStatus();
   resetFind();
   listSources();
   el("count").textContent = t("{0} 個非空白行", el("rules").value.split("\n").filter(x => x.trim()).length);
@@ -687,6 +688,7 @@ function fill() {
   el("enabled").checked = f.enabled === true;
   el("sourceId").value = el("expectedHash").value = "";
   el("importStatus").textContent = "";
+  resetTypedRule();
   el("rules").value = (f.rules || []).join("\n");
   el("response").value = f.response || "nxdomain";
   groupList.replaceChildren();
@@ -826,7 +828,7 @@ let baseline = [], metricsSequence = 0;
 function draftValues() {
   const fields = document.querySelectorAll("#pages input,#pages textarea,#pages select");
   return Array.from(fields)
-    .filter(f => f.type !== "file" && !f.closest("#live_panel,#series,#route_test,#set_import,#saved_drafts")
+    .filter(f => f.type !== "file" && !f.closest("#typed_filter,#live_panel,#series,#route_test,#set_import,#saved_drafts")
       && !["sourceId","expectedHash","search","rule_search","ad_search","log_result","log_cache"].includes(f.id))
     .map(f => f.type === "checkbox" ? f.checked : f.value);
 }
@@ -1292,6 +1294,7 @@ function lock() {
   unlocking(false);
   token = "";
   clearSeries();
+  resetTypedRule();
   forgetImport();
   data = undefined;
   clearOverview();
@@ -1419,6 +1422,38 @@ function forgetImport() {
   lastImport = undefined;
   el("undoImport").hidden = true;
 }
+function clearTypedStatus() {
+  el("typed_status").textContent = "";
+  el("typed_domain").removeAttribute("aria-invalid");
+}
+function resetTypedRule() {
+  clearTypedStatus();
+  el("typed_domain").value = "";
+  el("typed_mode").selectedIndex = el("typed_kind").selectedIndex = 0;
+}
+el("typed_filter").oninput = clearTypedStatus;
+el("typed_add").onclick = () => {
+  if (!data || el("workspace").inert) return;
+  const field = el("typed_domain"), status = el("typed_status");
+  const domain = logDomain(field.value.trim());
+  const valid = domain.includes(".");
+  status.classList.toggle("bad", !valid);
+  if (!valid) {
+    field.setAttribute("aria-invalid", "true");
+    status.textContent = t("請輸入至少兩段的 ASCII 網域，例如 ads.example。");
+    field.focus();
+    return;
+  }
+  const prefix = el("typed_mode").value === "allow" ? "@@" : "";
+  const rule = prefix + "||" + domain + "^$dnstype=" + el("typed_kind").value;
+  const rules = el("rules");
+  const line = rules.value && !rules.value.endsWith("\n") ? "\n" : "";
+  rules.value += line + rule;
+  rules.dispatchEvent(new Event("input", {bubbles:true}));
+  field.value = "";
+  status.textContent = el("enabled").checked ? t("規則已加入草稿，請檢查差異。") : t("規則已加入草稿。過濾仍未啟用。");
+  rules.scrollTop = rules.scrollHeight;
+};
 el("rules").oninput = () => {
   forgetImport();
   el("importStatus").textContent = "";
@@ -1878,6 +1913,7 @@ function describeRoute(result) {
   if (result.redirected) lines.push(t("已套用重新導向"));
   if (result.filter_exception) lines.push(t("已套用過濾例外"));
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
+  if (result.route === "blocked" && result.rcode === 0) lines.push(t("NODATA · 空回答"));
   const lookup = result.lookup;
   if (!lookup && ["local","remote","group","gray","fallback"].includes(result.route)) {
     lines.push(t("無法判定上游路徑"),t("無法判定快取或 DDNS 設定"));
@@ -2039,7 +2075,8 @@ async function explain(active, batch = false) {
   }
 };
 el("workspace").oninput = e => {
-  if (e.target.id.startsWith("series_")) return;
+  if (e.target.id.startsWith("series_") || e.target.id.startsWith("typed_")) return;
+  if (e.target.id === "enabled") clearTypedStatus();
   if ([finder,adSearch,logQuery,logResult,logCache].includes(e.target)) return;
   if (e.target === source) drawRules();
   trackEdits();
@@ -2179,7 +2216,11 @@ function showDiff(result, base) {
   const changed = describeChanges(changes);
   const status = result.folder ? t("已儲存草稿至 {0}，未套用。", result.folder) : t("離線檢查通過，未儲存。");
   const detail = changed.length ? t("，已變更 {0}", changed.join(t("、"))) : t("沒有差異");
-  note(status + t("封鎖 {0}，例外 {1}。與「{2}」相比{3}。", result.counts.deny || 0, result.counts.allow || 0, base, detail));
+  const typed = prefix => Object.entries(result.counts).reduce((sum,[key,n]) =>
+    key.startsWith(prefix + "_") ? sum + n : sum, 0);
+  const blocks = typed("deny"), exceptions = typed("allow");
+  const extra = blocks || exceptions ? " " + t("另按類型計算，封鎖 {0}，例外 {1}。", blocks, exceptions) : "";
+  note(status + t("封鎖 {0}，例外 {1}。與「{2}」相比{3}。", result.counts.deny || 0, result.counts.allow || 0, base, detail) + extra);
   el("hashes").textContent = t("可編輯欄位 SHA-256") + "　" + before.slice(0,12) + " → " + after.slice(0,12);
   el("before").textContent = base + "　" + before;
   el("after").textContent = (result.folder ? t("已儲存草稿") : t("預覽草稿")) + "　" + after;

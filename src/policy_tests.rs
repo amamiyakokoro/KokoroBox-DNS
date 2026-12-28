@@ -1378,6 +1378,103 @@ fn reject_invalid_or_conflicting_client_tls() {
 }
 
 #[test]
+fn typed_filters_intersect_global_rules_without_changing_route_order() {
+    let mut p = policy();
+    p["ordered_rules"] = json!([
+        "local full:keep.test",
+        "nxdomain qtype:65",
+        "local domain:test"
+    ]);
+    p["records"] = json!({"hosts":["pc.test 192.0.2.1"], "redirects":["alias.test ads.test"]});
+    p["filter"] = json!({"enabled":true,"response":"nodata","rules":[
+        "||ads.test^$dnstype=AAAA|HTTPS|SVCB", "||ADS.TEST^$dnstype=AAAA",
+        "@@||ok.ads.test^$dnstype=HTTPS", "@@||trusted.ads.test^",
+        "||all.test^", "@@||v4.all.test^$dnstype=A", "||v4.all.test^$dnstype=A",
+        "||pc.test^$dnstype=AAAA","||home.arpa^$dnstype=A","||localhost.test^$dnstype=HTTPS",
+        "||mx.test^$dnstype=CNAME|MX|TXT","@@||alias.test^$dnstype=AAAA","||alias.test^$dnstype=AAAA"
+    ]});
+    let compiled = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&compiled, "deny_28")["args"]["exps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let model = serde_json::from_value(p).unwrap();
+    for (q, kind, route, exception) in [
+        ("ads.test", "A", "local", false),
+        ("ads.test", "AAAA", "blocked", false),
+        ("sub.ads.test", "SVCB", "blocked", false),
+        ("ads.test", "65", "blocked", false),
+        ("notads.test", "64", "local", false),
+        ("ads.test", "MX", "local", false),
+        ("ok.ads.test", "HTTPS", "nxdomain", true),
+        ("ok.ads.test", "AAAA", "blocked", false),
+        ("trusted.ads.test", "SVCB", "local", true),
+        ("trusted.ads.test", "A", "local", false),
+        ("v4.all.test", "A", "local", true),
+        ("v4.all.test", "AAAA", "blocked", false),
+        ("all.test", "65535", "blocked", false),
+        ("all.test", "PTR", "refused", false),
+        ("all.test", "TXT", "blocked", false),
+        ("pc.test", "A", "static", false),
+        ("pc.test", "AAAA", "blocked", false),
+        ("pc.home.arpa", "A", "refused", false),
+        ("alias.test", "AAAA", "blocked", true),
+        ("keep.test", "HTTPS", "local", false),
+        ("mx.test", "TXT", "blocked", false),
+        ("mx.test", "MX", "blocked", false),
+        ("mx.test", "CNAME", "blocked", false),
+        ("mx.test", "A", "local", false),
+    ] {
+        let r = crate::explain::predict(&model, q, kind).unwrap();
+        assert_eq!(r["route"], route, "{q} {kind}");
+        assert_eq!(r["filter_exception"], exception, "{q} {kind}");
+        if route == "blocked" {
+            assert_eq!(r["rcode"], 0);
+            assert!(r.get("lookup").is_none());
+        }
+        if q == "alias.test" {
+            assert_eq!(r["redirected"], true);
+        }
+        if route == "nxdomain" {
+            assert_eq!(r["rule"], 2);
+        }
+        if q == "keep.test" {
+            assert_eq!(r["rule"], 1);
+        }
+    }
+}
+
+#[test]
+fn typed_filters_reject_unsupported_modifiers_even_when_disabled() {
+    let mut p = policy();
+    for rule in [
+        "||a.test^$dnstype=",
+        "||a.test^$dnstype=PTR",
+        "||a.test^$dnstype=65",
+        "a.test$dnstype=A",
+        "@@||a.test^$dnstype=~HTTPS",
+        "||a.test^$dnstype=A|A",
+        "||a.test^$dnstype=AAAA|",
+        "||a.test^$dnstype=MX||TXT",
+        "||a.test^$dnstype=aaaa",
+        "||a.test^$dnstype=A,important",
+        "||a.test^$dnstype=A^$dnstype=AAAA",
+    ] {
+        p["filter"] = json!({"enabled":false,"rules":["! ignored",rule]});
+        let err = compile(p.clone()).unwrap_err();
+        assert!(
+            err.starts_with("filter line 2:") && !err.contains("a.test"),
+            "{rule}: {err}"
+        );
+    }
+    p["filter"] = json!({"enabled":false,"rules":["||a.test^$dnstype=A"]});
+    assert_eq!(compile(p).unwrap(), compile(policy()).unwrap());
+}
+
+#[test]
 fn block_before_routing_with_allow_override_and_opt_in_summary() {
     let mut input = policy();
     input["filter"] =

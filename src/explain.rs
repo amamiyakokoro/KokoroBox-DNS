@@ -57,6 +57,7 @@ fn qtype(text: &str) -> Option<u16> {
         "MX" => Some(15),
         "TXT" => Some(16),
         "AAAA" => Some(28),
+        "SVCB" => Some(64),
         "HTTPS" => Some(65),
         s if s.bytes().all(|b| b.is_ascii_digit()) => s.parse().ok().filter(|n| *n > 0),
         _ => None,
@@ -76,20 +77,21 @@ fn matcher(p: &Plugins, name: &str, pattern: &str) -> Option<bool> {
 }
 
 fn matches_name(p: &Plugins, name: &str, expr: &str) -> Option<bool> {
-    if let Some(tag) = expr.strip_prefix('$') {
-        for pattern in p.tags.get(tag)?["exps"].as_array()? {
-            if matcher(p, name, pattern.as_str()?)? {
-                return Some(true);
+    let mut hit = false;
+    for token in expr.split_ascii_whitespace() {
+        if let Some(tag) = token.strip_prefix('$') {
+            let expressions = p.tags.get(tag)?["exps"].as_array()?;
+            for pattern in expressions {
+                if matcher(p, name, pattern.as_str()?)? {
+                    hit = true;
+                    break;
+                }
             }
-        }
-    } else {
-        for pattern in expr.split_ascii_whitespace() {
-            if matcher(p, name, pattern)? {
-                return Some(true);
-            }
+        } else {
+            hit |= matcher(p, name, token)?;
         }
     }
-    Some(false)
+    Some(hit)
 }
 
 fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
@@ -396,7 +398,7 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
         let Some(test) = step["matches"][0].as_str() else {
             continue;
         };
-        if test == "qtype 65" {
+        if test == "qtype 65" && step["exec"] == "reject 3" {
             line += 1;
             if kind == 65 {
                 hit(line, "qtype");
@@ -454,19 +456,22 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
         if let Some(conditions) = step.get("matches") {
             for condition in conditions.as_array()? {
                 let cond = condition.as_str()?;
-                let matched = match cond {
-                    "qtype 12" => kind == 12,
-                    "qtype 28" => kind == 28,
-                    "qtype 65" => kind == 65,
-                    "has_resp" => ptr,
-                    _ => {
-                        let positive = cond.strip_prefix('!').unwrap_or(cond);
-                        let hit = matches_name(p, name, positive.strip_prefix("qname ")?)?;
-                        // The deny predicate must have matched before this exception.
-                        exception |= hit && cond == "!qname $allow";
-                        hit != cond.starts_with('!')
+                let positive = cond.strip_prefix('!').unwrap_or(cond);
+                let hit = if let Some(types) = positive.strip_prefix("qtype ") {
+                    let mut found = false;
+                    for token in types.split_ascii_whitespace() {
+                        found |= token.parse::<u16>().ok()? == kind;
                     }
+                    found
+                } else if positive == "has_resp" {
+                    ptr
+                } else {
+                    let hit = matches_name(p, name, positive.strip_prefix("qname ")?)?;
+                    // The type and deny predicates have already matched.
+                    exception |= hit && cond.starts_with("!qname $allow");
+                    hit
                 };
+                let matched = hit != cond.starts_with('!');
                 if !matched {
                     continue 'step;
                 }
@@ -509,6 +514,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             "goto blocked" => {
                 let reject = p.tags.get("blocked")?.as_array()?.last()?;
                 report["rcode"] = match reject["exec"].as_str()? {
+                    "reject 0" => json!(0),
                     "reject 3" => json!(3),
                     "reject 5" => json!(5),
                     _ => return None,
@@ -563,7 +569,8 @@ fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
     if !valid_name(&query) {
         return Err("invalid query name");
     }
-    let kind = qtype(kind).ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, HTTPS or 1..65535")?;
+    let kind =
+        qtype(kind).ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, SVCB, HTTPS or 1..65535")?;
     Ok((query, kind))
 }
 

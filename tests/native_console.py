@@ -1092,6 +1092,44 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_typed_filters_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        rules = ["||ads.example^$dnstype=SVCB|HTTPS", "@@||ok.ads.example^$dnstype=HTTPS",
+                 "||all.example^", "@@||v4.all.example^$dnstype=A"]
+        def draft(lines):
+            return dict(revision=0,settings=dict(filter=dict(enabled=True, response="nodata", rules=lines)))
+        with f.running():
+            for op in ("/api/preview", "/api/save"):
+                bad = draft(rules + ["||private.test^$dnstype=HTTPS|~TXT"])
+                self.assertEqual(f.request(op,bad)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request(op,bad)
+            self.assertEqual((f.revision, reference.revision), (0,0))
+            body = draft(rules)
+            q = dict(name="ads.example", qtype="SVCB")
+            plan = f.api("explain",dict(body,**q))
+            self.assertEqual(plan, reference.request("/api/explain",dict(body,**q)))
+            self.assertEqual((plan["route"],plan["rcode"]),("blocked",0))
+            cases = ("ads.example SVCB blocked via=none\nads.example A remote\n"
+                     "ok.ads.example HTTPS remote\nv4.all.example A remote\nv4.all.example AAAA blocked")
+            batch = dict(body, cases=cases)
+            result = f.api("route-check",batch)
+            self.assertEqual(result,reference.request("/api/route-check",batch))
+            self.assertEqual(result["passed"],5)
+            preview = f.api("preview",body)
+            self.assertEqual(preview,reference.request("/api/preview",body))
+            for key in ("deny", "deny_64", "deny_65", "allow_1", "allow_65"):
+                self.assertEqual(preview["counts"][key],1)
+            a,b = f.api("save",body),reference.request("/api/save",body)
+            left,right = f.workspace/a["folder"],reference.workspace/b["folder"]
+            self.assertEqual((left/"mosdns.json").read_bytes(),(right/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+            self.assertEqual(f.api("state")["settings"]["filter"],body["settings"]["filter"])
+            self.assertEqual(f.api("explain-active",q)["route"],"remote")
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_group_retry_codes_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

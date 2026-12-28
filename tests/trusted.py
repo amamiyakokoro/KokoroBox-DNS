@@ -47,7 +47,7 @@ def check_pair(port, suffix, ip=None):
 
 @contextmanager
 def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
-          resolution=None, *, records=None, front_test=False, unreachable_lan=False, pair=None, standby=False, ordered=None, groups=None):
+          resolution=None, *, records=None, filtering=None, front_test=False, unreachable_lan=False, pair=None, standby=False, ordered=None, groups=None):
     policy, config = folder / "policy.json", folder / "config.json"
     data = json.loads((ROOT / "examples/policy.json").read_text())
     # A working default must never rescue a failed explicit remote query.
@@ -56,6 +56,9 @@ def start(folder, core, trusted, local, remote, relay, proxied, expected_name,
         data["query_log"] = True
         data["filter"] = dict(enabled=True, rules=["blocked.remote.example"])
         data["records"] = dict(hosts=["private.home.arpa 192.0.2.82"])
+    if filtering:
+        data["filter"] = filtering
+        data["query_log"] = True
     if records:
         data["records"] = records
     if resolution:
@@ -404,6 +407,40 @@ def hosts_switch_check(core, trusted, root, contexts):
             assert remote.questions == [("site.remote.example",1)] * (2 if disabled else 0)
             assert bool(relay.targets) == disabled
     print("PASS IP-first dual-stack import, Hosts switch, manual and derived PTR, private refusal, UDP/TCP via SOCKS5")
+
+
+def typed_filter_check(core, trusted, root, contexts):
+    rules = ["||remote.example^$dnstype=AAAA|HTTPS|SVCB", "@@||ok.remote.example^$dnstype=AAAA",
+             "@@||pass.remote.example^", "||all.test^", "@@||ok.all.test^$dnstype=A",
+             "||ok.all.test^$dnstype=A", "||deny.test^$dnstype=MX|TXT|CNAME"]
+    for response, code in [("nodata", 0), ("refused", 5), ("nxdomain", 3)]:
+        with tempfile.TemporaryDirectory(dir=root) as tmp, \
+                Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+                Upstream(contexts[1], "dot", "198.51.100.29") as remote, \
+                Relay(remote.addr) as relay:
+            records = dict(redirects=["alias.test ads.remote.example"])
+            filtering = dict(enabled=True, rules=rules, response=response)
+            with start(Path(tmp), core, trusted, local, remote, relay, True, "resolver.test",
+                       records=records, filtering=filtering, ordered=["nxdomain qtype:65"]) as port:
+                for tcp in (False, True):
+                    for name, kind in [("ads.remote.example",28), ("ok.remote.example",65),
+                                       ("ok.remote.example",64), ("ok.all.test",28), ("all.test",33),
+                                       ("deny.test",5), ("deny.test",15), ("deny.test",16)]:
+                        assert not answers(port,tcp,name,kind,code)
+                    assert not any(rr[0]==28 for rr in answers(port,tcp,"alias.test",28,code))
+                    assert not answers(port,tcp,"other.test",65,3)
+                assert not local.questions and not remote.questions and not relay.targets
+                for tcp in (False, True):
+                    assert answers(port,tcp,"ok.all.test")[0][2] == ip_address(local.ip).packed
+                    assert answers(port,tcp,"ads.remote.example")[0][2] == ip_address(remote.ip).packed
+                    for host in ("ok.remote.example","pass.remote.example"):
+                        remote.records[host,28] = (0,30,["2001:db8::1"])
+                        assert answers(port,tcp,host,28)[0][2] == ip_address("2001:db8::1").packed
+                assert local.questions == [("ok.all.test",1)] * 2
+                assert remote.questions == [("ads.remote.example",1), ("ok.remote.example",28),
+                                            ("pass.remote.example",28)] * 2
+        check_connections(local, remote, relay, True)
+    print("PASS dnstype UDP/TCP: scoped blocks and exceptions, alias, all three replies, direct and SOCKS5", flush=True)
 
 
 def aaaa_policy_check(core, trusted, root, contexts):
@@ -949,6 +986,7 @@ def run(core, openssl, root, expiry):
     trusted.write_bytes(local_ca.read_bytes() + remote_ca.read_bytes())
     lan_down_check(core, trusted, root, (local, remote))
     hosts_switch_check(core, trusted, root, (local, remote))
+    typed_filter_check(core, trusted, root, (local, remote))
     aaaa_policy_check(core, trusted, root, (local, remote))
     wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))

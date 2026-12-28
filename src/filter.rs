@@ -3,7 +3,7 @@
 use crate::policy::valid_name;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +20,71 @@ enum Response {
     #[default]
     Nxdomain,
     Refused,
+    Nodata,
+}
+
+// Zero is internal only and denotes an unqualified rule. Keep large global
+// lists in a single domain_set, shared by all the type-specific branches.
+type Sets = BTreeMap<u16, BTreeSet<String>>;
+
+fn insert(line: &str, deny: &mut Sets, allow: &mut Sets) -> Result<(), &'static str> {
+    let line = line.trim();
+    let (base, types) = if line.starts_with("||") || line.starts_with("@@||") {
+        match line.split_once("^$dnstype=") {
+            Some((domain, list)) => {
+                let mut kinds = BTreeSet::new();
+                for token in list.split('|') {
+                    let kind = match token {
+                        "A" => 1,
+                        "CNAME" => 5,
+                        "MX" => 15,
+                        "TXT" => 16,
+                        "AAAA" => 28,
+                        "SVCB" => 64,
+                        "HTTPS" => 65,
+                        _ => return Err("invalid or duplicate dnstype"),
+                    };
+                    if !kinds.insert(kind) {
+                        return Err("invalid or duplicate dnstype");
+                    }
+                }
+                (&line[..=domain.len()], Some(kinds))
+            }
+            None => (line, None),
+        }
+    } else {
+        (line, None)
+    };
+    if let Some((exception, exp)) = parse(base)? {
+        let sets = if exception { allow } else { deny };
+        if let Some(kinds) = types {
+            for kind in kinds {
+                sets.entry(kind).or_default().insert(exp.clone());
+            }
+        } else {
+            sets.entry(0).or_default().insert(exp);
+        }
+    }
+    Ok(())
+}
+
+fn set_tag(prefix: &str, kind: u16) -> String {
+    if kind == 0 {
+        prefix.to_string()
+    } else {
+        format!("{prefix}_{kind}")
+    }
+}
+
+fn predicate(sets: &Sets, prefix: &str, kind: u16) -> Option<String> {
+    let mut tags = Vec::new();
+    if sets.contains_key(&0) {
+        tags.push(format!("${prefix}"));
+    }
+    if kind != 0 && sets.contains_key(&kind) {
+        tags.push(format!("${}", set_tag(prefix, kind)));
+    }
+    (!tags.is_empty()).then(|| format!("qname {}", tags.join(" ")))
 }
 
 fn parse(line: &str) -> Result<Option<(bool, String)>, &'static str> {
@@ -63,30 +128,51 @@ impl Filter {
         rules: &mut Vec<Value>,
         log: bool,
     ) -> Result<(), String> {
-        let mut deny = BTreeSet::new();
-        let mut allow = BTreeSet::new();
+        let mut deny = Sets::new();
+        let mut allow = Sets::new();
         for (i, line) in self.rules.iter().enumerate() {
             if line.contains(['\r', '\n']) {
                 return Err(format!("filter line {}: unexpected newline", i + 1));
             }
-            if let Some((exception, exp)) =
-                parse(line).map_err(|e| format!("filter line {}: {e}", i + 1))?
-            {
-                if exception {
-                    allow.insert(exp);
-                } else {
-                    deny.insert(exp);
-                }
-            }
+            insert(line, &mut deny, &mut allow)
+                .map_err(|e| format!("filter line {}: {e}", i + 1))?;
         }
         if !self.enabled || deny.is_empty() {
             return Ok(());
         }
-        plugins.push(json!({"tag":"deny","type":"domain_set","args":{"exps":deny}}));
-        let mut matches = vec!["qname $deny"];
-        if !allow.is_empty() {
-            plugins.push(json!({"tag":"allow","type":"domain_set","args":{"exps":allow}}));
-            matches.push("!qname $allow");
+        let mut scoped = BTreeSet::new();
+        for (prefix, sets) in [("deny", &deny), ("allow", &allow)] {
+            for (&kind, exps) in sets {
+                plugins.push(
+                    json!({"tag":set_tag(prefix,kind),"type":"domain_set","args":{"exps":exps}}),
+                );
+                if kind != 0 {
+                    scoped.insert(kind);
+                }
+            }
+        }
+        // Disjoint branches prevent a scoped exception from falling through
+        // to a global block. Within one branch any matching exception wins.
+        for kind in scoped.iter().copied().chain([0]) {
+            let Some(block) = predicate(&deny, "deny", kind) else {
+                continue;
+            };
+            let mut matches = Vec::new();
+            if kind != 0 {
+                matches.push(format!("qtype {kind}"));
+            } else if !scoped.is_empty() {
+                let types = scoped
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                matches.push(format!("!qtype {types}"));
+            }
+            matches.push(block);
+            if let Some(exempt) = predicate(&allow, "allow", kind) {
+                matches.push(format!("!{exempt}"));
+            }
+            rules.push(json!({"matches":matches,"exec":"goto blocked"}));
         }
         let mut actions = Vec::new();
         if log {
@@ -95,10 +181,10 @@ impl Filter {
         let reject = match self.response {
             Response::Nxdomain => "reject 3",
             Response::Refused => "reject 5",
+            Response::Nodata => "reject 0",
         };
         actions.push(json!({"exec":reject}));
         plugins.push(json!({"tag":"blocked","type":"sequence","args":actions}));
-        rules.push(json!({"matches":matches,"exec":"goto blocked"}));
         Ok(())
     }
 }

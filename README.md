@@ -14,6 +14,7 @@ A local DNS service for Linux with encrypted upstreams and policy-based routing,
 
 - Loopback UDP and TCP with optional DNS over TLS, HTTPS and QUIC
 - [Local MosDNS text list imports](docs/guide.zh-Hant.md#匯入本機-mosdns-清單), domain and IP rules, static hosts with optional reverse records, ad blocking and per-route caching with optional [restart snapshots](docs/guide.zh-Hant.md#開發版的快取持久化)
+- [Record-type filters and exceptions](docs/guide.zh-Hant.md#依記錄類型過濾) with an optional NODATA response (development build)
 - [Offline answer simulation](docs/guide.zh-Hant.md#離線試算回覆-ip) for A and AAAA samples, plus [mixed IP replies, negative answers and failures](docs/guide.zh-Hant.md#負面回答與故障試算) across parallel and backup upstreams
 - [Named upstream groups](docs/guide.zh-Hant.md#具名上游群組) with ordered failover and parallel queries
 - [Per-upstream idle timeouts and opt-in DoT pipelining](docs/guide.zh-Hant.md#上游連線設定) (development build, core behavior unverified)

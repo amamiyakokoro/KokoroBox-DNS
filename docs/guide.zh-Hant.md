@@ -528,7 +528,7 @@ bin=./target/debug/kokorobox-dns
 "$bin" explain examples/advanced.json remote.example HTTPS --proxy off
 ```
 
-[explain](../src/explain.rs) 先編譯策略，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用策略的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、HTTPS 或 1–65535 的十進位編號。
+[explain](../src/explain.rs) 先編譯策略，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用策略的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、SVCB、HTTPS 或 1–65535 的十進位編號。
 
 - JSON 固定標示 `mode: offline`。`route` 和 `reason` 分別指出處理路徑及原因，另列 `redirected`、`filter_exception` 和明確拒絕時的 `rcode`。靜態路徑不保證該記錄類型有答案。
 - CLI 和 Web 的試算在進入優先規則後才產生 `ordered_trace`。如果有匹配或標記提示，`matches` 依順序列出符合條件的規則編號與類型，只有第一條決定結果。`rule` 是從 1 起算的 `ordered_rules` 項次，包含 `nxdomain qtype:65`。轉址後以目標比對。提早命中過濾或本地答案時不掃描後續優先規則。
@@ -886,9 +886,41 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 }
 ```
 
-1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"`。自訂轉址會額外檢查目標名稱，不解析網頁或上游回應中的別名。
+1. **封鎖與例外**　保留名稱和 PTR 先處理，其次是過濾，再做上游分流。支援 [AdGuard DNS 語法](https://adguard-dns.io/kb/general/dns-filtering-syntax/) 的子集。`||domain.example^` 包含子網域，`@@||domain.example^` 例外優先，例外仍須走原分流。純網域只匹配該名稱。hosts 封鎖行可用 `0.0.0.0`、`127.0.0.1`、`::`、`::1` 加單一網域。支援空白行、以 ! 或 # 開始的註解。每個字串只放一行。網域須有至少兩個標籤。拒絕不支援的語法並回報行號。封鎖預設回 NXDOMAIN，也可設 `"refused"` 或開發版的 `"nodata"`。自訂轉址會額外檢查目標名稱，不解析網頁或上游回應中的別名。
 2. **查詢摘要與統計**　開啟 `query_log` 後，MosDNS 輸出 `kbox_query` 和額外的 `kbox_block` 命中標記。Web 以查詢 ID、類型和結果合併同一核心的標記，將轉址後的命中計入原始名稱，顯示最近查詢、封鎖數、錯誤數和常見封鎖網域。這是有限視窗的近似統計，切檔、截斷或混用多個進程可能漏算。預設不建立日誌檔。若自行保存輸出，請用私有目錄、0600 權限與短保留期限。原始輸出可能含客戶端 IP、網域和錯誤，即使沒有查詢摘要，核心警告仍可能包含敏感資料。
 3. **保留 AGH**　不支援完整 Adblock 修飾符、正規式、任意記錄重寫、上游 CNAME 過濾、清單訂閱更新、每客戶端策略、安全搜尋、家長控制、DHCP 或長期統計。無法封鎖與內容共用主機名的站內廣告。若保留 AGH，請明確選定各規則的管理位置，後端例外無法撤銷前端的封鎖。
+
+### 依記錄類型過濾
+
+**0.4.0 之後的開發版**。例如只攔截一個網域的 HTTPS 與 SVCB 查詢，保留 A、AAAA，並讓指定子網域可以查 HTTPS。在「廣告過濾 → 過濾規則 → 依記錄類型新增規則」填入網域，選擇記錄類型及封鎖或例外，附加到草稿。每次加入一種，也能直接編輯文字。確認「啟用過濾」和「封鎖回應」，用分流試算及預覽檢查後再儲存。新增規則不會自動啟用過濾或套用草稿。
+
+```json
+{
+  "filter": {
+    "enabled": true,
+    "response": "nodata",
+    "rules": [
+      "||media.example^$dnstype=HTTPS|SVCB",
+      "@@||ok.media.example^$dnstype=HTTPS"
+    ]
+  }
+}
+```
+
+- `$dnstype=` 限用於以上兩種後綴格式，包含名稱本身與子網域。接受大寫 A、AAAA、CNAME、MX、TXT、SVCB、HTTPS，以 `|` 分隔。空值、重複、數字、反選、其他修飾符或套在純網域與 Hosts 行都會被拒絕。關閉過濾時仍驗證語法。PTR 依原本的反查策略處理。
+- 同一名稱與類型只要有符合的例外，即可略過當次過濾，包括沒有指定類型的封鎖。未指定類型的例外也適用於指定類型的封鎖。例外不會跳過其他分流規則，轉址目標會再次過濾。只看問題中的查詢類型，不檢查回覆中的 CNAME 或其他附帶記錄。預覽分列通用及限定類型的編譯項目數。多類型規則每類各計一次，同一類型的重複項目只計一次。
+- `filter.response` 適用於**所有封鎖**。建議選 `nodata`，由 MosDNS 回 NOERROR（RCODE 0）且不提供所求記錄，轉址可能保留 CNAME。預設 `nxdomain` 代表整個名稱不存在，下游快取可能影響其他類型。`refused` 代表拒絕查詢。請另行核對實際用戶端的快取及重試行為。
+- 可將範例的 `filter` 加入 [範例策略](../examples/policy.json)，在 Web 或 `kokorobox-dns route-check POLICY.json` 的標準輸入使用以下案例。另用 `kokorobox-dns explain POLICY.json media.example HTTPS` 檢查 `blocked` 與 `rcode: 0`。試算僅檢查後端設定，不發 DNS 查詢。AGH 的前端封鎖或快取可能先行回答。
+
+```text
+media.example HTTPS blocked via=none
+media.example A remote
+media.example AAAA remote
+ok.media.example HTTPS remote
+ok.media.example SVCB blocked via=none
+```
+
+[核心隔離測試](../tests/trusted.py) 涵蓋 UDP／TCP 的三種封鎖回應、轉址、類型例外及受控加密上游的實收查詢。[雙核心測試](../tests/agh.py) 另核對 AGH 前端優先、同名 AAAA 被擋後 A 仍可快取、指定子網域放行及後端封鎖計數。
 
 ### 上游轉送統計
 

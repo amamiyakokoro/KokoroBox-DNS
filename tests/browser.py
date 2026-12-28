@@ -178,8 +178,10 @@ def check_layout(tab):
                     const issues = [];
                     for (const button of nav.children) {
                         button.click();
+                        if (button.id==="show_ad_rules") el("typed_filter").open=true;
                         if (!el(button.getAttribute("aria-controls")).checkVisibility() ||
                             el('pages').scrollWidth > el('pages').clientWidth) issues.push(button.id);
+                        if (button.id==="show_ad_rules") el("typed_filter").open=false;
                     }
                     selected.click();
                     return issues;
@@ -797,6 +799,55 @@ def check_answer_sample(tab, lang, managed):
     enter("test_qtype","AAAA")
 
 
+def check_typed_rules(tab, lang):
+    tab.click("[data-view=filters]")
+    tab.click("#show_ad_rules")
+    tab.js("el('typed_filter').open=true")
+    assert tab.js("""['typed_kind','typed_mode','typed_domain'].every(k=>el(k).labels.length===1)
+        && el('typed_add').getAttribute('aria-controls')==='rules'
+        && el('typed_status').getAttribute('role')==='status'""")
+    assert {"en":"Append to draft","zh-Hans":"追加到草稿","zh-Hant":"附加至草稿"}[lang] == tab.text("typed_add")
+    assert all(text in tab.text("typed_hint") for text in ("NODATA","NXDOMAIN"))
+    tab.fill("response", "nodata")
+    tab.fill("rules", "! retain")
+    tab.fill("typed_domain", "ads.test^$dnstype=A")
+    tab.click("#typed_add")
+    assert tab.js("el('typed_domain').getAttribute('aria-invalid')==='true' && el('rules').value==='! retain'")
+    assert "ASCII" in tab.text("typed_status")
+    for domain, mode in [("ADS.test.", "block"), ("ok.ads.test", "allow")]:
+        tab.fill("typed_domain",domain)
+        tab.fill("typed_mode",mode)
+        tab.fill("typed_kind","SVCB")
+        tab.js("el('typed_add').focus()")
+        for phase in ("keyDown","keyUp"):
+            tab.call("Input.dispatchKeyEvent", type=phase, key=" ", code="Space", windowsVirtualKeyCode=32)
+        assert tab.js("!el('typed_domain').value && !el('typed_domain').hasAttribute('aria-invalid')")
+        assert {"en":"Rule added","zh-Hant":"規則已加入草稿","zh-Hans":"规则已添加到草稿"}[lang] in tab.text("typed_status")
+    assert tab.js("el('rules').value") == "! retain\n||ads.test^$dnstype=SVCB\n@@||ok.ads.test^$dnstype=SVCB"
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert {"en":"Block 1, allow 1","zh-Hant":"另按類型計算，封鎖 1，例外 1","zh-Hans":"另按类型计算，拦截 1，例外 1"}[lang] in tab.text("notice"), tab.text("notice")
+    tab.click("[data-view=routing]")
+    tab.click("#show_route_test")
+    tab.fill("test_qtype","SVCB")
+    for name in ("ads.test","ok.ads.test"):
+        tab.fill("test_name",name)
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        if name == "ads.test":
+            assert "RCODE 0" in tab.text("test_result") and "NODATA" in tab.text("test_result")
+        else:
+            assert {"en":"Filter exception applied","zh-Hant":"已套用過濾例外","zh-Hans":"已应用过滤例外"}[lang] in tab.text("test_result")
+    tab.click("[data-view=filters]")
+    tab.fill("typed_domain","more.test")
+    tab.click("#typed_add")
+    assert not tab.text("test_result") and tab.js("el('comparison').hidden")
+    tab.fill("test_qtype","A")
+    tab.fill("response","nxdomain")
+    tab.js("el('typed_filter').open=false")
+    print("PASS keyboard dnstype builder, scoped counts, NODATA, exception and stale preview",lang)
+
+
 def check_languages(tab, editor, tmp):
     # Switch only on the lock screen. Never persist a token or language.
     digest = None
@@ -852,6 +903,7 @@ def check_languages(tab, editor, tmp):
         tab.click("#preview")
         tab.wait("!document.getElementById('workspace').inert")
         assert rule_error in tab.text("notice") and "private" not in tab.text("notice")
+        check_typed_rules(tab, lang)
         tab.fill("rules", "! 本機管理\n||ads.example^")
         tab.click("#preview")
         tab.wait("!document.getElementById('comparison').hidden")
@@ -1501,6 +1553,7 @@ def check_lock(tab, server, origin, peer):
     tab.fill("search", "query.private.example")
     tab.fill("hosts", "unsaved.home.arpa 192.0.2.7")
     tab.fill("response", "refused")
+    tab.fill("typed_domain","unsaved.test")
     assert tab.js("!!token && !!data && recent.length > 0 && !!document.getElementById('after').textContent")
     fields = """(() => {
         const get = id => document.getElementById(id);

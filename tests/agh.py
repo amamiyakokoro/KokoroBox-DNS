@@ -211,6 +211,41 @@ def exercise(root, core, agh, openssl):
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 
 
+def typed_filter_checks(root, core, agh, openssl):
+    """A backend NODATA must leave the same owner's address family usable through AGH."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    name = "typed.remote.example"
+    allowed = "ok." + name
+    filtering = dict(enabled=True, response="nodata", rules=[
+        "||typed.remote.example^$dnstype=AAAA|HTTPS", "@@||ok.typed.remote.example^$dnstype=AAAA",
+        "||ads.remote.example^", "@@||ads.remote.example^$dnstype=A"])
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  dict(cache_entries=32, cache_log=True), filtering=filtering) as backend, \
+            frontend(root, agh, backend, cache=True) as port:
+        remote.records[allowed, 28] = (0, 30, ["2001:db8::7"])
+        assert not answers(port, False, name, 28)
+        assert not answers(port, True, allowed, 65)
+        assert not answers(port, True, "ads.remote.example", 1, 3)  # AGH decides first.
+        assert not remote.questions and not local.questions and not relay.targets
+        assert answers(port, False, name)[0][2] == ip_address(remote.ip).packed
+        sent = udp_sent()
+        assert answers(port, True, name)[0][2] == ip_address(remote.ip).packed
+        assert sent == udp_sent(), "expected a cached A at AGH"
+        assert answers(port, True, allowed, 28)[0][2] == ip_address("2001:db8::7").packed
+        assert remote.questions == [(name, 1), (allowed, 28)]
+        assert answers(port, False, "control.local.example")[0][2] == ip_address(local.ip).packed
+        session = root / "policy.web" / "session.json"
+        metrics = json.loads(subprocess.check_output([CLI, "metrics", session]))
+        assert metrics["blocked"] == 2 and metrics["failed"] == 0, metrics
+    check_connections(local, remote, relay, True)
+    print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, frontend priority and block metrics", flush=True)
+
+
 def bypass_checks(root, core, agh, openssl):
     lctx, lca = make_identity(root, openssl, "local.test")
     rctx, rca = make_identity(root, openssl)
@@ -420,6 +455,8 @@ if __name__ == "__main__":
         exercise(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         rollback(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         bypass_checks(Path(tmp), args.core, args.agh, args.openssl)
     for stacked in (False, True):

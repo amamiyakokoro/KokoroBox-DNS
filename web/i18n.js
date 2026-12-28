@@ -2,6 +2,20 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["NODATA · 空回答",["NODATA · Empty answer","NODATA · 空回答"]],
+  ["依記錄類型新增規則",["Add rule by record type","按记录类型添加规则"]],
+  ["網域（含子網域）",["Domain and subdomains","域名（含子域名）"]],
+  ["過濾動作",["Filter action","过滤动作"]],
+  ["封鎖查詢",["Block query","拦截查询"]],
+  ["加入例外",["Allow exception","添加例外"]],
+  ["附加至草稿",["Append to draft","追加到草稿"]],
+  ["例外只放行所選類型。若要保留其他類型，建議用 NODATA，以免下游將 NXDOMAIN 套用到整個名稱。封鎖回應適用於全部規則。",["Exceptions allow only the selected type. Prefer NODATA to avoid downstream NXDOMAIN caching across types. The response setting applies to all blocks.","例外只放行所选类型。若要保留其他类型，建议用 NODATA，以免下游将 NXDOMAIN 应用到整个名称。拦截响应适用于全部规则。"]],
+  ["請輸入至少兩段的 ASCII 網域，例如 ads.example。",["Enter an ASCII domain with at least two labels, such as ads.example.","请输入至少两段的 ASCII 域名，例如 ads.example。"]],
+  ["規則已加入草稿，請檢查差異。",["Rule added to draft. Review the changes.","规则已添加到草稿，请检查差异。"]],
+  ["規則已加入草稿。過濾仍未啟用。",["Rule added to draft. Filtering is still off.","规则已添加到草稿。过滤仍未启用。"]],
+  ["只封鎖 HTTPS 和 SVCB 查詢。可使用 A、AAAA、CNAME、MX、TXT、SVCB、HTTPS。",["Block only HTTPS and SVCB queries. Supported types are A, AAAA, CNAME, MX, TXT, SVCB and HTTPS.","只拦截 HTTPS 和 SVCB 查询。可使用 A、AAAA、CNAME、MX、TXT、SVCB、HTTPS。"]],
+  ["只允許這個網域及子網域的 HTTPS 查詢略過過濾",["Bypass filtering for HTTPS queries to this domain and its subdomains only","只允许这个域名及子域名的 HTTPS 查询跳过过滤"]],
+  ["另按類型計算，封鎖 {0}，例外 {1}。",["Additional entries by type · Block {0}, allow {1}.","另按类型计算，拦截 {0}，例外 {1}。"]],
   ["連線閒置逾時（秒）",["Connection idle timeout (seconds)","连接空闲超时（秒）"]],
   ["DoT 查詢管線",["DoT query pipelining","DoT 查询流水线"]],
   ["留白沿用核心預設。一般 DoT 請留白，僅在確認上游支援時啟用管線。管線失敗不會自動改用一般 DoT。",["Leave blank for the core default. For DoT, a custom timeout requires pipelining. Enable it only on a compatible server. There is no automatic fallback to ordinary DoT.","留空使用核心默认值。普通 DoT 请留空，仅在确认上游支持时启用流水线。流水线失败时不会自动改用普通 DoT。"]],
