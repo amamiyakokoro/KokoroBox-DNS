@@ -27,7 +27,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain", "cname_domains": []},
     "records": {"hosts": [], "wildcard_hosts": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
-    "resolution": {"suppress_upstream_aaaa": False, "suppress_aaaa_domains": [], "aaaa_exceptions": [], "cache_entries": 0, "cache_bypass_domains": [], "cache_log": None, "upstream_log": None, "response_ttl_max": None, "ddns_ttl": None, "ddns_domains": [],
+    "resolution": {"suppress_upstream_aaaa": False, "suppress_aaaa_domains": [], "aaaa_exceptions": [], "cache_entries": 0, "cache_bypass_domains": [], "cache_log": None, "upstream_log": None, "response_ttl_max": None, "cache_ttl_max": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
                    "fallback_require_all": None},
@@ -146,7 +146,7 @@ def projection(policy, network=False):
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
         view[group] = {k: values.get(k, default) for k, default in defaults.items()}
-    for key in ("response_ttl_max", "fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
+    for key in ("response_ttl_max", "cache_ttl_max", "fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
         if view["resolution"][key] is None:
             del view["resolution"][key]
     for key in ("cache_bypass_domains", "suppress_aaaa_domains", "aaaa_exceptions"):
@@ -342,7 +342,7 @@ class Editor:
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key, None)
                 if group == "resolution":
-                    for key in ("suppress_upstream_aaaa", "response_ttl_max", "ddns_ttl", "cache_entries", "fallback_threshold_ms",
+                    for key in ("suppress_upstream_aaaa", "response_ttl_max", "cache_ttl_max", "ddns_ttl", "cache_entries", "fallback_threshold_ms",
                                 "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)

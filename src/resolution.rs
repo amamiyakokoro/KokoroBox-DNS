@@ -20,6 +20,7 @@ pub struct Resolution {
     fallback_always_standby: Option<bool>,
     fallback_require_all: bool,
     pub response_ttl_max: Option<u32>,
+    pub cache_ttl_max: Option<u32>,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
     pub cache_bypass_domains: Vec<String>,
@@ -126,6 +127,14 @@ impl Resolution {
         let any_cache = group_cache || self.cache_entries > 0;
         if self.cache_log && (!query_log || !any_cache) {
             return Err("cache_log requires query_log and cache_entries > 0".into());
+        }
+        if let Some(max) = self.cache_ttl_max {
+            if !(1..=86_400).contains(&max) {
+                return Err("cache_ttl_max must be in 1..86400 seconds".into());
+            }
+            if !any_cache {
+                return Err("cache_ttl_max requires an enabled cache".into());
+            }
         }
         if self.cache_entries > 1_000_000 {
             return Err("cache_entries exceeds 1000000 per route".into());
@@ -258,11 +267,25 @@ impl Resolution {
             steps.push(json!({"matches":["has_resp"],"exec":"accept"}));
         }
 
+        // MosDNS saves the reply when the cache continuation returns.
+        // Cap fresh NOERROR records here, before gray can accept a local
+        // answer. Bypassed names must retain their own downstream policy.
+        let storage_cap = self.cache_ttl_max.filter(|_| cache_entries > 0).map(|max| {
+            let mut conditions = vec!["rcode 0".to_string()];
+            if let Some(expr) = bypass_matcher(
+                self.ddns_ttl.is_some(),
+                !self.cache_bypass_domains.is_empty(),
+            ) {
+                conditions.push(format!("!{expr}"));
+            }
+            json!({"matches":conditions, "exec":format!("ttl 0-{max}")})
+        });
         if name == "fallback" {
             steps.push(json!({"exec":"$standby"}));
         } else if name == "gray" {
             // No race: only explicitly opted-in A/AAAA routes go to local first.
             steps.push(json!({"matches":["qtype 1 28"],"exec":"$local_tls"}));
+            steps.extend(storage_cap.iter().cloned());
             let mut checks = vec![
                 "qtype 1 28",
                 "rcode 0",
@@ -281,6 +304,8 @@ impl Resolution {
         } else {
             steps.push(json!({"exec":format!("${name}_tls")}));
         }
+        let capped = storage_cap.is_some();
+        steps.extend(storage_cap);
         if !self.deny_ips.is_empty() {
             // Drop inside the cache continuation. Only the outer chain creates SERVFAIL.
             steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
@@ -289,6 +314,7 @@ impl Resolution {
         let restricted = group_guard.is_some();
         steps.extend(group_guard);
         if check_cname
+            || capped
             || restricted
             || self.ddns_ttl.is_some()
             || self.response_ttl_max.is_some()

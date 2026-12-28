@@ -1443,6 +1443,37 @@ class Native(unittest.TestCase):
                 self.assertNotIn("cache_bypass_match", f.api("explain-active", q)["lookup"])
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_cache_ttl_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        with f.running():
+            for bad in (0, 86401, -1, True, "3", 1.5, 3):
+                invalid = dict(revision=0, settings=dict(resolution=dict(
+                    cache_entries=0 if bad == 3 else 128, cache_ttl_max=bad)))
+                for action in ("/api/preview", "/api/save"):
+                    self.assertEqual(f.request(action, invalid)[0], 400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action, invalid)
+            q = dict(name="other.test", qtype="A")
+            for revision, cap in enumerate((86400, 1, None)):
+                body = dict(revision=revision, settings=dict(resolution=dict(cache_entries=128, cache_ttl_max=cap)))
+                plan = f.api("explain", dict(body, **q))
+                self.assertEqual(plan, reference.request("/api/explain", dict(body, **q)))
+                self.assertEqual(plan["lookup"]["cache_ttl_max"], cap)
+                preview = f.api("preview", body)
+                self.assertEqual(preview, reference.request("/api/preview", body))
+                self.assertIn({"field":"resolution.cache_ttl_max"}, preview["diff"]["changes"])
+                saved = f.api("save", body)
+                legacy = reference.request("/api/save", body)
+                left = f.workspace/saved["folder"]
+                right = reference.workspace/legacy["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(), (right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"), reference.request("/api/state", {}))
+                self.assertIsNone(f.api("explain-active", q)["lookup"]["cache_ttl_max"])
+            self.assertNotIn("cache_ttl_max", f.policy["resolution"])
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_response_ttl_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

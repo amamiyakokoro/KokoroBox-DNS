@@ -2036,6 +2036,45 @@ fn group_cache_size_inherits_overrides_and_validates_shard_boundaries() {
 }
 
 #[test]
+fn cache_ttl_requires_storage_and_preserves_unset_behaviour() {
+    let mut input = policy();
+    let old = compile(input.clone()).unwrap();
+    input["resolution"] = json!({"cache_ttl_max":null});
+    assert_eq!(compile(input.clone()).unwrap(), old);
+    input["resolution"]["cache_ttl_max"] = json!(2);
+    assert!(compile(input.clone()).is_err());
+    input["upstream_groups"] =
+        json!([{"name":"edge","path":"remote","cache_entries":64,"upstreams":[input["remote"]]}]);
+    input["default"] = json!("group:edge");
+    for invalid in [
+        json!(0),
+        json!(-1),
+        json!(86401),
+        json!(true),
+        json!(1.5),
+        json!("1"),
+    ] {
+        input["resolution"]["cache_ttl_max"] = invalid;
+        assert!(compile(input.clone()).is_err());
+    }
+    for max in [1, 86400] {
+        input["resolution"]["cache_ttl_max"] = json!(max);
+        let cfg = compile(input.clone()).unwrap();
+        assert_eq!(
+            plugin(&cfg, "remote_route")["args"],
+            json!([{"exec":"$remote_tls"}])
+        );
+        assert_eq!(
+            plugin(&cfg, "group_edge_lookup")["args"],
+            json!([
+              {"exec":"$group_edge_cache"},{"matches":["has_resp"],"exec":"accept"},
+              {"exec":"$group_edge_tls"},{"matches":["rcode 0"],"exec":format!("ttl 0-{max}")}
+            ])
+        );
+    }
+}
+
+#[test]
 fn response_ttl_bounds_and_forwarding_scope() {
     let mut p = policy();
     let baseline = compile(p.clone()).unwrap();

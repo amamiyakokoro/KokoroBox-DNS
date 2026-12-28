@@ -200,13 +200,42 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
     };
     // A missing or inconsistent cache call is not evidence of an intentional bypass.
     let lookup_tag = format!("{route}_lookup");
-    let first_step = match p.tags.get(lookup_tag.as_str()) {
+    let chain = match p.tags.get(lookup_tag.as_str()) {
         Some(inner) if outer.first()?["exec"] == format!("${lookup_tag}") => {
-            inner.as_array()?.first()?
+            inner.as_array()?.as_slice()
         }
-        None if !ddns_enabled && p.response_ttl_max.is_none() => outer.first()?,
+        None if !ddns_enabled && p.response_ttl_max.is_none() => outer,
         _ => return None,
     };
+    let first_step = chain.first()?;
+    // Only count TTL rules inside the cache continuation. Both possible
+    // gray answers must be covered, including the early local accept.
+    let max = p.policy.cache_ttl_max().filter(|_| entries > 0);
+    let mut caps = chain
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s["exec"].as_str().is_some_and(|v| v.starts_with("ttl ")));
+    if let Some(seconds) = max {
+        let mut conditions = vec!["rcode 0".to_owned()];
+        if let Some(expr) = bypass {
+            conditions.push(format!("!{expr}"));
+        }
+        let expected = json!({"matches":conditions,"exec":format!("ttl 0-{seconds}")});
+        let sources = match route {
+            "gray" => vec!["$local_tls".to_string(), "$remote_tls".to_string()],
+            "fallback" => vec!["$standby".to_string()],
+            _ => vec![format!("${route}_tls")],
+        };
+        for source in sources {
+            let (i, step) = caps.next()?;
+            if step != &expected || chain.get(i.checked_sub(1)?)?["exec"] != source {
+                return None;
+            }
+        }
+    }
+    if caps.next().is_some() {
+        return None;
+    }
     let cache_tag = format!("{route}_cache");
     match p.tags.get(cache_tag.as_str()) {
         Some(args) => {
@@ -393,6 +422,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         }
         info["cname_filter"] = json!({"suffixes":targets.len(),"block_rcode":block_rcode(p)?});
     }
+    info["cache_ttl_max"] = json!(p.policy.cache_ttl_max().filter(|_| cache));
     info["cache_entries"] = json!(entries);
     info["cache_source"] = json!(if overridden { "group" } else { "resolution" });
     if (1..64).contains(&entries) {
@@ -903,6 +933,38 @@ pub fn predict_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_ttl_checks_both_gray_branches_and_bypass_guard() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        input["resolution"]["cache_ttl_max"] = json!(15);
+        input["resolution"]["cache_bypass_domains"] = json!(["fresh.test"]);
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        let cfg = policy.compile().unwrap();
+        let original = Plugins::load(&cfg, &policy).unwrap();
+        let steps = original.tags["gray_lookup"].as_array().unwrap();
+        let indices: Vec<_> = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v["exec"] == "ttl 0-15")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(indices.len(), 2);
+        for i in indices {
+            for bad in [
+                json!({"exec":"ttl 0-15","matches":["rcode 0"]}),
+                json!({"exec":"accept"}),
+                json!({"exec":"ttl 0-0"}),
+            ] {
+                let mut changed = json!(steps);
+                changed[i] = bad;
+                let mut p = Plugins::load(&cfg, &policy).unwrap();
+                p.tags.insert("gray_lookup", &changed);
+                assert!(dispatch(&p, "x.gray.example", 1).is_none());
+            }
+        }
+    }
 
     #[test]
     fn group_cache_rejects_missing_and_inconsistent_compiled_evidence() {

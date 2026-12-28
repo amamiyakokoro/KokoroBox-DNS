@@ -473,6 +473,10 @@ impl Policy {
             .is_some_and(crate::filter::Filter::checks_cname)
     }
 
+    pub fn cache_ttl_max(&self) -> Option<u32> {
+        self.resolution.cache_ttl_max
+    }
+
     pub fn response_ttl_max(&self) -> Option<u32> {
         self.resolution.response_ttl_max
     }

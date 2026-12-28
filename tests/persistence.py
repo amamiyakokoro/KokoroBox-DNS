@@ -211,6 +211,25 @@ def exercise(root, core, openssl):
         assert server.questions.count((saved,1)) == 2
         print("PASS group-only restart, disabled peer re-queries, resize invalidates snapshot",flush=True)
 
+        data["resolution"].update(cache_ttl_max=4, response_ttl_max=1)
+        render()
+        server.ip = new
+        with session(cold=True):
+            assert check(saved,new) == 1
+        report = json.loads(subprocess.check_output(inspect))
+        assert report["eligible"] == 1 and 0 < report["max_remaining_secs"] <= 4
+        server.ip = a
+        before = len(server.questions)
+        time.sleep(1.2)
+        with session():
+            assert check(saved,new,tcp=True) == 1
+        assert len(server.questions) == before
+        time.sleep(3.1)
+        with session():
+            assert check(saved,a) == 1
+        assert server.questions[before:] == [(saved,1)]
+        print("PASS cache TTL snapshot: 1s downstream, 4s stored, no extension across restart",flush=True)
+
         # v5.3.4 divides capacity over 64 shards. Count actual retained
         # entries without assuming uniform hashing or predicting eviction.
         names = [f"shard-{i}.test" for i in range(96)]

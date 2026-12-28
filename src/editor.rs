@@ -185,11 +185,10 @@ fn normalized(policy: &Value, network: bool) -> Value {
             v["resolution"].as_object_mut().unwrap().remove(field);
         }
     }
-    if v["resolution"]["response_ttl_max"].is_null() {
-        v["resolution"]
-            .as_object_mut()
-            .unwrap()
-            .remove("response_ttl_max");
+    for field in ["response_ttl_max", "cache_ttl_max"] {
+        if v["resolution"][field].is_null() {
+            v["resolution"].as_object_mut().unwrap().remove(field);
+        }
     }
     if v["resolution"]["suppress_upstream_aaaa"] == false {
         v["resolution"]
@@ -270,6 +269,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "cache_log",
                     "upstream_log",
                     "response_ttl_max",
+                    "cache_ttl_max",
                     "ddns_ttl",
                     "ddns_domains",
                     "deny_ips",
@@ -682,6 +682,7 @@ impl Editor {
                                 field.as_str(),
                                 "ddns_ttl"
                                     | "response_ttl_max"
+                                    | "cache_ttl_max"
                                     | "cache_entries"
                                     | "suppress_upstream_aaaa"
                                     | "cache_log"

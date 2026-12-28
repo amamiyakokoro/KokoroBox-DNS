@@ -264,6 +264,14 @@ impl Language {
                 "略過快取清單須使用有效網域後綴",
                 "跳过缓存列表须使用有效域名后缀",
             ),
+            "cache_ttl_max must be in 1..86400 seconds" => (
+                "快取 TTL 上限須為 1 至 86400 秒",
+                "缓存 TTL 上限须为 1 至 86400 秒",
+            ),
+            "cache_ttl_max requires an enabled cache" => (
+                "設定快取 TTL 上限前，請先啟用全域或群組快取",
+                "设置缓存 TTL 上限前，请先启用全局或组缓存",
+            ),
             "response_ttl_max must be in 1..86400 seconds" => (
                 "轉送回覆的 TTL 上限須為 1 至 86400 秒",
                 "转发响应的 TTL 上限须为 1 至 86400 秒",

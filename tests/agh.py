@@ -367,7 +367,7 @@ def bypass_checks(root, core, agh, openssl):
     print("PASS suffix bypass, DDNS overlap counted once, NXDOMAIN refresh, AGH still caches", flush=True)
 
 
-def response_cap_checks(root, core, agh, openssl, *, stacked):
+def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
     """Separate AGH expiry from MosDNS storage and encrypted upstream refresh."""
     lctx, lca = make_identity(root, openssl, "local.test")
     rctx, rca = make_identity(root, openssl)
@@ -384,6 +384,9 @@ def response_cap_checks(root, core, agh, openssl, *, stacked):
         return dict(name="media",path="remote",upstreams=[node],cache_entries=0 if stacked else 128)
     opts = dict(cache_entries=128 if stacked else 0, response_ttl_max=3,
                 ddns_domains=[dynamic], ddns_ttl=1)
+    if storage:
+        assert stacked
+        opts["cache_ttl_max"] = 3
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
             Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
             start(root, core, trusted, local, remote, relay, True, "resolver.test", opts,
@@ -426,16 +429,17 @@ def response_cap_checks(root, core, agh, openssl, *, stacked):
         probe(scoped, new if stacked else old, 3, False, scoped_layer)
         probe(scoped, new if stacked else old, 3, True, "agh")
         print("PASS AGH expiry with opposite group cache override:", scoped_layer, flush=True)
-        layer = "mosdns" if stacked else "upstream"
-        probe(warm, old if stacked else new, 3, True, layer)
-        probe(warm, old6 if stacked else new6, 3, False, layer)
-        probe(warm, old if stacked else new, 3, False, "agh")
+        retained = stacked and not storage
+        layer = "mosdns" if retained else "upstream"
+        probe(warm, old if retained else new, 3, True, layer)
+        probe(warm, old6 if retained else new6, 3, False, layer)
+        probe(warm, old if retained else new, 3, False, "agh")
         assert not local.questions
         # Exercise direct DoT separately so both SNI and relay checks are meaningful.
         assert answers(port, True, "cap.local.example") == [(1, 3, ip_address(local.ip).packed)]
         assert local.questions == [("cap.local.example", 1)]
     check_connections(local, remote, relay, True)
-    print("PASS 3s response cap, 1s DDNS, zero TTL, A/AAAA after AGH expiry:", layer, flush=True)
+    print("PASS 3s response cap, 1s DDNS, zero TTL, A/AAAA after AGH expiry:", layer, "storage cap:", storage, flush=True)
 
 
 def cache_checks(root, core, agh, openssl, *, stacked, schema=35):
@@ -541,6 +545,8 @@ if __name__ == "__main__":
         typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         bypass_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        response_cap_checks(Path(tmp), args.core, args.agh, args.openssl, stacked=True, storage=True)
     for stacked in (False, True):
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
             response_cap_checks(Path(tmp), args.core, args.agh, args.openssl, stacked=stacked)

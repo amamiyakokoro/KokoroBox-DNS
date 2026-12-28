@@ -137,7 +137,7 @@ const lists = {
   records: ["hosts", "wildcard_hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
   resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "cache_bypass_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
-const numbers = ["cache_entries", "response_ttl_max", "ddns_ttl", "fallback_threshold_ms"];
+const numbers = ["cache_entries", "cache_ttl_max", "response_ttl_max", "ddns_ttl", "fallback_threshold_ms"];
 const resolutionFlags = {suppress_upstream_aaaa:false, fallback_always_standby:true, fallback_require_all:false, cache_log:false, upstream_log:false};
 const hasHttpPath = transport => transport === "doh" || transport === "doh3";
 const upstreamFields = ["transport", "server_name", "dial_ip", "port"];
@@ -869,8 +869,8 @@ function settings() {
         if (text === String(values[key] ?? "")) continue;
         if (text && !/^\d+$/.test(text)) throw Error(t("請填寫整數。"));
         if (text && !Number.isSafeInteger(Number(text))) throw Error(t("數值超出範圍。"));
-        if (key === "response_ttl_max" && text && (Number(text) < 1 || Number(text) > 86400)) {
-          throw Error(t("轉送回覆的 TTL 上限須為 1 至 86400 秒"));
+        if (["cache_ttl_max","response_ttl_max"].includes(key) && text && (Number(text) < 1 || Number(text) > 86400)) {
+          throw Error(t(key === "cache_ttl_max" ? "快取 TTL 上限須為 1 至 86400 秒" : "轉送回覆的 TTL 上限須為 1 至 86400 秒"));
         }
         values[key] = text ? Number(text) : null;
       }
@@ -2014,11 +2014,13 @@ function describeRoute(result) {
     const max = lookup.response_ttl_max;
     const hasMax = max !== undefined || lookup.effective_ttl_max !== undefined;
     const listed = lookup.cache_bypass_match;
+    const storage = lookup.cache_ttl_max;
     const size = lookup.cache_entries;
     const custom = lookup.cache_source === "group";
     if (!Number.isInteger(size) || size < 0 || size > 1000000 || lookup.cache_enabled !== (size > 0) ||
         (custom ? result.route !== "group" || size % 64 !== 0 : lookup.cache_source !== "resolution") ||
         (listed !== undefined && (!lookup.cache_enabled || typeof listed !== "boolean")) ||
+        (storage !== null && (!lookup.cache_eligible || !Number.isInteger(storage) || storage < 1 || storage > 86400)) ||
         (hasMax && (!Number.isInteger(max) || max < 1 || max > 86400 ||
         lookup.effective_ttl_max !== (capped ? Math.min(cap, max) : max))) ||
         typeof lookup.cache_enabled !== "boolean" || typeof lookup.ddns_enabled !== "boolean" ||
@@ -2032,6 +2034,7 @@ function describeRoute(result) {
       if (size > 0 && size < 64) lines.push(t("此設定無法限制快取筆數，請改用 64 或更大值。"));
       lines.push(capped ? t("動態 DNS TTL") + " ≤ " + cap + " s" :
         t(lookup.ddns_enabled ? "DDNS 規則未命中" : "DDNS 未啟用"));
+      if (storage !== null) lines.push(t("NOERROR 快取寫入上限") + " ≤ " + storage + " s");
       if (hasMax) lines.push(t("適用的回覆 TTL 上限") + " ≤ " + lookup.effective_ttl_max + " s");
     }
     if (lookup.cache_log) lines.push(t("將記錄快取判定"));
@@ -2165,6 +2168,7 @@ async function explain(active, batch = false) {
           (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : "") +
           (r.expected_entries !== undefined && r.expected_entries !== r.entries ? " · " + t("快取筆數預期 {0}，設定為 {1}",r.expected_entries,r.entries) : "") +
           (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
+          (r.expected_cache_ttl && r.expected_cache_ttl !== r.cache_ttl ? " · " + t("快取 TTL 上限預期 {0}，設定為 {1}",r.expected_cache_ttl,r.cache_ttl) : "") +
           (r.expected_ttl && r.expected_ttl !== r.ttl ? " · " + t("回覆 TTL 上限預期 {0}，設定為 {1}",r.expected_ttl,r.ttl) : "") +
           (r.expected_ddns && r.expected_ddns !== r.ddns ? " · " + t("DDNS 預期 {0}，設定為 {1}",r.expected_ddns,r.ddns) : ""))].join("\n");
     } else {
@@ -2220,7 +2224,7 @@ const labels = {
   ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
-  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
+  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };
 let reviewed;
 function resetReview() {

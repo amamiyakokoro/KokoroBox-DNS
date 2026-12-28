@@ -1120,7 +1120,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1150,19 +1150,34 @@ def check_languages(tab, editor, tmp):
             el('response_ttl_max').getAttribute('aria-describedby') === 'response_ttl_hint'""")
         cap_label = {"en":"Effective response TTL cap","zh-Hans":"适用的响应 TTL 上限",
                      "zh-Hant":"適用的回覆 TTL 上限"}[lang]
+        assert tab.js("""el('cache_ttl_max').labels.length === 1 &&
+            el('cache_ttl_max').getAttribute('aria-describedby') === 'cache_ttl_hint'""")
+        assert "NXDOMAIN" in tab.text("cache_ttl_hint") and "cache_ttl=60s" in tab.text("route_storage_options")
+        storage_label = {"en":"NOERROR cache write cap","zh-Hans":"NOERROR 缓存写入上限",
+                         "zh-Hant":"NOERROR 快取寫入上限"}[lang]
+        tab.fill("cache_ttl_max", "0")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert "86400" in tab.text("test_result")
+        tab.fill("cache_ttl_max", "7")
+        tab.fill("test_name", "ordinary.example")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert storage_label + " ≤ 7 s" in tab.text("test_result")
         tab.fill("response_ttl_max", "9")
-        tab.fill("route_cases", "dynamic.example A remote cache=eligible ddns=1s ttl=20s")
+        tab.fill("route_cases", "dynamic.example A remote cache=eligible ddns=1s ttl=20s cache_ttl=7s")
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         cache = {"en":"Expected cache eligible, configured bypass", "zh-Hans":"缓存预期 eligible，配置为 bypass",
                  "zh-Hant":"快取預期 eligible，設定為 bypass"}
         assert cache[lang] in tab.text("batch_result") and "20s" in tab.text("batch_result")
-        assert "9s" in tab.text("batch_result")
+        assert "7s" in tab.text("batch_result") and "9s" in tab.text("batch_result")
         assert tab.js("el('batch_result').classList.contains('bad')")
         tab.fill("test_name", "dynamic.example")
         tab.click("#explain")
         tab.wait("!el('workspace').inert")
         assert "≤ 20 s" in tab.text("test_result")
+        assert storage_label not in tab.text("test_result")
         assert cap_label + " ≤ 9 s" in tab.text("test_result")
         tab.fill("response_ttl_max", "86401")
         tab.js("el('response_ttl_max').dispatchEvent(new Event('input',{bubbles:true}))")
@@ -1180,7 +1195,7 @@ def check_languages(tab, editor, tmp):
             assert path_unknown in description and "undefined" not in description
         assert {"en":"Cache or DDNS configuration unknown","zh-Hans":"无法判断缓存或 DDNS 配置",
                 "zh-Hant":"無法判定快取或 DDNS 設定"}[lang] in unknown
-        tab.fill("route_cases", "dynamic.example AAAA remote cache=bypass ddns=20s ttl=20s")
+        tab.fill("route_cases", "dynamic.example AAAA remote cache=bypass ddns=20s ttl=20s cache_ttl=off")
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert summary + " 1 / 1" in tab.text("batch_result")
@@ -1188,7 +1203,7 @@ def check_languages(tab, editor, tmp):
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert tab.js("el('batch_result').classList.contains('bad')") and "1 / 1" not in tab.text("batch_result")
-        for key in ("cache_entries", "ddns_domains", "ddns_ttl", "response_ttl_max"):
+        for key in ("cache_entries", "ddns_domains", "ddns_ttl", "response_ttl_max", "cache_ttl_max"):
             tab.fill(key, "")
         assert tab.js("""['local','remote','local_secondary','remote_secondary'].every(k => {
             const select = el(k+'_transport');

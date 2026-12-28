@@ -569,7 +569,8 @@
       <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
@@ -696,6 +697,9 @@
           <label for="response_ttl_max">轉送回覆的 TTL 上限（秒）</label>
           <input autocomplete="off" id="response_ttl_max" inputmode="numeric" aria-describedby="response_ttl_hint" placeholder="1–86400">
           <p id="response_ttl_hint">留白不限制。只縮短回覆的 TTL，不改變核心快取期限。與 DDNS 同時適用時取較小值。</p>
+          <label for="cache_ttl_max">MosDNS 快取 TTL 上限（秒）</label>
+          <input autocomplete="off" id="cache_ttl_max" inputmode="numeric" aria-describedby="cache_ttl_hint" placeholder="1–86400">
+          <p id="cache_ttl_hint">留白沿用原始 TTL。只縮短可快取的 NOERROR 回覆，含 NODATA。略過快取、NXDOMAIN 和 SERVFAIL 不適用。</p>
           <label for="cache_entries">每條路徑的快取筆數</label>
           <input autocomplete="off" id="cache_entries" inputmode="numeric" aria-describedby="cache_size_hint" placeholder="上限 1000000，留白或 0 停用">
           <p id="cache_size_hint">建議使用 64 的倍數。MosDNS v5.3.4 的 1–63 筆設定無法限制筆數。上游群組可個別覆寫。</p>

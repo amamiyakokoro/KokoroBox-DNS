@@ -1142,6 +1142,59 @@ def group_cache_checks(core, trusted, root, contexts):
     print("PASS group-only SOCKS5 cache, UDP/TCP, A/AAAA, DDNS, bypass, cap and metrics",flush=True)
 
 
+def cache_ttl_checks(core, trusted, root, contexts):
+    """Change the upstream value, then distinguish an actual hit from a fresh lookup."""
+    opts = dict(cache_entries=4096, cache_ttl_max=2, ddns_domains=["dyn.test"], ddns_ttl=7,
+                cache_bypass_domains=["fresh.test"], gray_domains=["gray.test"], local_ips=["192.0.2.0/24"], fallback_always_standby=False)
+    with tempfile.TemporaryDirectory(dir=root) as tmp, Upstream(contexts[0], "dot", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        node = dict(transport="doh",server_name="resolver.test",dial_ip=HOST,port=remote.addr[1])
+        groups = [dict(name="nocache",path="remote",cache_entries=0,upstreams=[node]),
+                  dict(name="edge",path="remote",cache_entries=4096,upstreams=[node])]
+        ordered = ["group:nocache full:off.test", "group:edge full:edge.test",
+                   "fallback full:standby.test"]
+        with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",opts,
+                   ordered=ordered,groups=groups) as port:
+            def probe(name, ip, ttl, tcp=False):
+                rows = answers(port,tcp,name)
+                assert rows == [(1,ttl,ip_address(ip).packed)], (name,rows)
+            for name, server, ttl in [("dyn.test",local,7),("fresh.test",local,30),("off.test",remote,30)]:
+                probe(name,server.ip,ttl)
+                server.records[name,1] = (0,30,["192.0.2.21"])
+                probe(name,"192.0.2.21",ttl,True)
+                assert server.questions.count((name,1)) == 2
+            for ttl in (0,1):
+                name = f"short{ttl}.test"
+                local.records[name,1] = (0,ttl,[local.ip])
+                probe(name,local.ip,ttl)
+            local.records["leave.gray.test",1] = (0,30,["203.0.113.30"])
+            cases = [("stay.gray.test",local),("leave.gray.test",remote),
+                     ("edge.test",remote),("warm.remote.example",remote),("standby.test",local)]
+            for name, server in cases:
+                probe(name,server.ip,2)
+                server.records[name,1] = (0,30,["192.0.2.22"])
+                probe(name,server.ip,2,True)
+                assert server.questions.count((name,1)) == 1
+            negatives = [("nodata.test",0),("nx.test",3),("fail.test",2)]
+            for name, code in negatives:
+                local.records[name,1] = (code,30,[])
+                assert not answers(port,False,name,rcode=code)
+                local.records[name,1] = (0,30,[local.ip])
+                assert not answers(port,True,name,rcode=code)
+                assert local.questions.count((name,1)) == 1
+            time.sleep(2.35)
+            probe("nodata.test",local.ip,2,True)
+            assert local.questions.count(("nodata.test",1)) == 2
+            for name, code in negatives[1:]:
+                assert not answers(port,True,name,rcode=code)
+                assert local.questions.count((name,1)) == 1
+            for name, server in cases:
+                probe(name,"192.0.2.22",2,True)
+                assert server.questions.count((name,1)) == 2
+    check_connections(local,remote,relay,True)
+    print("PASS cache TTL: gray both legs, fallback, group, bypass, DDNS, NODATA refresh, NXDOMAIN/SERVFAIL retained",flush=True)
+
+
 def response_ttl_checks(core, trusted, root, contexts):
     """A downstream TTL ceiling must not expire the MosDNS cache early."""
     opts = dict(cache_entries=64, response_ttl_max=2, ddns_domains=["dynamic.example"],
@@ -1236,6 +1289,7 @@ def run(core, openssl, root, expiry):
     group_checks(core, trusted, root, (local, remote))
     group_rcode_checks(core, trusted, root, (local, remote))
     group_cache_checks(core, trusted, root, (local, remote))
+    cache_ttl_checks(core, trusted, root, (local, remote))
     response_ttl_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):
