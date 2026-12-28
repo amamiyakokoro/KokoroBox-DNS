@@ -709,6 +709,51 @@ def timed_rule_checks(core, trusted, root, contexts):
         print(f"PASS scoped gray/fallback, delayed {elapsed:.3f}s, strict A/AAAA, custom DoH paths, SOCKS5 and outages", flush=True)
 
 
+def group_rcode_checks(core, trusted, root, contexts):
+    """Observe which resolver gets the query, including when a cached reply masks a retry."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.10") as first, \
+            Upstream(contexts[1], "dot", "198.51.100.20") as second, \
+            Relay(first.addr, secondary=second.addr) as relay:
+        nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
+                 for s, n in [(first, "local.test"), (second, "resolver.test")]]
+        groups = [dict(name=key, path="remote", upstreams=nodes, threshold_ms=2500,
+                       retry_rcodes=codes) for key, codes in [("nx", ["NXDOMAIN"]), ("keep", [])]]
+        ordered = [f"group:{g['name']} domain:{g['name']}.test" for g in groups]
+        opts = dict(cache_entries=32, deny_ips=["203.0.113.1"])
+        with start(Path(tmp), core, trusted, first, second, relay, True, "resolver.test",
+                   opts, ordered=ordered, groups=groups) as port:
+            for tcp in (False, True):
+                suffix = "tcp" if tcp else "udp"
+                for key, code in [("nx", 2), ("nx", 5), ("nx", 0), ("keep", 3), ("keep", 2)]:
+                    name = f"{suffix}{code}.{key}.test"
+                    first.records[name, 1] = (code, 30, [])
+                    assert not answers(port, tcp, name, rcode=code)
+                    assert (name, 1) in first.questions and (name, 1) not in second.questions
+                name = suffix + ".nx.test"
+                first.records[name, 1] = (3, 30, [])
+                for stream in (tcp, not tcp):
+                    row, = answers(port, stream, name)
+                    assert row[2] == ip_address(second.ip).packed
+                assert all(s.questions.count((name, 1)) == 1 for s in (first, second))
+            name = "last.nx.test"
+            for s in (first, second):
+                s.records[name, 28] = (3, 30, [])
+            assert not answers(port, True, name, 28, 3)
+            assert all((name, 28) in s.questions for s in (first, second))
+            first.records["deny.keep.test", 1] = (0, 30, ["203.0.113.1"])
+            assert answers(port, False, "deny.keep.test")[0][2] == ip_address(second.ip).packed
+            first.stop()
+            check_pair(port, "down.keep.test", second.ip)
+            relay.stop()
+            before = len(second.questions)
+            check_pair(port, "closed.nx.test")
+            assert len(second.questions) == before
+        for server in (first, second):
+            assert server.peers and sorted(server.peers) == sorted(relay.by_target[server.addr])
+    print("PASS group RCODEs: NXDOMAIN retry, cache, last batch, retained errors, deny, transport and SOCKS5 loss", flush=True)
+
+
 def group_checks(core, trusted, root, contexts):
     """Use distinct TLS responders to prove order, fan-out and route isolation."""
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
@@ -729,14 +774,17 @@ def group_checks(core, trusted, root, contexts):
 
         domains = imported("domain_set", "# synthetic\nfull:private.group.test\ngroup.test\n")
         ordered = ["remote " + domains[0], "group:series " + domains[1],
-                   "group:pair domain:pair.test", "group:tunnel domain:tunnel.test"]
+                   "group:pair domain:pair.test", "group:tunnel domain:tunnel.test",
+                   "group:negative domain:negative.test"]
         groups = [
             dict(name="series", path="direct", upstreams=list(map(endpoint, (first, second, third))),
                  concurrent=1, threshold_ms=250),
             dict(name="pair", path="direct", upstreams=list(map(endpoint, (second, third, first))),
                  concurrent=2, threshold_ms=250),
             # The relay will refuse the first destination. Neither may be dialed directly.
-            dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))) ]
+            dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))),
+            dict(name="negative", path="direct", upstreams=list(map(endpoint, (second, third, first))),
+                 concurrent=2, threshold_ms=2500, retry_rcodes=["NXDOMAIN"])]
         settings = dict(cache_entries=100, deny_ips=imported("ip_set", "203.0.113.9\n"),
                         ddns_domains=["dyn.group.test"], ddns_ttl=4, upstream_log=True)
         with start(Path(tmp), core, trusted, first, remote, relay, True,
@@ -783,6 +831,17 @@ def group_checks(core, trusted, root, contexts):
                 time.sleep(.01)
             assert all(("both.pair.test", 1) in s.questions for s in (second, third))
             assert ("both.pair.test", 1) not in first.questions
+            # Both peers return NXDOMAIN. No need to assume which one finishes first.
+            key = ("both.negative.test", 1)
+            for server in (second, third):
+                server.records[key] = (3, 30, [])
+            check(key[0], first, True)
+            for _ in range(50):
+                if all(key in server.questions for server in (second, third)):
+                    break
+                time.sleep(.01)
+            assert all(server.questions.count(key) == 1 for server in (first, second, third))
+            print("PASS parallel NXDOMAIN batch to direct DoH backup", flush=True)
             original = first.answer
 
             def slow(*args):
@@ -898,6 +957,7 @@ def run(core, openssl, root, expiry):
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))
     group_checks(core, trusted, root, (local, remote))
+    group_rcode_checks(core, trusted, root, (local, remote))
     response_ttl_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):

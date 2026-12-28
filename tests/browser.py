@@ -763,12 +763,16 @@ def check_answer_sample(tab, lang, managed):
         const batch = {trigger:'first',members:3,state:'order_dependent',possibilities:[
             candidate(1,1,'next_batch'),{result:'NXDOMAIN',action:'negative_reply'},candidate(3,0,'eligible')]};
         const report = {mode:'offline',qtype:1,route:'group',
-            lookup:{deny_ip_check:true,upstreams:[{route:'group',parallel:[{},{},{}]},{route:'group'}]},
+            lookup:{deny_ip_check:true,retry_rcodes:['SERVFAIL','REFUSED'],
+                    upstreams:[{route:'group',parallel:[{},{},{}]},{route:'group'}]},
             outcome_sample:{assumption:'cache_miss',final:'unknown',batches:[batch,
                 {trigger:'conditional_or_threshold',members:1,state:'missing',possibilities:[]}]}};
         const text = describeOutcomes(report);
         if (![t('成員 {0}',3),t('本批回覆遭拒，進入下一批'),t('符合 IP 條件，未驗證實際回覆'),
               t('視前一批完成順序或門檻而定'),'NXDOMAIN'].every(s => text.includes(s))) return false;
+        for (const codes of [undefined, null, ['NXDOMAIN'], ['unknown'], ['REFUSED','REFUSED']]) {
+            try { describeOutcomes({...report,lookup:{...report.lookup,retry_rcodes:codes}}); return false; } catch {}
+        }
         for (const bad of [candidate(1,0,'eligible'),candidate(3,1,'eligible'),{result:'REFUSED',action:'next_batch'}]) {
             batch.possibilities[2] = bad;
             try { describeOutcomes(report); return false; } catch {}
@@ -1000,6 +1004,35 @@ def check_languages(tab, editor, tmp):
         tab.click("#remote_enable_pipeline")
         tab.fill("remote_idle_timeout","")
         assert tab.js("!('idle_timeout' in settings().remote) && !('enable_pipeline' in settings().remote)")
+        tab.click("#show_groups")
+        tab.click("#add_group")
+        custom = '[data-field="custom_retries"]'
+        assert tab.js("el('group_list').querySelector('[data-field=custom_retries]').disabled")
+        tab.click('[data-action="append"]')
+        tab.click(custom)
+        assert {"en":"Customize retry codes","zh-Hans":"自定义备用响应码",
+                "zh-Hant":"自訂備援回覆碼"}[lang] in tab.text("group_list")
+        assert "NXDOMAIN" in tab.text("group_retry_hint")
+        assert tab.js("""(() => {
+            const fields = [...el('group_list').querySelectorAll('.group-retries input')];
+            fields[2].focus();
+            return fields.length === 3 && fields[0].checked && fields[1].checked && !fields[2].checked &&
+                fields[2] === document.activeElement && fields.every(c => c.labels.length === 1 &&
+                c.getAttribute('aria-describedby') === 'group_retry_hint' && c.getAttribute('role') === 'switch');
+        })()""")
+        tab.call("Input.dispatchKeyEvent", type="keyDown", key=" ", code="Space", windowsVirtualKeyCode=32)
+        tab.call("Input.dispatchKeyEvent", type="keyUp", key=" ", code="Space", windowsVirtualKeyCode=32)
+        assert tab.js("document.activeElement.checked")
+        tab.js("""(() => {const n = el('group_list').querySelector('[data-field=concurrent]');
+            n.value='2'; n.dispatchEvent(new Event('input',{bubbles:true}));})()""")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert {"en":"at least two upstream batches","zh-Hans":"至少两批上游",
+                "zh-Hant":"至少兩批上游"}[lang] in tab.text("notice"), tab.text("notice")
+        tab.click(custom)
+        assert tab.js("!('retry_rcodes' in settings().upstream_groups[0])")
+        tab.click('[data-action="delete"]')
+        tab.click("#show_route_test")
         tab.fill("local_transport", "doh3")
         tab.js("el('local_transport').dispatchEvent(new Event('change', {bubbles:true}))")
         assert not tab.js("el('local_path_field').hidden")
@@ -2101,6 +2134,11 @@ def exercise(tab, tmp):
             f.click();
         })()""")
         group_field("dial_ip", "192.0.2.32", 1)
+        tab.click('[data-field="custom_retries"]')
+        tab.click('[data-field="SERVFAIL"]')
+        tab.click('[data-field="REFUSED"]')
+        assert tab.js("settings().upstream_groups[0].retry_rcodes.length===0")
+        tab.click('[data-field="NXDOMAIN"]')
         tab.click('[data-action="down"]')
         tab.fill("fallback", "group:media")
         tab.fill("ordered_rules", "group:media domain:group.test\n" + rules)
@@ -2109,6 +2147,18 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert all(k in tab.text("test_result") for k in ["group:media", "第 2 批", "280", "DoT", "DoH"]), tab.text("test_result")
         assert "DoT 查詢管線" in tab.text("test_result") and "閒置 12 秒" in tab.text("test_result")
+        tab.fill("outcomes","NXDOMAIN\nREFUSED")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert "NXDOMAIN → 轉往下一批" in tab.text("test_result"), tab.text("test_result")
+        tab.click('[data-field="NXDOMAIN"]')
+        assert not tab.text("test_result")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert "備援回覆碼未啟用" in tab.text("test_result")
+        assert "NXDOMAIN → 保留負面回答" in tab.text("test_result")
+        tab.click('[data-field="NXDOMAIN"]')
+        tab.fill("outcomes","")
         group_field("path", "direct")
         group_field("transport","doq")
         group_field("transport", "doh3", 1)
@@ -2128,6 +2178,8 @@ def exercise(tab, tmp):
         login(tab, native)
         assert tab.js("document.getElementById('fallback').value") == "group:media"
         assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
+        assert native.policy["upstream_groups"][0]["retry_rcodes"] == ["NXDOMAIN"]
+        assert tab.js("settings().upstream_groups[0].retry_rcodes.join() === 'NXDOMAIN'")
         backup = native.policy["upstream_groups"][0]["upstreams"][1]
         assert backup["transport"] == "doh3" and backup["doh_path"] == "/backup/h3"
         assert backup["idle_timeout"] == 3600 and native.policy["upstream_groups"][0]["upstreams"][0]["idle_timeout"] == 12

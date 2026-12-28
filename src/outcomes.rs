@@ -65,7 +65,18 @@ fn possible(
 ) -> Result<Vec<Value>, &'static str> {
     use Outcome::*;
     let route = report["route"].as_str().ok_or(UNKNOWN)?;
-    let reply = |name| json!({"result":name,"action":action(route,more,name)});
+    let retries = if route == "group" && more {
+        report["lookup"]["retry_rcodes"]
+            .as_array()
+            .ok_or(UNKNOWN)?
+            .as_slice()
+    } else {
+        &[]
+    };
+    let reply = |name| {
+        let retry = retries.iter().any(|code| code == name);
+        json!({"result":name,"action":action(route,more,name,retry)})
+    };
     let mut results = vec![];
     for (kind, name) in [(Nx, "NXDOMAIN"), (NoData, "NODATA")] {
         if members.contains(&kind) {
@@ -98,10 +109,10 @@ fn possible(
 
 // The gray sequence stops on an execution error. A fallback plugin
 // instead treats primary error or no response as a reason to use backup.
-fn action(route: &str, more: bool, result: &str) -> &'static str {
+fn action(route: &str, more: bool, result: &str, retry: bool) -> &'static str {
     match (route, more, result) {
         ("fallback", true, _) => "remote_backup",
-        ("group", true, "SERVFAIL" | "REFUSED" | "forward_error") => "next_batch",
+        ("group", true, _) if retry || result == "forward_error" => "next_batch",
         (_, _, "forward_error") => "chain_error",
         ("gray", true, _) => "remote_backup",
         (_, _, "SERVFAIL") => "servfail_reply",
@@ -441,6 +452,42 @@ mod tests {
             p["resolution"]["fallback_threshold_ms"] = json!(n);
             assert!(run(&p, "cdn.test", "A", "TIMEOUT").is_err());
         }
+    }
+
+    #[test]
+    fn retry_rcodes_respect_selection_and_final_batch() {
+        let mut p = policy();
+        let last =
+            json!({"transport":"dot","server_name":"third.test","dial_ip":"192.0.2.46","port":853});
+        p["upstream_groups"] = json!([{"name":"edge","path":"remote","concurrent":2,
+            "retry_rcodes":["NXDOMAIN"],"upstreams":[p["local"],p["remote"],last]}]);
+        p["default"] = json!("group:edge");
+        for (row, action, trigger) in [
+            ("NXDOMAIN SERVFAIL", "next_batch", "failure_or_threshold"),
+            ("SERVFAIL SERVFAIL", "servfail_reply", "threshold_only"),
+            ("REFUSED REFUSED", "refused_reply", "threshold_only"),
+            ("TIMEOUT TIMEOUT", "next_batch", "failure_or_threshold"),
+            ("NODATA SERVFAIL", "negative_reply", "threshold_only"),
+            ("NXDOMAIN NODATA", "next_batch", "conditional_or_threshold"),
+            (
+                "NXDOMAIN IP=192.0.2.1",
+                "next_batch",
+                "conditional_or_threshold",
+            ),
+        ] {
+            let sample = run(&p, "a.test", "A", &format!("{row}\nNXDOMAIN")).unwrap();
+            assert_eq!(sample["batches"][0]["possibilities"][0]["action"], action);
+            assert_eq!(sample["batches"][1]["trigger"], trigger);
+            assert_eq!(
+                sample["batches"][1]["possibilities"][0]["action"],
+                "negative_reply"
+            );
+            assert_eq!(sample["final"], "unknown");
+        }
+        p["upstream_groups"][0]["retry_rcodes"] = json!([]);
+        let sample = run(&p, "a.test", "A", "NXDOMAIN NXDOMAIN").unwrap();
+        assert_eq!(sample["batches"][1]["state"], "missing");
+        assert_eq!(sample["batches"][1]["trigger"], "threshold_only");
     }
 
     #[test]

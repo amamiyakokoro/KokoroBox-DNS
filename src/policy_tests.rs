@@ -416,6 +416,57 @@ fn cache_markers_are_opt_in_and_separate_ddns_from_misses() {
 }
 
 #[test]
+fn retry_rcodes_are_explicit_scoped_and_bounded() {
+    let mut p = policy();
+    let third =
+        json!({"transport":"dot","server_name":"third.test","dial_ip":"192.0.2.89","port":853});
+    p["upstream_groups"] =
+        json!([{"name":"edge","path":"remote","upstreams":[p["local"],p["remote"],third]}]);
+    p["default"] = json!("group:edge");
+    let default = compile(p.clone()).unwrap();
+    for invalid in [
+        json!(null),
+        json!(3),
+        json!("NXDOMAIN"),
+        json!(["TIMEOUT"]),
+        json!(["nxDomain"]),
+        json!(["NOERROR"]),
+        json!(["NODATA"]),
+        json!(["REFUSED", "REFUSED"]),
+        json!(["SERVFAIL", false]),
+    ] {
+        p["upstream_groups"][0]["retry_rcodes"] = invalid;
+        assert!(compile(p.clone()).is_err());
+    }
+    p["upstream_groups"][0]["retry_rcodes"] = json!(["SERVFAIL", "REFUSED"]);
+    assert_eq!(compile(p.clone()).unwrap(), default);
+    for codes in [json!([]), json!(["NXDOMAIN"])] {
+        p["upstream_groups"][0]["retry_rcodes"] = codes.clone();
+        let cfg = compile(p.clone()).unwrap();
+        for id in ["group_edge_batch0", "group_edge_batch1"] {
+            let steps = plugin(&cfg, id)["args"].as_array().unwrap();
+            assert_eq!(steps.len(), 1 + codes.as_array().unwrap().len());
+            if steps.len() > 1 {
+                assert_eq!(steps[1], json!({"matches":["rcode 3"],"exec":"drop_resp"}));
+            }
+        }
+        for id in ["local_tls", "remote_tls", "group_edge_batch2_next"] {
+            assert_eq!(plugin(&cfg, id), plugin(&default, id));
+        }
+        let model = serde_json::from_value(p.clone()).unwrap();
+        let result = crate::explain::predict(&model, "other.test", "AAAA").unwrap();
+        assert_eq!(result["lookup"]["retry_rcodes"], codes);
+        assert!(
+            crate::explain::predict(&model, "name.cn", "A").unwrap()["lookup"]
+                .get("retry_rcodes")
+                .is_none()
+        );
+    }
+    p["upstream_groups"][0]["concurrent"] = json!(3);
+    assert!(compile(p).unwrap_err().contains("backup batch"));
+}
+
+#[test]
 fn ordered_group_batches_reuse_policy_without_leaking_endpoints() {
     let mut p = policy();
     let mut third = p["remote"].clone();

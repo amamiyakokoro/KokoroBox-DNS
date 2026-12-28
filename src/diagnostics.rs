@@ -160,6 +160,14 @@ impl Language {
                 ("上游群組名稱無效或重複", "上游组名称无效或重复")
             }
             "too many upstream groups" => ("上游群組最多 16 組", "上游组最多 16 组"),
+            "invalid group retry_rcodes" => (
+                "備援回覆碼只接受 SERVFAIL、REFUSED、NXDOMAIN，且不可重複",
+                "备用响应码只接受 SERVFAIL、REFUSED、NXDOMAIN，且不可重复",
+            ),
+            "retry_rcodes requires a backup batch" => (
+                "指定備援回覆碼需要至少兩批上游",
+                "指定备用响应码需要至少两批上游",
+            ),
             "invalid group size, concurrency or threshold" => (
                 "請檢查上游數量、並行數與回退門檻",
                 "请检查上游数量、并发数与回退阈值",

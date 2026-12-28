@@ -194,6 +194,36 @@ function groupButton(parent, key, text, run) {
   };
   parent.append(button);
 }
+const retryCodes = ["SERVFAIL","REFUSED","NXDOMAIN"];
+function validRetryCodes(codes) {
+  return Array.isArray(codes) && codes.every(code => retryCodes.includes(code)) && new Set(codes).size === codes.length;
+}
+function retryFields(row, codes) {
+  const toggle = (parent, field, label, checked) => {
+    const box = groupControl(parent, field, label);
+    box.type = "checkbox";
+    box.checked = checked;
+    box.setAttribute("role","switch");
+    box.setAttribute("aria-describedby","group_retry_hint");
+    box.parentElement.className = "switch";
+    return box;
+  };
+  const custom = toggle(row, "custom_retries", "自訂備援回覆碼", codes !== undefined);
+  const panel = document.createElement("fieldset");
+  panel.className = "group-retries";
+  const title = document.createElement("legend");
+  title.textContent = t("啟動下一批的回覆碼");
+  const choices = document.createElement("div");
+  choices.className = "group-fields";
+  const initial = codes ?? ["SERVFAIL","REFUSED"];
+  for (const code of retryCodes) toggle(choices, code, code, initial.includes(code));
+  // Preserve an existing order when editing unrelated fields.
+  custom.dataset.order = [...initial, ...retryCodes.filter(c => !initial.includes(c))].join(" ");
+  const help = document.createElement("p");
+  help.textContent = t("全不選會保留所有回覆碼。傳輸失敗、拒絕 IP 和時間門檻仍可啟動備援。");
+  panel.append(title, choices, help);
+  row.append(panel);
+}
 function describeGroup(row) {
   const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
   const items = row.querySelectorAll(".endpoint");
@@ -202,6 +232,9 @@ function describeGroup(row) {
     + " · " + t("{0} 個上游", items.length);
   const n = Number(value("concurrent") || 1);
   const batch = Number.isInteger(n) && n >= 1 && n <= 3;
+  const custom = row.querySelector('[data-field="custom_retries"]');
+  custom.disabled = !custom.checked && (!batch || items.length <= n);
+  row.querySelector(".group-retries").hidden = !custom.checked;
   for (const [i, item] of items.entries()) {
     item.querySelector("legend").textContent = t("上游 {0}", i + 1)
       + (batch ? " · " + t("第 {0} 批", Math.floor(i/n) + 1) : "");
@@ -296,7 +329,9 @@ function addGroup(group = {}) {
   actions.className = "group-actions";
   groupButton(actions, "append", "新增上游", () => addEndpoint(list));
   groupButton(actions, "delete", "移除群組", () => row.remove());
-  row.append(fields, list, actions);
+  row.append(fields);
+  retryFields(row, group.retry_rcodes);
+  row.append(list, actions);
   groupList.append(row);
   return name;
 }
@@ -325,6 +360,12 @@ function readGroups() {
       readConnection(server, item.querySelector('[data-field="idle_timeout"]'), item.querySelector('[data-field="enable_pipeline"]'));
       return server;
     });
+    const custom = row.querySelector('[data-field="custom_retries"]');
+    if (custom.checked) {
+      if (group.upstreams.length <= (group.concurrent ?? 1)) throw Error(t("指定備援回覆碼需要至少兩批上游"));
+      group.retry_rcodes = custom.dataset.order.split(" ").filter(code =>
+        row.querySelector('[data-field="' + code + '"]').checked);
+    }
     return group;
   });
 }
@@ -1718,6 +1759,7 @@ function describeOutcomes(result) {
   }
   if (sample.final !== "unknown" || !Array.isArray(steps) || steps.length !== sample.batches.length ||
       steps.length < 1 || steps.length > 6) invalid();
+  if (result.route === "group" && steps.length > 1 && !validRetryCodes(result.lookup.retry_rcodes)) invalid();
   const triggers = new Map([["first","首批"],["standby","同步待命"],["after_rejection","本地回答遭拒後"],
     ["conditional","視前一批完成順序而定"],["failure_or_threshold","前一批失敗或達門檻"],
     ["conditional_or_threshold","視前一批完成順序或門檻而定"],
@@ -1765,7 +1807,8 @@ function describeOutcomes(result) {
       if (!["NXDOMAIN","NODATA","SERVFAIL","REFUSED","forward_error"].includes(p?.result)) invalid();
       let expected = "negative_reply";
       if (primary && (result.route === "fallback" || p.result !== "forward_error")) expected = "remote_backup";
-      else if (more && result.route === "group" && !fast(p)) expected = "next_batch";
+      else if (more && result.route === "group" &&
+          (p.result === "forward_error" || result.lookup.retry_rcodes.includes(p.result))) expected = "next_batch";
       else if (p.result === "forward_error") expected = "chain_error";
       else if (p.result === "SERVFAIL") expected = "servfail_reply";
       else if (p.result === "REFUSED") expected = "refused_reply";
@@ -1891,6 +1934,11 @@ function describeRoute(result) {
       const label = step.batch ? t("第 {0} 批", step.batch) : t(routes[step.route]);
       lines.push(label + " · " + paths + (trigger ? " · " + t(trigger) : ""));
       if (step.observation) lines.push(t("轉送統計 {0}", step.observation));
+    }
+    if (result.route === "group" && steps.length > 1) {
+      const codes = lookup.retry_rcodes;
+      if (!validRetryCodes(codes)) lines.push(t("情境資料缺漏或矛盾，無法判定。"));
+      else lines.push(codes.length ? t("啟動下一批的回覆碼") + " · " + codes.join(", ") : t("備援回覆碼未啟用"));
     }
     if (lookup.threshold_ms) lines.push(t("回退門檻（毫秒）") + " " + lookup.threshold_ms);
     if (lookup.fallback) {

@@ -303,8 +303,33 @@ kokorobox-dns source-restore "$session" "$FROM" "$TO" "$REVISION"
 - 最多 16 組，名稱為 1–32 個小寫 ASCII 英數或連字號，第一字須為字母。每組 1–6 個加密端點，沿用原有的 TLS、固定 IP、DoH 路徑及埠檢查。同組不可重複 IP 與埠的組合。
 - `path` 必填。`remote` 沿用策略的 `remote_path` 及 `--proxy` 覆寫，可能為直連或 SOCKS5。`direct` 一律直連。同組的所有批次使用相同路徑，不會因代理故障改走直連。
 - `concurrent` 預設 1，最多 3 且不可超過端點數。上例同時向前兩個端點查詢，失敗或超過 250 毫秒才啟動第三個。[MosDNS forward](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L232-L299) 在每批內選擇結果，同批端點無先後保證，競速不能驗證答案。`threshold_ms` 預設 500，範圍 1–5000，每批分別計時。開啟下一批後，前一批仍可能先回覆，整體仍受核心查詢期限限制。
-- 非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。正常 NXDOMAIN、NODATA 可直接採用。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按 `cache_entries` 各自分配快取，設定多組時請留意記憶體。
+- 預設在非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。預設保留 NXDOMAIN、NODATA。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按 `cache_entries` 各自分配快取，設定多組時請留意記憶體。
 - Web「分流與代理 → 上游群組」可新增、移除與調整端點順序。更名或刪除請同步修改優先規則及未分類網域的選擇。未定義的引用會阻止儲存。試算和 CLI `explain` 的 `route` 為 `group`，`lookup.group` 顯示代號，`lookup.upstreams` 按批次列出可能路徑，不顯示端點地址。
+
+#### 按回覆碼啟動群組備援
+
+**0.4.0 之後的開發版**。在 Web「分流與代理 → 上游群組」選擇至少有兩批的群組，開啟「自訂備援回覆碼」。試算草稿、檢查差異再儲存。這不會套用到運行中的服務。若調整並行數或刪除上游後只剩一批，請先關閉自訂開關，否則驗證會拒絕。
+
+| 群組的 `retry_rcodes` | 非末批選中回覆後的行為 |
+|---|---|
+| 省略，或關閉自訂 | 維持原有 SERVFAIL、REFUSED 備援。 |
+| `["SERVFAIL"]` | 只有 SERVFAIL 會因回覆碼啟動下一批。可用於需要保留上游 REFUSED 的群組。 |
+| `["SERVFAIL", "REFUSED", "NXDOMAIN"]` | 在預設條件外，也會捨棄非末批的 NXDOMAIN，改查下一批。 |
+| `[]` | 不依回覆碼換批。仍可因傳輸失敗、拒絕 IP 或時間門檻啟動備援。 |
+
+陣列會**取代**預設條件。只接受表中的三種大寫代號，不可重複，順序不代表優先級。單批群組、`null`、數字及其他代號會被拒絕。NODATA 是 NOERROR 的一種回答，沒有獨立回覆碼。規則不改變末批的回覆碼處理，也不影響其他群組、一般雙上游、灰名單或計時回退。
+
+例如在上方 `media` 群組內加入 `"retry_rcodes": ["SERVFAIL", "NXDOMAIN"]`。可在 Web「分流試算」的「並行與備援情境」輸入相同的兩行樣本，或在本機執行：
+
+```sh
+printf 'NXDOMAIN SERVFAIL\nREFUSED\n' | kokorobox-dns explain POLICY.json play.video.example A --outcomes
+```
+
+若此名稱由範例群組處理，試算在 `lookup.retry_rcodes` 列出非末批的規則。在這組假設下首批選中 NXDOMAIN，動作為 `next_batch`。末批 REFUSED 可以保留。若首批改成 `NXDOMAIN IP=192.0.2.1`，沒有完成順序就不能確定哪個答案先被選中。實際門檻可能先到，試算無法證明下一批是否收到查詢或哪一批勝出。
+
+**何時要保留 NXDOMAIN**　不存在的名稱和上游過濾都可能得到 NXDOMAIN。換批會把查詢名稱交給其他解析器，可能改變封鎖結果。只在各批均可接收這些查詢時啟用。已捨棄的答案不會在備援故障時取回。同批並行先依 MosDNS 的 forward 行為選出答案，這個選項不會等待同批其他成員覆核。快取命中時不重新轉送。回覆碼和競速都不能證明是否遭到 DNS 污染。
+
+[真實核心回環案例](../tests/trusted.py) 以合成資料檢查經 SOCKS5 的 DoH 主批和 DoT 備援、快取命中、末批 AAAA 的 NXDOMAIN、無回覆碼條件時的拒絕 IP 與傳輸故障，以及直接並行兩個 DoH 上游的備援。未使用正式策略或公網解析器。
 
 ### 計時回退
 
@@ -569,7 +594,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 | 一般轉送或末批 | 保留負面回答、SERVFAIL 或 REFUSED。IP 回覆仍須通過已啟用的拒絕清單。轉送錯誤會中止這條執行鏈，不據此推測客戶端收到的 RCODE。 |
 | 灰名單 A／AAAA | 本地負面、失敗回覆或 IP 不符轉境外，轉送錯誤則中止。只有部分順序會重查時，備援標為 `conditional`。其他查詢類型只走境外。 |
 | 計時回退 | 主回覆無位址、IP 不合條件或主轉送錯誤均使備援可用。同步待命為 `standby`。與灰名單相同，境外備援僅套用拒絕清單，不重做本地 IP 判斷。 |
-| 具名群組非末批 | SERVFAIL、REFUSED、IP 命中拒絕清單或轉送錯誤可觸發下一批。NXDOMAIN、NODATA 本身不觸發重試。 |
+| 具名群組非末批 | 預設 SERVFAIL、REFUSED 觸發換批，開發版可用 [retry_rcodes](#按回覆碼啟動群組備援) 調整。IP 命中拒絕清單或轉送錯誤仍可觸發下一批。NODATA 本身不觸發重試。 |
 
 計時回退的按需模式及具名群組都可能先達門檻。若前一批所有可能結果都觸發重試，標為 `failure_or_threshold`。若僅部分觸發，標為 `conditional_or_threshold`。若全部保留，僅可能由門檻啟動下一批，標為 `threshold_only`。這些條件無法判定備援是否真的啟動或勝出。
 

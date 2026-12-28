@@ -1092,6 +1092,38 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_group_retry_codes_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        group = dict(name="edge", path="remote", upstreams=[p["local"],p["remote"]])
+        def draft(rev, changes):
+            return dict(revision=rev, settings=dict(default="group:edge", upstream_groups=[dict(group, **changes)]))
+        with f.running():
+            for bad in (None, ["NXDOMAIN","NXDOMAIN"], ["NODATA"], ["unknown"], "SERVFAIL", [5]):
+                for op in ("/api/preview", "/api/save"):
+                    body = draft(0,dict(retry_rcodes=bad))
+                    self.assertEqual(f.request(op,body)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(op,body)
+            self.assertEqual((f.revision, reference.revision), (0,0))
+            q = dict(name="other.test", qtype="A", outcomes="NXDOMAIN\nREFUSED")
+            for revision, codes in enumerate((["NXDOMAIN","SERVFAIL"], [], None)):
+                body = draft(revision, {} if codes is None else dict(retry_rcodes=codes))
+                plan = f.api("explain",dict(body,**q))
+                self.assertEqual(plan, reference.request("/api/explain",dict(body,**q)))
+                self.assertEqual(plan["lookup"]["retry_rcodes"], codes if codes is not None else ["SERVFAIL","REFUSED"])
+                action = plan["outcome_sample"]["batches"][0]["possibilities"][0]["action"]
+                self.assertEqual(action, "next_batch" if revision == 0 else "negative_reply")
+                self.assertEqual(f.api("preview",body), reference.request("/api/preview",body))
+                a, b = f.api("save",body), reference.request("/api/save",body)
+                left, right = f.workspace/a["folder"], reference.workspace/b["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(), (right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertNotIn("retry_rcodes", f.api("explain-active",dict(name="other.test",qtype="A"))["lookup"])
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()),original)
+
     def test_cache_bypass_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

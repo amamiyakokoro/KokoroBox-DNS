@@ -16,7 +16,15 @@ pub(super) struct Group {
     path: Path,
     concurrent: Option<usize>,
     threshold_ms: Option<u16>,
+    #[serde(default, deserialize_with = "explicit_codes")]
+    retry_rcodes: Option<Vec<String>>,
     pub upstreams: Vec<Upstream>,
+}
+
+// Omission preserves v0.4.0. An explicit empty list disables RCODE retries.
+// Reject null rather than silently restoring defaults.
+fn explicit_codes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::<String>::deserialize(d).map(Some)
 }
 
 pub(super) fn target(action: &str, names: &HashSet<&str>) -> Option<String> {
@@ -50,6 +58,25 @@ impl Group {
             || !(1..=5000).contains(&threshold)
         {
             return Err("invalid group size, concurrency or threshold".into());
+        }
+        let mut retries = vec![2, 5];
+        if let Some(names) = &self.retry_rcodes {
+            if self.upstreams.len() <= width {
+                return Err("retry_rcodes requires a backup batch".into());
+            }
+            retries.clear();
+            for name in names {
+                let code = match name.as_str() {
+                    "SERVFAIL" => 2,
+                    "REFUSED" => 5,
+                    "NXDOMAIN" => 3,
+                    _ => return Err("invalid group retry_rcodes".into()),
+                };
+                if retries.contains(&code) {
+                    return Err("invalid group retry_rcodes".into());
+                }
+                retries.push(code);
+            }
         }
         let proxy = match self.path {
             Path::Remote => proxy,
@@ -86,8 +113,8 @@ impl Group {
                 plugins.push(json!({"tag":tag,"type":"sequence","args":steps}));
                 continue;
             }
-            // NXDOMAIN and NOERROR/NODATA remain valid answers.
-            for code in [2, 5] {
+            // Apply only to the reply selected by forward. Never drop the last batch here.
+            for code in &retries {
                 steps.push(json!({"matches":[format!("rcode {code}")],"exec":"drop_resp"}));
             }
             if deny {

@@ -456,6 +456,59 @@ fn upstream_connection_cli_rejects_ignored_dot_timeout() {
 }
 
 #[test]
+fn group_rcode_overrides_drive_cli_outcomes() {
+    let dir = std::env::temp_dir().join(format!("kb-retry-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("policy.json");
+    let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+    p["default"] = "group:edge".into();
+    p["upstream_groups"] = serde_json::json!([{"name":"edge","path":"remote",
+        "retry_rcodes":["NXDOMAIN"],"upstreams":[p["local"],p["remote"]]}]);
+    std::fs::write(&source, p.to_string()).unwrap();
+    let mut child = cli()
+        .arg("explain")
+        .arg(&source)
+        .args(["hidden.test", "A", "--outcomes"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"NXDOMAIN\nREFUSED")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        result["lookup"]["retry_rcodes"],
+        serde_json::json!(["NXDOMAIN"])
+    );
+    assert_eq!(
+        result["outcome_sample"]["batches"][0]["possibilities"][0]["action"],
+        "next_batch"
+    );
+    assert!(!result.to_string().contains("hidden.test"));
+    p["upstream_groups"][0]["concurrent"] = 2.into();
+    std::fs::write(&source, p.to_string()).unwrap();
+    for (lang, marker) in [
+        ("en", "backup batch"),
+        ("zh-Hant", "兩批"),
+        ("zh-Hans", "两批"),
+    ] {
+        let out = cli()
+            .args(["--lang", lang, "check"])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(marker));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn doh3_proxy_overrides_fail_before_render() {
     let dir = std::env::temp_dir().join(format!("kokorobox-h3-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

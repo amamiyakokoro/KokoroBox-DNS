@@ -233,6 +233,48 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
     })
 }
 
+// Derive RCODE triggers from the compiled nonterminal batches. A missing
+// sequence or a disagreement between batches cannot establish a group policy.
+fn group_retries(p: &Plugins, route: &str, count: usize) -> Option<Vec<&'static str>> {
+    let mut expected = None;
+    for i in 0..count - 1 {
+        let tag = format!("{route}_batch{i}");
+        let seq = p.tags.get(tag.as_str())?.as_array()?;
+        let (forward, mut filters) = seq.split_first()?;
+        if forward["exec"] != format!("${tag}_tls") {
+            return None;
+        }
+        if p.tags.contains_key("unsafe_ips") {
+            let (deny, rest) = filters.split_last()?;
+            if deny != &json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}) {
+                return None;
+            }
+            filters = rest;
+        }
+        let mut codes = Vec::new();
+        for step in filters {
+            let [rule] = step["matches"].as_array()?.as_slice() else {
+                return None;
+            };
+            let code = match rule.as_str()? {
+                "rcode 2" => "SERVFAIL",
+                "rcode 5" => "REFUSED",
+                "rcode 3" => "NXDOMAIN",
+                _ => return None,
+            };
+            if step["exec"] != "drop_resp" || codes.contains(&code) {
+                return None;
+            }
+            codes.push(code);
+        }
+        if expected.as_ref().is_some_and(|previous| previous != &codes) {
+            return None;
+        }
+        expected = Some(codes);
+    }
+    expected
+}
+
 fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let CachePlan {
         cache_enabled,
@@ -313,12 +355,11 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     }
     if let Some(group) = route.strip_prefix("group_") {
         info["group"] = json!(group);
-        if let Some(ms) = p
-            .tags
-            .get(format!("{route}_tls").as_str())?
-            .get("threshold")
-        {
-            info["threshold_ms"] = ms.clone();
+        let count = info["upstreams"].as_array()?.len();
+        if count > 1 {
+            let root = p.tags.get(format!("{route}_tls").as_str())?;
+            info["threshold_ms"] = root.get("threshold")?.clone();
+            info["retry_rcodes"] = json!(group_retries(p, route, count)?);
         }
     }
     if route == "fallback" {
@@ -754,6 +795,26 @@ mod tests {
             test(&p, "gray.example", "AAAA", v6)["decision"],
             "not_forwarded"
         );
+    }
+
+    #[test]
+    fn missing_or_inconsistent_group_retry_steps_are_unknown() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["default"] = json!("group:edge");
+        let third =
+            json!({"transport":"dot","server_name":"third.test","dial_ip":"192.0.2.81","port":853});
+        p["upstream_groups"] =
+            json!([{"name":"edge","path":"remote","upstreams":[p["local"],p["remote"],third]}]);
+        let policy: Policy = serde_json::from_value(p).unwrap();
+        let compiled = policy.compile().unwrap();
+        let mut plugins = Plugins::load(&compiled, &policy).unwrap();
+        assert!(lookup(&plugins, "group_edge", "q.test", 1).is_some());
+        plugins.tags.remove("group_edge_batch1");
+        assert!(lookup(&plugins, "group_edge", "q.test", 1).is_none());
+        let different =
+            json!([{"exec":"$group_edge_batch1_tls"},{"matches":["rcode 3"],"exec":"drop_resp"}]);
+        plugins.tags.insert("group_edge_batch1", &different);
+        assert!(lookup(&plugins, "group_edge", "q.test", 1).is_none());
     }
 
     #[test]

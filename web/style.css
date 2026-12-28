@@ -310,6 +310,10 @@ button.expand:hover{color:var(--blue)}
 #group_list details{padding-inline:16px;border-radius:14px}
 .endpoint .group-fields label:has([data-field=doh_path]){grid-column:1/-1}
 .group-row .group-fields input,.group-row .group-fields select{margin-bottom:6px}
+.group-retries{min-width:0;border:0;padding:0;margin:8px 0 14px}
+.group-retries legend{font-size:13px;font-weight:600;padding:0}
+.group-retries .group-fields{gap:4px 20px}
+.group-retries p{margin:4px 0}
 .group-row summary strong{font-size:15px}
 .group-row summary small{font-weight:400;margin-left:14px}
 .group-actions{align-items:center;gap:6px}
