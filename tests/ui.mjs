@@ -19,6 +19,10 @@ const element = () => ({
 });
 const ids = new Map(Array.from(html.matchAll(/\bid="([^"]+)"/g), m => [m[1], {...element(), id:m[1]}]));
 function get(id) { assert(ids.has(id), id); return ids.get(id); }
+const typeBoxes = Array.from(html.matchAll(/<input id="(bypass_[A-Z]+)" [^>]*value="([A-Z]+)"/g),
+  ([,id,value]) => Object.assign(get(id), {type:"checkbox",value,checked:false}));
+assert.equal(typeBoxes.length, 7);
+get("cache_bypass_types").elements = typeBoxes;
 const tabs = Array.from(html.matchAll(/data-view="([^"]+)"/g), m => ({...element(), dataset:{view:m[1]}}));
 const show = id => {
   tabs.find(tab => tab.dataset.view === id).onclick();
@@ -37,7 +41,7 @@ const document = {
   querySelectorAll(selector) {
     if (["[placeholder],[aria-label]", ".subnav", "#pages textarea", "[data-expand]", ".clear-find"].includes(selector)) return [];
     if (selector === "#pages input,#pages textarea,#pages select")
-      return ["enabled", "rules", "hosts", "address", "fallback"].map(get);
+      return ["enabled", "rules", "hosts", "address", "fallback"].map(get).concat(typeBoxes);
     if (selector === "nav button") return tabs;
     if (selector === "section") return tabs.map(t => get(t.dataset.view));
     if (selector === "input,textarea") return Array.from(html.matchAll(/<(?:input|textarea) [^>]+>/g), ([tag]) => {
@@ -312,6 +316,7 @@ get("local_ips").value = "192.0.2.0/24\n2001:db8::/32";
 get("remote_ips").value = "198.51.100.0/24";
 get("deny_ips").value = "203.0.113.8";
 get("cache_entries").value = "0";
+get("bypass_TXT").checked = true;
 get("ddns_domains").value = "dynamic.example";
 await get("preview").onclick();
 assert.match(get("notice").textContent, /ddns_ttl/);
@@ -330,7 +335,8 @@ assert.deepEqual(added.records, {ptr_from_hosts:true, hosts:["nas.home.arpa 192.
   private_domains:["office.internal"]});
 assert.deepEqual(added.resolution, {gray_domains:["cdn.example"], local_ips:["192.0.2.0/24","2001:db8::/32"],
   remote_ips:["198.51.100.0/24"], deny_ips:["203.0.113.8"], cache_entries:0,
-  ddns_domains:["dynamic.example"], ddns_ttl:60});
+  ddns_domains:["dynamic.example"], ddns_ttl:60, cache_bypass_types:["TXT"]});
+get("bypass_TXT").checked = false;
 get("local_ips").value = "";
 get("hosts").value = "";
 get("ptr_from_hosts").checked = false;
@@ -339,6 +345,7 @@ assert.equal(get("ptr_from_hosts").checked, true);
 assert.equal(get("hosts").value, added.records.hosts[0]);
 assert.equal(get("local_ips").value, added.resolution.local_ips.join("\n"));
 assert.equal(get("cache_entries").value, "0");
+assert.equal(get("bypass_TXT").checked, true);
 show("filters");
 get("response").value = "refused";
 await get("save").onclick();
@@ -356,12 +363,14 @@ show("resolution");
 get("ddns_domains").value = "";
 get("ddns_ttl").value = "";
 get("cache_entries").value = "";
+get("bypass_TXT").checked = false;
 await get("save").onclick();
 assert.match(get("notice").textContent, /未套用/);
 assert.match(get("notice").textContent, /動態 DNS TTL.*動態 DNS 網域 \+0\/−1/);
 const cleared = await current();
 assert(!("ddns_ttl" in cleared.resolution) && !("cache_entries" in cleared.resolution));
 assert.deepEqual(cleared.resolution.ddns_domains, []);
+assert.deepEqual(cleared.resolution.cache_bypass_types, []);
 assert.deepEqual(cleared.resolution.deny_ips, added.resolution.deny_ips);
 show("history");
 await get("refresh").onclick();
@@ -390,10 +399,12 @@ assert(!undo.hidden);
 let release;
 const delayed = new Promise(resolve => { release = resolve; });
 get("file").files = [{size: file.size, arrayBuffer: () => delayed}];
+get("bypass_MX").checked = true;
 const importing = get("file").onchange();
 assert(get("workspace").inert);
 get("logout").onclick();
 assert(get("workspace").hidden);
+assert(typeBoxes.every(box => !box.checked));
 assert(undo.hidden);
 assert.equal(get("search").value, "");
 assert.equal(get("rules").value, "");

@@ -340,6 +340,7 @@ def bypass_checks(root, core, agh, openssl):
     trusted = root / "bundle.pem"
     trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
     opts = dict(cache_entries=128, cache_log=True, cache_bypass_domains=["Fresh.Remote.Example"],
+                cache_bypass_types=["MX","TXT"],
                 ddns_domains=["dyn.fresh.remote.example", "dyn.local.example"], ddns_ttl=1)
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
             Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
@@ -363,6 +364,17 @@ def bypass_checks(root, core, agh, openssl):
         remote.records[control, 1] = (0, 30, ["192.0.2.88"])
         check(backend, control, remote.ip, 30, True)
         assert remote.questions.count((control, 1)) == 1
+        # A remains warm above. Type alone or three overlapping reasons
+        # should each count once, including a negative reply on the first try.
+        for name, ttl, initial in [(control,30,0), ("dyn.fresh.remote.example",1,0),
+                                   ("negative.remote.example",30,3)]:
+            key = (name,16)
+            remote.records[key] = (initial,30,[] if initial else ["old"])
+            expected = [] if initial else [(16,ttl,b"\x03old")]
+            assert answers(backend,False,*key,rcode=initial) == expected
+            remote.records[key] = (0,30,["new"])
+            assert answers(backend,True,*key) == [(16,ttl,b"\x03new")]
+            assert remote.questions.count(key) == 2
         name = "nx.fresh.remote.example"
         remote.records[name, 28] = (3, 60, [])
         assert not answers(backend, False, name, 28, 3)
@@ -370,6 +382,15 @@ def bypass_checks(root, core, agh, openssl):
         check(backend, name, "2001:db8::2", 30, True)
         assert remote.questions.count((name, 28)) == 2
         with frontend(root, agh, backend, cache=True) as front:
+            key = ("front-type.remote.example",16)
+            remote.records[key] = (0,30,["old"])
+            assert answers(front,False,*key) == [(16,30,b"\x03old")]
+            remote.records[key] = (0,30,["new"])
+            assert answers(backend,True,*key) == [(16,30,b"\x03new")]
+            sent = udp_sent()
+            row, = answers(front,True,*key)
+            assert row[0] == 16 and 0 < row[1] <= 30 and row[2] == b"\x03old"
+            assert sent == udp_sent() and remote.questions.count(key) == 2
             name = "front.fresh.remote.example"
             remote.records[name, 1] = (0, 2, [remote.ip])
             assert check(front, name, remote.ip, 2) == 2
@@ -382,7 +403,8 @@ def bypass_checks(root, core, agh, openssl):
             assert remote.questions.count((name, 1)) == 2
         session = root / "policy.web" / "session.json"
         counts = json.loads(subprocess.check_output([CLI, "metrics", session]))["cache"]
-        assert counts == dict(hit=1, miss=1, bypass=10, unknown=1), counts
+        assert counts == dict(hit=1, miss=1, bypass=18, unknown=1), counts
+        print("PASS TXT bypass, cached A, negative refresh, triple overlap and independent AGH cache",flush=True)
     check_connections(local, remote, relay, True)
     print("PASS suffix bypass, DDNS overlap counted once, NXDOMAIN refresh, AGH still caches", flush=True)
 

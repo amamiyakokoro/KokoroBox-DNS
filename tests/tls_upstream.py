@@ -117,10 +117,15 @@ def _response(question, kind, rcode, ttl, addresses, cnames=()):
         rows.append(owner + struct.pack("!HHIH", 5, 1, ttl, len(encoded)) + encoded)
         owner = encoded
     for value in addresses:
-        addr = ip_address(value)
-        if kind != (1 if addr.version == 4 else 28):
-            raise ValueError("IP family does not match the DNS question")
-        rows.append(owner + struct.pack("!HHIH", kind, 1, ttl, len(addr.packed)) + addr.packed)
+        if kind == 16:  # One ASCII character-string per synthetic TXT record.
+            text = value.encode("ascii")
+            data = bytes([len(text)]) + text
+        else:
+            addr = ip_address(value)
+            if kind != (1 if addr.version == 4 else 28):
+                raise ValueError("IP family does not match the DNS question")
+            data = addr.packed
+        rows.append(owner + struct.pack("!HHIH", kind, 1, ttl, len(data)) + data)
     if negative:
         # Point at the parent suffix of the first label in the echoed question.
         zone = struct.pack("!H", 0xC000 | (13 + question[12]))
@@ -137,7 +142,7 @@ class Upstream(ThreadingTCPServer):
             raise ValueError("expected dot or doh")
         self.context, self.transport, self.ip = context, transport, ip
         self.peers, self.snis, self.requests, self.errors = [], [], [], []
-        # (lowercase name, qtype) -> (rcode, ttl, addresses[, ordered CNAME targets])
+        # (lowercase name, qtype) -> (rcode, ttl, addresses or TXT strings[, ordered CNAME targets])
         self.doh_path = "/dns-query"
         self.records = {}
         self.questions = []

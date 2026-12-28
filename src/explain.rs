@@ -153,10 +153,11 @@ struct CachePlan {
     overridden: bool,
     ddns_enabled: bool,
     listed: bool,
+    type_match: Option<bool>,
     ttl: Option<u32>,
 }
 
-fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
+fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePlan> {
     let ddns_enabled = p.tags.contains_key("dynamic_names");
     let (entries, overridden) = p.policy.route_cache(route)?;
     let has_list = entries > 0 && p.tags.contains_key("uncached_names");
@@ -164,7 +165,12 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
         return None;
     }
     let listed = has_list && matches_name(p, name, "$uncached_names")?;
-    let bypass = crate::resolution::bypass_matcher(ddns_enabled, has_list);
+    let types = p.policy.cache_bypass_types()?;
+    let type_match = (entries > 0 && !types.is_empty()).then(|| types.contains(&kind));
+    let guards: Vec<_> = crate::resolution::bypass_matchers(ddns_enabled, has_list, &types)
+        .iter()
+        .map(|expr| format!("!{expr}"))
+        .collect();
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
     let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
     let outer = if let Some(max) = p.response_ttl_max {
@@ -217,9 +223,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
         .filter(|(_, s)| s["exec"].as_str().is_some_and(|v| v.starts_with("ttl ")));
     if let Some(seconds) = max {
         let mut conditions = vec!["rcode 0".to_owned()];
-        if let Some(expr) = bypass {
-            conditions.push(format!("!{expr}"));
-        }
+        conditions.extend(guards.iter().cloned());
         let expected = json!({"matches":conditions,"exec":format!("ttl 0-{seconds}")});
         let sources = match route {
             "gray" => vec!["$local_tls".to_string(), "$remote_tls".to_string()],
@@ -243,8 +247,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
                 || args["size"] != entries
                 || args["lazy_cache_ttl"] != 0
                 || first_step["exec"] != format!("${cache_tag}")
-                || first_step.get("matches")
-                    != bypass.map(|expr| json!([format!("!{expr}")])).as_ref()
+                || first_step.get("matches") != (!guards.is_empty()).then(|| json!(guards)).as_ref()
             {
                 return None;
             }
@@ -265,6 +268,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
         overridden,
         ddns_enabled,
         listed,
+        type_match,
         ttl,
     })
 }
@@ -350,10 +354,11 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         overridden,
         ddns_enabled,
         listed,
+        type_match,
         ttl,
-    } = cache_plan(p, route, name)?;
+    } = cache_plan(p, route, name, kind)?;
     let cache_enabled = entries > 0;
-    let bypass = ttl.is_some() || listed;
+    let bypass = ttl.is_some() || listed || type_match == Some(true);
     let cache = !bypass && cache_enabled;
     let first = if cache { "cache_miss" } else { "lookup" };
     let steps = match route {
@@ -438,6 +443,9 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     info["cache_source"] = json!(if overridden { "group" } else { "resolution" });
     if (1..64).contains(&entries) {
         info["cache_size_warning"] = json!("below_shard_count");
+    }
+    if let Some(hit) = type_match {
+        info["cache_bypass_type_match"] = json!(hit);
     }
     if cache_enabled && p.tags.contains_key("uncached_names") {
         info["cache_bypass_match"] = json!(listed);
@@ -1034,6 +1042,30 @@ mod tests {
             .compile()
             .unwrap_err()
             .contains("always_standby"));
+    }
+
+    #[test]
+    fn type_bypass_requires_consistent_cache_and_ttl_guards() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["resolution"] =
+            json!({"cache_entries":64,"cache_ttl_max":3,"cache_bypass_types":["TXT"]});
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        let config = policy.compile().unwrap();
+        let original = Plugins::load(&config, &policy).unwrap();
+        assert!(dispatch(&original, "x.test", 16).is_some());
+        for (index, replacement) in [
+            (0, json!([])),
+            (0, json!(["!qtype 1"])),
+            (3, json!(["rcode 0"])),
+        ] {
+            let mut chain = original.tags["remote_lookup"].clone();
+            assert_eq!(chain[3]["exec"], "ttl 0-3");
+            chain[index]["matches"] = replacement;
+            let mut plugins = Plugins::load(&config, &policy).unwrap();
+            plugins.tags.insert("remote_lookup", &chain);
+            assert!(dispatch(&plugins, "x.test", 16).is_none());
+        }
     }
 
     #[test]

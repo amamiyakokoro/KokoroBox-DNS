@@ -446,6 +446,10 @@ pub(crate) fn group_name(name: &str) -> bool {
 }
 
 impl Policy {
+    pub fn cache_bypass_types(&self) -> Option<Vec<u16>> {
+        self.resolution.bypass_types()
+    }
+
     pub fn has_cache_bypass_list(&self) -> bool {
         !self.resolution.cache_bypass_domains.is_empty()
     }

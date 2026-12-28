@@ -1135,13 +1135,37 @@ def check_languages(tab, editor, tmp):
         assert tab.js("""el('cache_bypass_domains').labels.length === 1 &&
             el('cache_bypass_domains').getAttribute('aria-describedby') === 'bypass_hint'""")
         assert "AGH" in tab.text("bypass_hint")
+        assert tab.js("""el('cache_bypass_types').getAttribute('aria-describedby') === 'bypass_type_hint'
+            && el('cache_bypass_types').querySelector('legend').textContent.length > 0
+            && el('cache_bypass_types').elements.length === 7
+            && Array.from(el('cache_bypass_types').elements).every(b =>
+               b.labels.length === 1 && b.getAttribute('role') === 'switch' && !b.checked)""")
+        assert "AGH" in tab.text("bypass_type_hint")
+        tab.click("#cache_bypass_types input[value=TXT]")
+        tab.fill("test_qtype", "TXT")
+        tab.fill("test_name", "check.test")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        typed = {"en":"Query type matched, bypassing the MosDNS cache",
+                 "zh-Hans":"查询类型命中，跳过 MosDNS 缓存","zh-Hant":"查詢類型命中，略過 MosDNS 快取"}[lang]
+        assert typed in tab.text("test_result"), tab.text("test_result")
+        tab.fill("route_cases","check.test TXT remote cache=bypass\ncheck.test A remote cache=eligible")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary + " 2 / 2" in tab.text("batch_result"), tab.text("batch_result")
         tab.fill("cache_bypass_domains", "Fresh.Test")
         tab.fill("test_name", "x.fresh.test")
         tab.click("#explain")
         tab.wait("!el('workspace').inert")
         bypass = {"en":"List matched, bypassing the MosDNS cache",
                   "zh-Hans":"列表命中，跳过 MosDNS 缓存","zh-Hant":"清單命中，略過 MosDNS 快取"}[lang]
-        assert bypass in tab.text("test_result")
+        assert bypass in tab.text("test_result") and typed in tab.text("test_result")
+        tab.click("#cache_bypass_types input[value=TXT]")
+        assert not tab.text("test_result") and not tab.text("batch_result")
+        tab.fill("test_qtype", "AAAA")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert bypass in tab.text("test_result") and typed not in tab.text("test_result")
         assert {"en":"unbounded","zh-Hant":"無法限制快取筆數","zh-Hans":"无法限制缓存条数"}[lang] in tab.text("test_result")
         assert "entries=128" in tab.text("route_cache_options")
         tab.fill("route_cases","x.fresh.test A remote cache=bypass entries=32 ddns=off ttl=off")

@@ -380,7 +380,7 @@ private.video.example AAAA remote 1 cache=off entries=0
 localhost A loopback cache=none entries=none
 ```
 
-- `explain` 的 `lookup.cache_source` 為 `group` 或 `resolution`，`cache_entries` 是設定值。命中 DDNS 或略過清單時，已啟用的分支仍報 `cache=bypass`，容量不變。已停用的分支報 `cache=off`，不寫入命中、未命中或略過標記。前端 AGH 和客戶端仍可獨立快取。
+- `explain` 的 `lookup.cache_source` 為 `group` 或 `resolution`，`cache_entries` 是設定值。命中 DDNS、略過網域或查詢類型時，已啟用的分支仍報 `cache=bypass`，容量不變。已停用的分支報 `cache=off`，不寫入命中、未命中或略過標記。前端 AGH 和客戶端仍可獨立快取。
 - **注意舊版小容量。** MosDNS v5.3.4 的[快取實作](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/pkg/concurrent_map/map.go) 將設定值除以 64 後取整，分別限制每個分片。全域設定為 1–63 時分片上限為 0，不依筆數淘汰，TTL 仍有效。沿用舊值的試算會顯示 `cache_size_warning=below_shard_count`。建議全域也選 64 的倍數。分片分布不均可讓部分記錄提早被淘汰，設定值無法預測用量或命中率。
 - 只有群組啟用時仍可選用 `cache_log`（需要 `query_log`）與 [重啟快照](#開發版的快取持久化)。變更容量使編譯設定不同時，舊快照整份不再相容，下一次啟動會冷啟動。請勿用 0.4.0 讀取帶有群組新欄位的策略。
 
@@ -762,7 +762,7 @@ CASES
 | 預期 | 編譯後的意義 |
 |---|---|
 | `cache=eligible` | 所選路徑有快取，此名稱符合使用資格。是否命中仍未知。 |
-| `cache=bypass` | 有快取，但該名稱命中 DDNS 或後端快取略過清單。 |
+| `cache=bypass` | 路徑已啟用快取，查詢命中 DDNS、略過網域或查詢類型。 |
 | `cache=off` | 轉送路徑未啟用快取。依群組覆寫或全域值判斷，DDNS 上限仍可生效。 |
 | `entries=128` | 開發版核對編譯後設定的快取筆數。轉送時接受 0–1000000 的十進位整數，不加前導零。略過快取也可核對。 |
 | `cache_ttl=60s` | 開發版核對 NOERROR 回覆進入 MosDNS 快取前的 TTL 上限。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
@@ -842,6 +842,32 @@ localhost A loopback cache=none cache_ttl=none ttl=none
 
 所以調低回覆上限不能保證上游變動在同樣秒數內可見。AGH 設定不同或另有客戶端快取時，需要單獨驗證。
 
+### 按查詢類型略過後端快取
+
+**0.4.0 之後的開發版**。例如在網域驗證期間，希望 TXT 變更能立即由 MosDNS 向上游重查，同名的 A 和 AAAA 仍沿用快取。在 Web「解析策略 → 快取與 DDNS → 略過 MosDNS 快取的查詢類型」選取 TXT，或合併以下設定到策略。儲存只產生草稿，運行中的設定不變。
+
+```json
+{
+  "resolution": {
+    "cache_entries": 128,
+    "cache_ttl_max": 60,
+    "cache_bypass_types": ["TXT"]
+  }
+}
+```
+
+- 可選 `A`、`AAAA`、`CNAME`、`MX`、`TXT`、`SVCB`、`HTTPS`，須使用大寫且不可重複。省略或空陣列保留原行為。比對問題的 QTYPE，例如 A 回覆中含 CNAME 仍按 A 判斷。PTR 另走本地處理。
+- 套用於所有網域及已啟用快取的路徑，包含具名群組、灰名單和備援。只要命中類型、網域或 DDNS 其中一項，便跳過 MosDNS 的快取讀寫和 `cache_ttl_max`，含負面回答。重疊只計一次略過。DDNS 和一般回覆 TTL 上限仍有效。本地紀錄、攔截、分流及上游選擇的優先順序不變。
+- `explain` 在有類型清單且該路徑啟用快取時回傳 `lookup.cache_bypass_type_match`。該路徑停用快取時仍為 `cache=off`，沒有上游查找時為 `cache=none`。以 `examples/policy.json` 合併上例，可作以下離線批次試算。
+
+```text
+verify.example TXT remote cache=bypass cache_ttl=off
+verify.example A remote cache=eligible cache_ttl=60s
+verify.example AAAA remote cache=eligible cache_ttl=60s
+```
+
+此設定會增加所選類型的上游查詢量。試算只核對編譯後的條件。AGH、用戶端和上游仍可能持有舊答案。[雙核心測試](../tests/agh.py) 分別查詢 AGH 和後端，對照同名 A 快取、TXT 變更、NXDOMAIN 轉正及前端保留舊值的情境。
+
 ### 按網域略過後端快取
 
 **0.4.0 之後的開發版**。在 Web「解析策略 → 快取與 DDNS → 略過 MosDNS 快取的網域」每行填一個後綴，或在策略的 `resolution` 中設定。可先試算、檢視差異再儲存草稿，不會即時套用或清空運行中的快取。
@@ -858,7 +884,7 @@ localhost A loopback cache=none cache_ttl=none ttl=none
 - 省略或空陣列維持既有行為。接受至少兩段的 ASCII 網域後綴，忽略大小寫，包含自身與各層子網域。不加星號、前導點或尾點。所選路徑的快取筆數為 0 時保留清單但該路徑不使用，試算顯示 `cache=off`。
 - 先處理本地紀錄、私有區、過濾及分流，依轉址後的名稱判斷。命中時不讀寫該路徑的 MosDNS 快取，包含負面回答。上游順序、代理和故障處理不變。清單本身不改 TTL，同時命中 DDNS 仍限制 TTL，若另設一般上限則取較小者。
 - 若只需調整用戶端可保留多久，可單用 `response_ttl_max`。若某些名稱還需要後端每次回源，可搭配此清單。AGH 或客戶端仍可命中自己的快取。這兩種設定都不能清除前端已有資料。
-- 啟用清單和快取後，`explain` 的 `lookup.cache_bypass_match` 顯示後綴是否命中，`cache_eligible` 則同時考慮 DDNS。以 `examples/policy.json` 合併上例後，可用下列批次試算確認邊界。試算不會送出 DNS 查詢。
+- 啟用清單和快取後，`explain` 的 `lookup.cache_bypass_match` 顯示後綴是否命中，`cache_eligible` 則同時考慮 DDNS 和查詢類型。以 `examples/policy.json` 合併上例後，可用下列批次試算確認邊界。試算不會送出 DNS 查詢。
 
 ```text
 fresh.example A remote cache=bypass ddns=off ttl=off
@@ -1165,7 +1191,7 @@ tail -c 524288 /path/to/private.log | kokorobox-dns upstream-stats
 |---|---|
 | hit | 快取外掛已產生回應，含負面快取 |
 | miss | 快取分支需要繼續查詢，結果未必會被儲存 |
-| bypass | DDNS 或網域清單略過後端快取，同時命中只計一次 |
+| bypass | DDNS、網域或查詢類型略過後端快取，同時命中只計一次 |
 | unknown | 不經快取、未啟用、舊日誌、遺失或重複標記 |
 
 以查詢 ID 和類型配對 `kbox_cache_*` 與外層 `kbox_query`。拒絕 IP 時外層可能改寫 RCODE。命中率只用 hit 除以 hit 加 miss，兩者都是零時沒有可用樣本。此計數不涵蓋 AGH、客戶端或上游的快取。離線試算只提示將記錄判定或略過快取。

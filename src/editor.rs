@@ -178,6 +178,7 @@ fn normalized(policy: &Value, network: bool) -> Value {
     }
     for field in [
         "cache_bypass_domains",
+        "cache_bypass_types",
         "suppress_aaaa_domains",
         "aaaa_exceptions",
     ] {
@@ -266,6 +267,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "aaaa_exceptions",
                     "cache_entries",
                     "cache_bypass_domains",
+                    "cache_bypass_types",
                     "cache_log",
                     "upstream_log",
                     "response_ttl_max",
@@ -294,6 +296,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 if matches!(
                     sub,
                     "cache_bypass_domains"
+                        | "cache_bypass_types"
                         | "cname_domains"
                         | "suppress_aaaa_domains"
                         | "aaaa_exceptions"

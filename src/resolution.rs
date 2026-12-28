@@ -24,6 +24,7 @@ pub struct Resolution {
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
     pub cache_bypass_domains: Vec<String>,
+    cache_bypass_types: Vec<String>,
     deny_ips: Vec<String>,
     pub gray_domains: Vec<String>,
     local_ips: Vec<String>,
@@ -36,17 +37,37 @@ fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
     }
 }
 
-// One OR matcher prevents duplicate bypass events when both sets match.
-pub(crate) fn bypass_matcher(ddns: bool, listed: bool) -> Option<&'static str> {
-    match (ddns, listed) {
+// Each matcher is an independent reason to skip the cache.
+pub(crate) fn bypass_matchers(ddns: bool, listed: bool, types: &[u16]) -> Vec<String> {
+    let names = match (ddns, listed) {
         (true, true) => Some("qname $dynamic_names $uncached_names"),
         (true, false) => Some("qname $dynamic_names"),
         (false, true) => Some("qname $uncached_names"),
         (false, false) => None,
+    };
+    let mut tests: Vec<String> = names.into_iter().map(str::to_owned).collect();
+    if !types.is_empty() {
+        let codes = types
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        tests.push(format!("qtype {codes}"));
     }
+    tests
 }
 
 impl Resolution {
+    pub fn bypass_types(&self) -> Option<Vec<u16>> {
+        let mut types = BTreeSet::new();
+        for token in &self.cache_bypass_types {
+            if !types.insert(crate::policy::record_type(token)?) {
+                return None;
+            }
+        }
+        Some(types.into_iter().collect())
+    }
+
     // Local data and both query-filter passes have already run. An exception
     // skips just this stop, leaving the normal dispatch order intact.
     pub fn append_aaaa(
@@ -161,6 +182,12 @@ impl Resolution {
         {
             return Err("cache_bypass_domains requires valid domain suffixes".into());
         }
+        if self.bypass_types().is_none() {
+            return Err(
+                "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SVCB or HTTPS names"
+                    .into(),
+            );
+        }
         if any_cache && !self.cache_bypass_domains.is_empty() {
             plugins.push(json!({"tag":"uncached_names","type":"domain_set",
                 "args":{"exps":suffixes(&self.cache_bypass_domains)}}));
@@ -239,17 +266,19 @@ impl Resolution {
         cache_entries: u32,
     ) {
         let mut steps = Vec::new();
+        let bypass = bypass_matchers(
+            self.ddns_ttl.is_some(),
+            !self.cache_bypass_domains.is_empty(),
+            &self.bypass_types().expect("validated in prepare"),
+        );
+        let guards: Vec<_> = bypass.iter().map(|expr| format!("!{expr}")).collect();
         if cache_entries > 0 {
             let cache = format!("{name}_cache");
             plugins.push(json!({"tag":cache,"type":"cache",
                 "args":{"size":cache_entries,"lazy_cache_ttl":0}}));
             let mut call = json!({"exec":format!("${cache}")});
-            let bypass = bypass_matcher(
-                self.ddns_ttl.is_some(),
-                !self.cache_bypass_domains.is_empty(),
-            );
-            if let Some(expr) = bypass {
-                call["matches"] = json!([format!("!{expr}")]);
+            if !guards.is_empty() {
+                call["matches"] = json!(guards);
             }
             steps.push(call);
             // Observe the response before any forwarding. A miss only means
@@ -257,10 +286,13 @@ impl Resolution {
             if self.cache_log {
                 steps.push(json!({"matches":["has_resp"],"exec":"query_summary kbox_cache_hit"}));
                 let mut miss = vec!["!has_resp".to_owned()];
-                if let Some(expr) = bypass {
-                    steps.push(json!({"matches":[expr],"exec":"query_summary kbox_cache_bypass"}));
-                    miss.push(format!("!{expr}"));
+                // Exclude earlier reasons so an overlap produces just one event.
+                for (i, expr) in bypass.iter().enumerate() {
+                    let mut matches = guards[..i].to_vec();
+                    matches.push(expr.clone());
+                    steps.push(json!({"matches":matches,"exec":"query_summary kbox_cache_bypass"}));
                 }
+                miss.extend(guards.iter().cloned());
                 steps.push(json!({"matches":miss,"exec":"query_summary kbox_cache_miss"}));
             }
             // MosDNS cache runs its continuation even on hits.
@@ -272,12 +304,7 @@ impl Resolution {
         // answer. Bypassed names must retain their own downstream policy.
         let storage_cap = self.cache_ttl_max.filter(|_| cache_entries > 0).map(|max| {
             let mut conditions = vec!["rcode 0".to_string()];
-            if let Some(expr) = bypass_matcher(
-                self.ddns_ttl.is_some(),
-                !self.cache_bypass_domains.is_empty(),
-            ) {
-                conditions.push(format!("!{expr}"));
-            }
+            conditions.extend(guards);
             json!({"matches":conditions, "exec":format!("ttl 0-{max}")})
         });
         if name == "fallback" {

@@ -1439,6 +1439,38 @@ class Native(unittest.TestCase):
                 self.assertNotIn("retry_rcodes", f.api("explain-active",dict(name="other.test",qtype="A"))["lookup"])
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()),original)
 
+    def test_cache_bypass_types_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        with f.running():
+            q = dict(name="verify.test", qtype="TXT")
+            for bad in (["TXT", "TXT"], ["A", "PTR"], "TXT", [False], None):
+                invalid = dict(revision=0, settings=dict(resolution=dict(cache_bypass_types=bad)))
+                for action in ("/api/preview", "/api/save"):
+                    self.assertEqual(f.request(action, invalid)[0], 400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action, invalid)
+            for rev, types in enumerate((["TXT","AAAA"], [])):
+                body = dict(revision=rev, settings=dict(resolution=dict(cache_entries=128,
+                            cache_bypass_types=types)))
+                plan = f.api("explain", dict(body, **q))
+                self.assertEqual(plan, reference.request("/api/explain", dict(body, **q)))
+                self.assertEqual(plan["lookup"]["cache_eligible"], not types)
+                preview = f.api("preview", body)
+                self.assertEqual(preview, reference.request("/api/preview", body))
+                self.assertIn(dict(field="resolution.cache_bypass_types", added=len(types),
+                                   removed=2-len(types)), preview["diff"]["changes"])
+                saved = f.api("save", body)
+                legacy = reference.request("/api/save", body)
+                self.assertEqual((f.workspace/saved["folder"]/"mosdns.json").read_bytes(),
+                                 (reference.workspace/legacy["folder"]/"mosdns.json").read_bytes())
+                state = f.api("state")
+                self.assertEqual(state, reference.request("/api/state", {}))
+                self.assertEqual(state["settings"]["resolution"].get("cache_bypass_types", []), types)
+                self.assertNotIn("cache_bypass_type_match", f.api("explain-active", q)["lookup"])
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_cache_bypass_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

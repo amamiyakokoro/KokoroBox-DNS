@@ -1209,9 +1209,17 @@ def group_cache_checks(core, trusted, root, contexts):
                     row, = answers(port,tcp,*key)
                     assert row == (kind,ttl,ip_address(a if cached else value).packed), (key,row)
                 assert server.questions.count(key)==(1 if cached else 2),key
+            # Positive control for the TXT bypass test. Without the option
+            # the second TXT must reuse the original answer, independent of A.
+            key = ("normal.media.test",16)
+            for tcp, value in [(False,"old"),(True,"new")]:
+                remote.records[key]=(0,30,[value])
+                assert answers(port,tcp,*key)==[(16,9,b"\x03old")]
+            assert remote.questions.count(key)==1
+            print("PASS TXT cached without type bypass",flush=True)
             admin = Path(tmp)/"policy.web"/"session.json"
             counts = json.loads(subprocess.check_output([CLI,"metrics",admin]))["cache"]
-            assert counts == dict(hit=2,miss=2,bypass=4,unknown=3), counts
+            assert counts == dict(hit=3,miss=3,bypass=4,unknown=3), counts
             assert not any(name.endswith("media.test") for name,_ in local.questions)
         check_connections(local,remote,relay,True)
     print("PASS group-only SOCKS5 cache, UDP/TCP, A/AAAA, DDNS, bypass, cap and metrics",flush=True)
@@ -1219,8 +1227,10 @@ def group_cache_checks(core, trusted, root, contexts):
 
 def cache_ttl_checks(core, trusted, root, contexts):
     """Change the upstream value, then distinguish an actual hit from a fresh lookup."""
-    opts = dict(cache_entries=4096, cache_ttl_max=2, ddns_domains=["dyn.test"], ddns_ttl=7,
-                cache_bypass_domains=["fresh.test"], gray_domains=["gray.test"], local_ips=["192.0.2.0/24"], fallback_always_standby=False)
+    opts = dict(cache_entries=4096, cache_ttl_max=2, cache_bypass_types=["TXT", "AAAA"],
+                ddns_domains=["dyn.test"], ddns_ttl=7,
+                cache_bypass_domains=["fresh.test"], gray_domains=["gray.test"],
+                local_ips=["192.0.2.0/24","2001:db8::/32"], fallback_always_standby=False)
     with tempfile.TemporaryDirectory(dir=root) as tmp, Upstream(contexts[0], "dot", "192.0.2.17") as local, \
             Upstream(contexts[1], "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
         node = dict(transport="doh",server_name="resolver.test",dial_ip=HOST,port=remote.addr[1])
@@ -1242,6 +1252,14 @@ def cache_ttl_checks(core, trusted, root, contexts):
                 name = f"short{ttl}.test"
                 local.records[name,1] = (0,ttl,[local.ip])
                 probe(name,local.ip,ttl)
+            # The same gray, group and fallback names still cache A below.
+            for name, server in [("stay.gray.test",local),("edge.test",remote),("standby.test",local)]:
+                key = (name,28)
+                for tcp, value in [(False,"2001:db8::10"),(True,"2001:db8::11")]:
+                    server.records[key]=(0,30,[value])
+                    assert answers(port,tcp,*key)==[(28,30,ip_address(value).packed)]
+                assert server.questions.count(key)==2, key
+            print("PASS AAAA bypass skips storage cap on gray, group and fallback",flush=True)
             local.records["leave.gray.test",1] = (0,30,["203.0.113.30"])
             cases = [("stay.gray.test",local),("leave.gray.test",remote),
                      ("edge.test",remote),("warm.remote.example",remote),("standby.test",local)]

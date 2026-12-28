@@ -692,6 +692,19 @@
           <label for="cache_bypass_domains">略過 MosDNS 快取的網域</label>
           <p id="bypass_hint">每行一個後綴，含子網域。只略過後端快取，不改寫 TTL。AGH 仍可快取。</p>
           <textarea autocomplete="off" id="cache_bypass_domains" aria-describedby="bypass_hint" rows="3" spellcheck="false" placeholder="fresh.example"></textarea>
+          <fieldset class="group-retries" id="cache_bypass_types" aria-describedby="bypass_type_hint">
+            <legend>略過 MosDNS 快取的查詢類型</legend>
+            <p id="bypass_type_hint">所選類型適用於所有網域。類型、網域或 DDNS 任一命中即略過。AGH 仍可快取。</p>
+            <div class="group-fields">
+              <label class="switch">A<input id="bypass_A" autocomplete="off" type="checkbox" role="switch" value="A"></label>
+              <label class="switch">AAAA<input id="bypass_AAAA" autocomplete="off" type="checkbox" role="switch" value="AAAA"></label>
+              <label class="switch">CNAME<input id="bypass_CNAME" autocomplete="off" type="checkbox" role="switch" value="CNAME"></label>
+              <label class="switch">MX<input id="bypass_MX" autocomplete="off" type="checkbox" role="switch" value="MX"></label>
+              <label class="switch">TXT<input id="bypass_TXT" autocomplete="off" type="checkbox" role="switch" value="TXT"></label>
+              <label class="switch">SVCB<input id="bypass_SVCB" autocomplete="off" type="checkbox" role="switch" value="SVCB"></label>
+              <label class="switch">HTTPS<input id="bypass_HTTPS" autocomplete="off" type="checkbox" role="switch" value="HTTPS"></label>
+            </div>
+          </fieldset>
         </div>
         <div>
           <label for="ddns_ttl">動態 DNS 的 TTL 上限（秒）</label>

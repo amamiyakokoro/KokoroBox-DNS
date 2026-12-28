@@ -1919,6 +1919,62 @@ fn cache_is_per_route_and_ddns_bypasses_cache_before_ttl_cap() {
 }
 
 #[test]
+fn cache_type_bypass_is_optional_validated_and_disjoint_in_logs() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":128});
+    let before = compile(p.clone()).unwrap();
+    p["resolution"]["cache_bypass_types"] = json!([]);
+    assert_eq!(compile(p.clone()).unwrap(), before);
+    for bad in [
+        json!(null),
+        json!("TXT"),
+        json!([16]),
+        json!(["16"]),
+        json!(["PTR"]),
+        json!(["txt"]),
+        json!(["TXT", "TXT"]),
+        json!(["MX", "ANY"]),
+        json!(["A", "AAAA "]),
+    ] {
+        p["resolution"]["cache_bypass_types"] = bad;
+        assert!(compile(p.clone()).is_err());
+    }
+    p["resolution"]["cache_bypass_types"] =
+        json!(["TXT", "A", "AAAA", "MX", "SVCB", "HTTPS", "CNAME"]);
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    for kind in ["A", "AAAA", "MX", "5", "txt", "SVCB", "HTTPS", "65535"] {
+        let plan = crate::explain::predict(&model, "x.test", kind).unwrap();
+        assert_eq!(plan["lookup"]["cache_bypass_type_match"], kind != "65535");
+        assert_eq!(plan["lookup"]["cache_eligible"], kind == "65535");
+    }
+    p["query_log"] = json!(true);
+    p["resolution"] = json!({"cache_entries":128,"cache_bypass_types":["AAAA","TXT"],
+        "ddns_domains":["fresh.test"],"ddns_ttl":5,"cache_log":true,
+        "cache_bypass_domains":["fresh.test"],"cache_ttl_max":2,"response_ttl_max":4});
+    let cfg = compile(p.clone()).unwrap();
+    let seq = &plugin(&cfg, "remote_lookup")["args"];
+    let names = "!qname $dynamic_names $uncached_names";
+    assert_eq!(seq[0]["matches"], json!([names, "!qtype 16 28"]));
+    assert_eq!(
+        seq[3],
+        json!({"matches":[names,"qtype 16 28"],"exec":"query_summary kbox_cache_bypass"})
+    );
+    assert_eq!(
+        seq[4]["matches"],
+        json!(["!has_resp", names, "!qtype 16 28"])
+    );
+    let model = serde_json::from_value(p).unwrap();
+    let report = crate::explain::predict(&model, "x.fresh.test", "AAAA").unwrap();
+    let info = &report["lookup"];
+    assert_eq!(info["cache_bypass_type_match"], true);
+    assert_eq!(info["cache_bypass_match"], true);
+    assert_eq!(info["cache_log"], "bypass");
+    assert_eq!(info["ddns_ttl"], 5);
+    assert_eq!(info["effective_ttl_max"], 4);
+    assert_eq!(info["cache_ttl_max"], Value::Null);
+}
+
+#[test]
 fn bypass_without_ddns_preserves_ttl_and_rejects_invalid_suffixes() {
     let mut p = policy();
     p["query_log"] = json!(true);

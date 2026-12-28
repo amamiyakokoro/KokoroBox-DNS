@@ -56,12 +56,16 @@ fn cache_settings(lookup: &Value) -> Option<(&'static str, String, String, Strin
         }
         _ => return None,
     };
-    let listed = match lookup.get("cache_bypass_match") {
-        Some(v) if enabled => v.as_bool()?,
-        Some(_) => return None,
-        None => false,
-    };
-    let cache = match (enabled, eligible, ttl.is_null() && !listed) {
+    let mut bypass = !ttl.is_null();
+    for key in ["cache_bypass_match", "cache_bypass_type_match"] {
+        if let Some(value) = lookup.get(key) {
+            if !enabled {
+                return None;
+            }
+            bypass |= value.as_bool()?;
+        }
+    }
+    let cache = match (enabled, eligible, !bypass) {
         (false, false, _) => "off",
         (true, true, true) => "eligible",
         (true, false, false) => "bypass",
@@ -601,6 +605,39 @@ mod tests {
         for bad in [Value::Null, json!(0), json!(5001), json!("10")] {
             report["lookup"]["threshold_ms"] = bad;
             assert!(upstream_path(&report, 1).is_none());
+        }
+    }
+
+    #[test]
+    fn type_bypass_preserves_priority_and_other_types() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        p["resolution"]["cache_bypass_types"] = json!(["TXT", "AAAA"]);
+        p["resolution"]["cache_ttl_max"] = json!(2);
+        p["ordered_rules"] = json!([
+            "group:off full:off.test",
+            "group:edge full:edge.test",
+            "fallback full:backup.test"
+        ]);
+        p["upstream_groups"] = json!([
+            {"name":"off","path":"direct","cache_entries":0,"upstreams":[p["local"]]},
+            {"name":"edge","path":"remote","cache_entries":64,"upstreams":[p["remote"]]}]);
+        let policy = serde_json::from_value(p).unwrap();
+        let cases = "nas.home.arpa AAAA static cache=none
+            x.cn TXT local cache=bypass cache_ttl=off
+            example.test A remote cache=eligible cache_ttl=2s
+            example.test TXT remote cache=bypass cache_ttl=off
+            backup.test AAAA fallback cache=bypass
+            x.gray.example AAAA gray cache=bypass cache_ttl=off
+            off.test TXT group:off cache=off
+            edge.test TXT group:edge cache=bypass entries=64
+            x.dyn.example AAAA remote cache=bypass ddns=20s ttl=20s";
+        assert_eq!(check(&policy, cases).unwrap()["passed"], 9);
+        let mut info = json!({"cache_enabled":true,"cache_entries":64,"cache_eligible":false,
+            "ddns_enabled":false,"ddns_ttl":null,"cache_ttl_max":null});
+        assert!(cache_settings(&info).is_none());
+        for bad in [json!(null), json!(false), json!(1), json!("true")] {
+            info["cache_bypass_type_match"] = bad;
+            assert!(cache_settings(&info).is_none());
         }
     }
 
