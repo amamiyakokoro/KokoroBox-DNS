@@ -7,6 +7,8 @@ use super::{json, Deserialize, HashSet, SocketAddr, Upstream, Value};
 enum Path {
     Direct,
     Remote,
+    #[serde(rename = "require_socks5")]
+    RequireSocks5,
 }
 
 #[derive(Deserialize)]
@@ -51,16 +53,30 @@ pub(super) fn target(action: &str, names: &HashSet<&str>) -> Option<String> {
     Some(format!("goto {route}_route"))
 }
 
+pub(crate) struct GroupPlan {
+    pub path: &'static str,
+    pub widths: Vec<usize>,
+    pub threshold: u16,
+    pub standby: bool,
+}
+
 impl super::Policy {
-    pub(crate) fn group_timing(&self, name: &str) -> Option<(usize, u16, bool)> {
+    pub(crate) fn group_plan(&self, name: &str) -> Option<GroupPlan> {
         let group = self.upstream_groups.iter().find(|g| g.name == name)?;
         let width = group.concurrent.unwrap_or(1);
-        (width > 0).then(|| {
-            (
-                group.upstreams.len().div_ceil(width),
-                group.threshold_ms.unwrap_or(500),
-                group.always_standby,
-            )
+        (width > 0).then(|| GroupPlan {
+            path: match group.path {
+                Path::Direct => "direct",
+                Path::Remote => "remote",
+                Path::RequireSocks5 => "require_socks5",
+            },
+            widths: group
+                .upstreams
+                .chunks(width)
+                .map(|batch| batch.len())
+                .collect(),
+            threshold: group.threshold_ms.unwrap_or(500),
+            standby: group.always_standby,
         })
     }
 }
@@ -117,7 +133,10 @@ impl Group {
             }
         }
         let proxy = match self.path {
-            Path::Remote => proxy,
+            Path::RequireSocks5 if proxy.is_none() => {
+                return Err("require_socks5 needs an enabled remote SOCKS5 proxy".into());
+            }
+            Path::Remote | Path::RequireSocks5 => proxy,
             Path::Direct => None,
         };
         let base = format!("group_{}", self.name);

@@ -167,7 +167,7 @@ python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/o
 
 - DoH 和 DoH3 的 `server_name` 可直接填 IPv4 或 IPv6，必須與固定 IP 相符。核心仍須驗證信任鏈與憑證 IP SAN。只有 DNS 名稱的憑證不適用。DoT 仍需 DNS 名稱。同組兩個端點須使用不同的 IP 與埠組合。
 - 僅在已信任並隔離的網段才啟用 `lan_socks5`，或在 Web 草稿中開啟「境外經 SOCKS5」與「信任區網代理」。只接受 RFC1918 私有 IPv4 和 1024–65535 的埠。沒有代理身分驗證或代理層加密，區網可觀察目的 IP、連線中繼資料或干擾代理。上游仍須通過 TLS 驗證。代理中斷時不得依靠直連備援。
-- 原有 `socks5` 和 `--proxy on|IP:PORT` 保持回環限制。CLI 覆寫優先於策略，`--proxy off` 會改用直連。舊版無法讀取這些新草稿，請保留先前版本的策略和輸出。
+- 原有 `socks5` 和 `--proxy on|IP:PORT` 保持回環限制。CLI 覆寫優先於策略，`--proxy off` 會改用直連。開發版含[強制代理群組](#群組強制使用-socks5)時會拒絕關閉代理。舊版無法讀取這些新草稿，請保留先前版本的策略和輸出。
 
 ### 編輯規則與長清單
 
@@ -335,10 +335,35 @@ kokorobox-dns source-restore "$session" "$FROM" "$TO" "$REVISION"
 ```
 
 - 最多 16 組，名稱為 1–32 個小寫 ASCII 英數或連字號，第一字須為字母。每組 1–6 個加密端點，沿用原有的 TLS、固定 IP、DoH 路徑及埠檢查。同組不可重複 IP 與埠的組合。
-- `path` 必填。`remote` 沿用策略的 `remote_path` 及 `--proxy` 覆寫，可能為直連或 SOCKS5。`direct` 一律直連。同組的所有批次使用相同路徑，不會因代理故障改走直連。
+- `path` 必填。`remote` 沿用策略的 `remote_path` 及 `--proxy` 覆寫，可能為直連或 SOCKS5。`direct` 一律直連。開發版的 `require_socks5` 僅接受有效的 SOCKS5 設定。同組的所有批次使用相同路徑，不會因代理故障改走直連。
 - `concurrent` 預設 1，最多 3 且不可超過端點數。上例同時向前兩個端點查詢，失敗或超過 250 毫秒才啟動第三個。[MosDNS forward](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L232-L299) 在每批內選擇結果，同批端點無先後保證，競速不能驗證答案。`threshold_ms` 預設 500，範圍 1–5000，每批分別計時。開啟下一批後，前一批仍可能先回覆，整體仍受核心查詢期限限制。
 - 預設在非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。預設保留 NXDOMAIN、NODATA。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按全域設定或[群組快取筆數](#群組快取筆數)各自分配快取，設定多組時請留意記憶體。
 - Web「分流與代理 → 上游群組」可新增、移除與調整端點順序。更名或刪除請同步修改優先規則及未分類網域的選擇。未定義的引用會阻止儲存。試算和 CLI `explain` 的 `route` 為 `group`，`lookup.group` 顯示代號，`lookup.upstreams` 按批次列出可能路徑，不顯示端點地址。
+
+#### 群組強制使用 SOCKS5
+
+**0.4.0 之後的開發版**。某些查詢必須交給代理時，先在 Web「分流與代理」設定境外 SOCKS5，再於「上游群組 → 連線路徑」選「必須使用 SOCKS5」。將群組指定給優先規則或未分類網域。先用試算核對規則順序，再預覽並儲存草稿。儲存不會更改運行中的服務。
+
+例如將上例的 `media` 群組改為 `"path": "require_socks5"`，並沿用已確認的 `remote_path`。可用回環 `socks5` 或明確信任的區網 `lan_socks5`。所有批次都須使用 DoT 或 DoH，包含並行及備援節點。DoH3 和 DoQ 會被拒絕，不會自動切換協定。
+
+| 群組 path | 有效境外設定為 SOCKS5 | 境外設定直連或使用 `--proxy off` |
+|---|---|---|
+| `direct` | 直連 | 直連 |
+| `remote` | 經代理 | 直連 |
+| `require_socks5` | 經代理 | 拒絕整份策略 |
+
+- 檢查所有已定義群組，即使沒有規則引用。CLI 在套用 `--proxy` 後核對。若原檔為直連，可用有效的 `--proxy on` 狀態或指定回環端點。產生、檢查、啟動要使用相同選項。Web 也會拒絕只關閉代理的草稿。0.4.0 無法讀取此模式，請為回退保留舊策略。
+- `lookup.group_path` 表示命中的群組模式。`via=socks5` 核對各節點當前設定的轉送方式。即使現在兩種模式都經代理，`group_path=require_socks5` 仍能識別誤改為 `remote`。CLI 的批次試算使用策略檔本身，不接受代理覆寫。
+- 此限制只保護選到該群組的回源。更高優先級的規則、其他群組和 AGH 的路徑須另行核對。代理中斷時新查詢無法回源會收到 SERVFAIL，已有快取可能仍能回答。指定代理不會鎖定代理位址或保證代理自身的出口。試算無法驗證代理連線、TLS 或實際出口。
+
+上例的第一條規則仍走一般境外路徑。假設策略本身已啟用 SOCKS5，可用以下兩筆試算確認差異。
+
+```text
+play.video.example A group:media 2 group_path=require_socks5 via=socks5 transport=doh+dot
+private.video.example AAAA remote 1 group_path=none via=socks5
+```
+
+[核心隔離測試](../tests/trusted.py) 以回環代理比對兩個上游的連線來源，涵蓋並行、DoT 失敗後轉 DoH 及代理中斷。[AGH 測試](../tests/agh.py) 以未快取的 UDP／TCP 查詢對照代理中斷前後及本地路徑。
 
 #### 群組同步待命
 
@@ -735,6 +760,7 @@ CASES
 - 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
+- `group_path=` 核對具名群組的 `direct`、`remote` 或 `require_socks5` 模式。未選用群組填 `none`，包含一般境外轉送。指定後，失敗項列出 `expected_group_path` 和 `group_path`。
 - 未填 `via=` 的舊樣本維持原本判定。若有指定且案例失敗，報告另列 `expected_via` 和 `via`。未知方式、缺少必要的上游設定或無法判讀的轉送資料都會拒絕整批。此處只核對配置，不建立連線，也不代表每個上游都曾收到查詢。
 - `transport=` 核對所有可能上游的完整加密協定集合。用 `+` 連接小寫 `doh`、`doh3`、`dot`、`doq`，順序不限。只在明確不轉送時使用 `none`。例如 `gray.example A gray transport=doh+dot` 同時要求兩種協定，僅有 DoH 或另含 DoQ 都不通過。相同協定的多個節點只計一次。涵蓋並行及後續備援，無法據此辨認節點、先後順序或驗證 TLS 握手。失敗時 `expected_transport` 與 `transport` 按字母排序。
 - 具名選項可獨立使用、順序不限，應放在規則項次之後。重複選項、重複協定、空值或未知內容會拒絕整批。省略選項不檢查該項預期。
@@ -1072,11 +1098,11 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 # 明確指定已核實的回環代理，7890 僅供示例
 "$bin" render "$policy" runtime/manual.json --proxy 127.0.0.1:7890
 
-# 明確關閉代理，境外仍使用加密 DNS
+# 無強制代理群組時可明確關閉代理，境外仍使用加密 DNS
 "$bin" render "$policy" runtime/direct.json --proxy off
 ```
 
-- `check`、`render`、`run` 及 `explain` 均支援此參數。未指定時使用策略的 `remote_path`。只覆蓋 remote，local 保持原路徑。選擇 `default: remote` 才會讓未分類名稱也走 remote。要讓所有可轉發名稱走代理，另將 `local_domains` 設為空陣列，並移除灰名單及其 `local_ips`、`remote_ips`。
+- `check`、`render`、`run` 及 `explain` 均支援此參數。未指定時使用策略的 `remote_path`。覆寫影響 remote 及使用境外路徑的群組，local 和 `direct` 群組保持原路徑。若要所有回源都經代理，須檢查未分類網域、各優先規則和各群組，避免命中本地、直連、灰名單或先查本地的回退路徑。
 - 使用相同選項產生、檢查和啟動。設定不同時拒絕啟動，請另存新檔。沒有背景自動切換或重載。若需持久保存位址，修改策略的 `remote_path` 或用 Web 儲存新版本。
 - `on` 只接受可信管線傳入的 `limited=true`、運行中、已監聽且不要求認證的狀態。缺資料、空輸入、過大、管理員格式、錯誤埠或需要認證均拒絕，不猜測 7890。狀態是時間點快照，DNS 無法證明輸入資料來源或代理身分。手動模式僅做離線位址檢查。
 - 只使用 [MosDNS 的無認證 SOCKS5 TCP 路徑](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/pkg/upstream/upstream.go#L213-L238)。中斷時不替 remote 選擇 direct 或 local。代理目標為指定的數字 IP，保留 TLS 名稱或 IP 身分驗證。DNS 監聽、TCP 加密入口或本機上游目標與代理位址衝突時拒絕配置。Mihomo 本身仍須獨立解析代理節點，並確認 TUN 未重複接管上游。CLI 的 rule／global／direct 決策可能令實際出口不同，不能只憑 SOCKS5 連通就保證境外出口。

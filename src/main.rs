@@ -89,6 +89,7 @@ source-add archives a local list in a private workspace. sources lists versions.
 import-set checks a local text list from stdin and prints JSON. No policy is changed.
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
+Use group_path=direct|remote|require_socks5|none to check the group policy. require_socks5 rejects --proxy off.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
 Use entries=0..1000000|none for the configured cache size, not current occupancy.
 Use standby=always|ondemand|none and threshold=1ms..5000ms|none for timed backups.
@@ -126,6 +127,7 @@ source-add 保存清單到私有工作目錄。sources 列出版本。source-sho
 import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
+用 group_path=direct|remote|require_socks5|none 核對群組路徑。require_socks5 拒絕 --proxy off。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
 用 entries=0..1000000|none 核對設定的快取筆數，無法推算當前用量。
 計時備援可核對 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。
@@ -162,6 +164,7 @@ source-add 保存列表到私有工作目录。sources 列出版本。source-sho
 import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
+用 group_path=direct|remote|require_socks5|none 核对组路径。require_socks5 拒绝 --proxy off。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
 用 entries=0..1000000|none 核对设置的缓存条数，无法推算当前用量。
 计时备用可核对 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。

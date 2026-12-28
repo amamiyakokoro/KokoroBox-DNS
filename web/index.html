@@ -356,6 +356,7 @@
         <button type="button" id="add_group" class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新增群組</button>
       </div>
       <p>在優先規則填入群組代號，或從未分類網域選擇。更名時請同步更新引用。</p>
+      <p id="group_path_hint">「沿用境外路徑」會跟隨代理開關。「必須使用 SOCKS5」要求所有批次經境外代理，關閉代理時無法儲存或啟動。</p>
       <p id="group_udp_hint">DoH3（HTTP/3）與 DoQ 僅支援 UDP 直連。啟用 SOCKS5 時請選 DoH 或 DoT。不會為 DoH3 自動加入降級路徑。</p>
       <p id="group_connection_hint">留白沿用核心預設。一般 DoT 請留白，僅在確認上游支援時啟用管線。管線失敗不會自動改用一般 DoT。</p>
       <p id="group_standby_hint">預設按需啟動備援。開啟後，每次回源都會向所有批次傳送查詢名稱，增加流量。門檻影響何時可採用備援回答。</p>
@@ -571,8 +572,9 @@
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
+      <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>

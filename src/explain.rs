@@ -1,6 +1,6 @@
 //! Predict the path of one IN query using only our own compiled dispatch.
 //! Neither the caller nor a MosDNS configuration can supply arbitrary actions.
-use crate::policy::{valid_name, Policy};
+use crate::policy::{valid_name, Policy, RemotePath};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -93,7 +93,16 @@ fn matches_name(p: &Plugins, name: &str, expr: &str) -> Option<bool> {
     Some(hit)
 }
 
-fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
+fn upstream(p: &Plugins, route: &str, when: &str, mode: &str) -> Option<Value> {
+    // Verify every compiled endpoint against the effective policy, including
+    // the proxy address. Never expose that address in the explanation.
+    let expected_proxy = match (mode, p.policy.remote_path) {
+        ("direct", _) | ("remote", RemotePath::Direct) => None,
+        ("require_socks5" | "remote", RemotePath::Socks5(addr) | RemotePath::LanSocks5(addr)) => {
+            Some(json!(addr.to_string()))
+        }
+        _ => return None,
+    };
     let key = format!("{route}_tls");
     let call = p.tags.get(key.as_str())?;
     let wire = p.tags.get(format!("{key}_wire").as_str());
@@ -104,6 +113,9 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
         return None;
     }
     let describe = |server: &Value| -> Option<Value> {
+        if server.get("socks5") != expected_proxy.as_ref() {
+            return None;
+        }
         let transport = match server["addr"].as_str()?.split_once(':')?.0 {
             "tls" => "dot",
             "quic" if server.get("socks5").is_none() => "doq",
@@ -361,9 +373,12 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let bypass = ttl.is_some() || listed || type_match == Some(true);
     let cache = !bypass && cache_enabled;
     let first = if cache { "cache_miss" } else { "lookup" };
+    let group_plan = route
+        .strip_prefix("group_")
+        .and_then(|name| p.policy.group_plan(name));
     let steps = match route {
         "fallback" => vec![
-            upstream(p, "local", first)?,
+            upstream(p, "local", first, "direct")?,
             upstream(
                 p,
                 "remote",
@@ -372,18 +387,20 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
                 } else {
                     "primary_failed_or_threshold"
                 },
+                "remote",
             )?,
         ],
         "gray" if matches!(kind, 1 | 28) => vec![
-            upstream(p, "local", first)?,
-            upstream(p, "remote", "local_answer_rejected")?,
+            upstream(p, "local", first, "direct")?,
+            upstream(p, "remote", "local_answer_rejected", "remote")?,
         ],
-        "gray" => vec![upstream(p, "remote", first)?],
-        "remote" | "local" => vec![upstream(p, route, first)?],
+        "gray" | "remote" => vec![upstream(p, "remote", first, "remote")?],
+        "local" => vec![upstream(p, "local", first, "direct")?],
         r if r.starts_with("group_") => {
-            let (count, threshold, standby) = p.policy.group_timing(r.strip_prefix("group_")?)?;
+            let plan = group_plan.as_ref()?;
+            let (threshold, standby) = (plan.threshold, plan.standby);
             let mut batches = Vec::new();
-            for i in 0..count {
+            for (i, &width) in plan.widths.iter().enumerate() {
                 // Check every nested fallback link, not only the first timer.
                 let tag = if i == 0 {
                     format!("{r}_tls")
@@ -391,7 +408,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
                     format!("{r}_batch{i}_next")
                 };
                 let link = p.tags.get(tag.as_str())?;
-                let expected = if i + 1 == count {
+                let expected = if i + 1 == plan.widths.len() {
                     json!([{"exec":format!("${r}_batch{i}_tls")}])
                 } else {
                     json!({"primary":format!("{r}_batch{i}"),"secondary":format!("{r}_batch{}_next",i+1),
@@ -410,7 +427,11 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
                     } else {
                         "primary_failed_or_threshold"
                     },
+                    plan.path,
                 )?;
+                if step["parallel"].as_array().map_or(1, Vec::len) != width {
+                    return None;
+                }
                 step["route"] = json!("group");
                 step["batch"] = json!(i + 1);
                 batches.push(step);
@@ -468,6 +489,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     }
     if let Some(group) = route.strip_prefix("group_") {
         info["group"] = json!(group);
+        info["group_path"] = json!(group_plan?.path);
         let restricted = p.restricted_groups.contains(&group);
         let outside = format!("{route}_outside");
         if restricted != p.tags.contains_key(outside.as_str()) {
@@ -1042,6 +1064,72 @@ mod tests {
             .compile()
             .unwrap_err()
             .contains("always_standby"));
+    }
+
+    #[test]
+    fn required_proxy_checks_every_batch_and_rejects_missing_or_wrong_sockets() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        let mut third = p["local"].clone();
+        third["port"] = json!(8443);
+        p["default"] = json!("group:edge");
+        p["upstream_groups"] = json!([{"name":"edge","path":"require_socks5","concurrent":2,
+            "always_standby":true,"upstreams":[p["local"],p["remote"],third]}]);
+        for (remote, expected) in [
+            (json!({"socks5":"127.0.0.1:16000"}), "127.0.0.1:16000"),
+            (
+                json!({"lan_socks5":"192.168.1.5:19000"}),
+                "192.168.1.5:19000",
+            ),
+        ] {
+            p["remote_path"] = remote;
+            for observed in [false, true] {
+                p["query_log"] = json!(observed);
+                p["resolution"] = json!({"upstream_log":observed});
+                let model: Policy = serde_json::from_value(p.clone()).unwrap();
+                let config = model.compile().unwrap();
+                let original = Plugins::load(&config, &model).unwrap();
+                let report = dispatch(&original, "a.test", 1).unwrap();
+                assert_eq!(report["lookup"]["group_path"], "require_socks5");
+                assert!(!report.to_string().contains(expected));
+                for i in 0..3 {
+                    let suffix = if observed { "_wire" } else { "" };
+                    let tag = format!("group_edge_batch{}_tls{suffix}", i / 2);
+                    let mut forwards = original.tags[tag.as_str()].clone();
+                    if i == 0 {
+                        let mut partial = forwards.clone();
+                        partial["upstreams"].as_array_mut().unwrap().pop();
+                        partial["concurrent"] = json!(1);
+                        let mut plugins = Plugins::load(&config, &model).unwrap();
+                        plugins.tags.insert(&tag, &partial);
+                        assert!(dispatch(&plugins, "a.test", 1).is_none());
+                    }
+                    let server = &mut forwards["upstreams"][i % 2];
+                    assert_eq!(server["socks5"], expected);
+                    assert_eq!(server["insecure_skip_verify"], false);
+                    for replacement in [None, Some(Value::Null), Some(json!("127.0.0.1:17777"))] {
+                        let mut broken = forwards.clone();
+                        let server = &mut broken["upstreams"][i % 2];
+                        if let Some(v) = replacement {
+                            server["socks5"] = v;
+                        } else {
+                            server.as_object_mut().unwrap().remove("socks5");
+                        }
+                        let mut plugins = Plugins::load(&config, &model).unwrap();
+                        plugins.tags.insert(&tag, &broken);
+                        assert!(dispatch(&plugins, "a.test", 1).is_none());
+                    }
+                    for transport in ["doh3", "doq"] {
+                        let mut bad = p.clone();
+                        bad["upstream_groups"][0]["upstreams"][i]["transport"] = json!(transport);
+                        let err = serde_json::from_value::<Policy>(bad)
+                            .unwrap()
+                            .compile()
+                            .unwrap_err();
+                        assert!(err.contains("requires a direct route"), "{err}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

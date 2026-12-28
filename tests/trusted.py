@@ -877,6 +877,53 @@ def timed_rule_checks(core, trusted, root, contexts):
         print(f"PASS scoped gray/fallback, delayed {elapsed:.3f}s, strict A/AAAA, custom DoH paths, SOCKS5 and outages", flush=True)
 
 
+def required_proxy_checks(core, trusted, root, contexts):
+    """The base policy is direct. start supplies a synthetic --proxy on status."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "dot", "192.0.2.11") as first, \
+            Upstream(contexts[1], "doh", "198.51.100.22") as second, \
+            Relay(first.addr, secondary=second.addr) as relay:
+        nodes = [dict(transport=s.transport, dial_ip=HOST, port=s.addr[1], server_name=name)
+                 for s,name in [(first,"local.test"), (second,"resolver.test")]]
+        groups = [dict(name="pair", path="require_socks5", upstreams=nodes, concurrent=2),
+                  dict(name="retry", path="require_socks5", upstreams=nodes)]
+        ordered = [f"group:{g['name']} domain:{g['name']}.test" for g in groups]
+        with start(Path(tmp), core, trusted, first, second, relay, True, "resolver.test",
+                   dict(upstream_log=True), groups=groups, ordered=ordered) as port:
+            for tcp in (False, True):
+                prefix = "tcp" if tcp else "udp"
+                key = (prefix + ".pair.test",1)
+                row, = answers(port,tcp,*key)
+                assert row[2] in (ip_address(first.ip).packed,ip_address(second.ip).packed)
+                for _ in range(100):
+                    if all(key in s.questions for s in (first,second)):
+                        break
+                    time.sleep(.01)
+                assert all(key in s.questions for s in (first,second))
+                key = (prefix + ".retry.test",28)
+                first.records[key] = (2,0,[])
+                second.records[key] = (0,30,["2001:db8::22"])
+                row, = answers(port,tcp,*key)
+                assert row[2] == ip_address("2001:db8::22").packed
+                assert all(key in s.questions for s in (first,second))
+            relay.stop()
+            before = [(len(s.peers),len(s.questions)) for s in (first,second)]
+            for suffix in ("closed.pair.test","closed.retry.test"):
+                check_pair(port,suffix)
+            assert before == [(len(s.peers),len(s.questions)) for s in (first,second)]
+            for server,name in [(first,"local.test"),(second,"resolver.test")]:
+                assert server.peers and sorted(server.peers)==sorted(relay.by_target[server.addr])
+                assert server.snis and all(sni == name for _,sni in server.snis)
+            assert not relay.errors
+            # The same TLS server is still reachable on an explicitly local route.
+            check_pair(port,"local.example",first.ip)
+        for options in ([], ["--no-web"]):
+            rejected = subprocess.run([CLI,"run",Path(tmp)/"policy.json",Path(tmp)/"config.json",
+                                       core,*options,"--proxy","off"],capture_output=True,timeout=5)
+            assert rejected.returncode == 1 and b"require_socks5" in rejected.stderr
+        print("PASS required SOCKS5: both parallel peers, DoT to DoH backup, closed relay SERVFAIL, local control and --proxy off refusal",flush=True)
+
+
 def group_standby_checks(core, trusted, root, contexts):
     """Hold the primary open to distinguish early dispatch from early adoption."""
     from concurrent.futures import ThreadPoolExecutor
@@ -1380,6 +1427,7 @@ def run(core, openssl, root, expiry):
     fallback_checks(core, trusted, root, (local, remote))
     timed_rule_checks(core, trusted, root, (local, remote))
     group_checks(core, trusted, root, (local, remote))
+    required_proxy_checks(core, trusted, root, (local, remote))
     group_standby_checks(core, trusted, root, (local, remote))
     group_rcode_checks(core, trusted, root, (local, remote))
     group_cache_checks(core, trusted, root, (local, remote))

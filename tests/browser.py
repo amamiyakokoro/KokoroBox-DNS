@@ -974,6 +974,65 @@ def check_typed_routes(tab, lang):
     print("PASS typed routes, focus, jump, cancel, invalidation and legacy rule",lang)
 
 
+def check_required_proxy(tab, lang, summary):
+    previous = tab.js("el('ordered_rules').value")
+    tab.click("#add_group")
+    label = {"en":"Require SOCKS5","zh-Hant":"必須使用 SOCKS5","zh-Hans":"必须使用 SOCKS5"}[lang]
+    assert "group_path=require_socks5" in tab.text("route_group_options")
+    assert tab.js("""(() => {
+        const row=el('group_list').firstElementChild;
+        for (const [key,value] of Object.entries({name:"strict",server_name:"reserved.test",
+          dial_ip:"192.0.2.42",path:"require_socks5"})) {
+            const field=row.querySelector('[data-field='+key+']');
+            field.value=value;
+            field.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        const path=row.querySelector('[data-field=path]');
+        path.focus();
+        return path===document.activeElement && path.labels.length===1 &&
+          path.getAttribute('aria-describedby')==='group_path_hint' &&
+          settings().upstream_groups[0].path==='require_socks5';
+    })()""")
+    assert label in tab.js("el('group_list').querySelector('summary').textContent")
+    tab.fill("ordered_rules","group:strict full:strict.test")
+    tab.click("#show_route_test")
+    tab.fill("test_name","strict.test")
+    tab.fill("test_qtype","A")
+    tab.click("#explain")
+    tab.wait("!el('workspace').inert")
+    assert label in tab.text("test_result") and "192.0.2.42" not in tab.text("test_result"), tab.text("test_result")
+    for steps in ([],[dict(batch=1,path="direct",transport="doh")],
+                  [dict(batch=1,parallel=[dict(path="socks5",transport="dot"),dict(path="direct",transport="doh")])]):
+        sample = dict(route="group",reason="default",lookup=dict(group="strict",group_path="require_socks5",upstreams=steps))
+        text = tab.js("describeRoute("+json.dumps(sample)+")")
+        assert label not in text and {"en":"Upstream path unknown","zh-Hant":"無法判定上游路徑","zh-Hans":"无法判断上游路径"}[lang] in text, text
+    cases = "strict.test A group:strict group_path=require_socks5 via=socks5"
+    tab.fill("route_cases",cases)
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    assert summary + " 1 / 1" in tab.text("batch_result"), tab.text("batch_result")
+    tab.fill("route_cases",cases.replace("require_socks5","remote"))
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    assert "require_socks5" in tab.text("batch_result") and summary + " 0 / 1" in tab.text("batch_result")
+    tab.click("#proxy")
+    assert not tab.text("batch_result")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    error = {"en":"Enable the remote proxy","zh-Hant":"請啟用境外代理","zh-Hans":"请启用境外代理"}[lang]
+    assert error in tab.text("notice"), tab.text("notice")
+    tab.click("#proxy")
+    tab.click("#show_groups")
+    for transport in ("doq","doh3"):
+        tab.js("el('group_list').querySelector('[data-field=transport]').value="+json.dumps(transport))
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "DoH3" in tab.text("notice") and "DoQ" in tab.text("notice")
+    tab.fill("ordered_rules",previous)
+    tab.click('[data-action="delete"]')
+    print("PASS required SOCKS5 group, mode mismatch, direct and QUIC rejection",lang,flush=True)
+
+
 def check_scoped_aaaa(tab, lang):
     scope, matched, exempt, conflict = {
         "en": ("Suppress AAAA for domains","AAAA suppression list matched","AAAA exception matched","global or scoped"),
@@ -1127,7 +1186,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1276,6 +1335,7 @@ def check_languages(tab, editor, tmp):
         tab.fill("remote_idle_timeout","")
         assert tab.js("!('idle_timeout' in settings().remote) && !('enable_pipeline' in settings().remote)")
         tab.click("#show_groups")
+        check_required_proxy(tab, lang, summary)
         tab.click("#add_group")
         assert {"en":"Group cache entries","zh-Hant":"群組快取筆數","zh-Hans":"组缓存条数"}[lang] in tab.text("group_list")
         assert tab.js("""(() => {

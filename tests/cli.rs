@@ -369,6 +369,7 @@ fn localized_help_keeps_the_same_syntax() {
             "entries=0..1000000|none",
             "ddns=1s..3600s",
             "standby=always|ondemand|none",
+            "group_path=direct|remote|require_socks5|none",
             "threshold=1ms..5000ms|none",
             "cache_ttl=1s..86400s",
             "ttl=1s..86400s",
@@ -584,6 +585,64 @@ fn group_rcode_overrides_drive_cli_outcomes() {
             .unwrap();
         assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(marker));
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn required_proxy_rejects_off_before_render_and_accepts_explicit_override() {
+    let dir = std::env::temp_dir().join(format!("kokorobox-required-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("policy.json");
+    let dest = dir.join("mosdns.json");
+    let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+    p["default"] = "group:secure".into();
+    p["upstream_groups"] =
+        serde_json::json!([{"name":"secure","path":"require_socks5","upstreams":[p["remote"]]}]);
+    std::fs::write(&source, p.to_string()).unwrap();
+    for (lang, marker) in [
+        ("en", "enabled remote SOCKS5"),
+        ("zh-Hant", "啟用境外代理"),
+        ("zh-Hans", "启用境外代理"),
+    ] {
+        let out = cli()
+            .args(["--lang", lang, "render"])
+            .arg(&source)
+            .arg(&dest)
+            .args(["--proxy", "off"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty() && !dest.exists());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(marker));
+    }
+    p["remote_path"] = "direct".into();
+    std::fs::write(&source, p.to_string()).unwrap();
+    let check = cli().arg("check").arg(&source).output().unwrap();
+    assert!(!check.status.success());
+    let out = cli()
+        .arg("render")
+        .arg(&source)
+        .arg(&dest)
+        .args(["--proxy", "127.0.0.1:17777"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let bytes = std::fs::read(&dest).unwrap();
+    let cfg: Value = serde_json::from_slice(&bytes).unwrap();
+    let batch = cfg["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["tag"] == "group_secure_batch0_tls")
+        .unwrap();
+    assert_eq!(batch["args"]["upstreams"][0]["socks5"], "127.0.0.1:17777");
+    let out = cli()
+        .arg("explain")
+        .arg(&source)
+        .args(["example.test", "A", "--proxy", "off"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert_eq!(std::fs::read(&dest).unwrap(), bytes);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

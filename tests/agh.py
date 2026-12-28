@@ -153,8 +153,10 @@ def exercise(root, core, agh, openssl):
             Relay(remote.addr) as relay, ExitStack() as clients:
         v6 = "2001:db8:2::9"
         remote.records["allow.ads.remote.example", 28] = (0, 60, [v6])
+        node = dict(transport="doh",server_name="resolver.test",dial_ip=HOST,port=remote.addr[1])
+        group = dict(name="secure",path="require_socks5",upstreams=[node])
         with start(root, core, trusted, local, remote, relay, True, "resolver.test",
-                   front_test=True) as backend:
+                   front_test=True, groups=[group], ordered=["group:secure domain:secure.test"]) as backend:
             port = clients.enter_context(frontend(root, agh, backend))
 
             def expect(tcp, name, ip=None, kind=1, rcode=0, *, offline=False):
@@ -183,10 +185,13 @@ def exercise(root, core, agh, openssl):
                 expect(tcp, "allow.ads.remote.example", remote.ip)
                 expect(tcp, "allow.ads.remote.example", v6, 28)
             assert len(remote.questions) == 4
+            for tcp in (False, True):
+                expect(tcp, "ok.secure.test", remote.ip)
             relay.stop()
             before = len(remote.peers)
             for tcp in (False, True):
                 expect(tcp, "fresh.remote.example", rcode=2)
+                expect(tcp, "down.secure.test", rcode=2)
                 expect(tcp, "healthy.local.example", local.ip)
             assert len(remote.peers) == before
         # The same AGH process is still alive after the verified backend exits.
@@ -197,7 +202,7 @@ def exercise(root, core, agh, openssl):
             expect(tcp, "rewrite.example", "192.0.2.81")
     check_connections(local, remote, relay, True)
     assert local.questions == [("ok.local.example", 1)] * 2 + [("healthy.local.example", 1)] * 2
-    assert remote.questions == [("allow.ads.remote.example", k) for k in (1, 28)] * 2
+    assert remote.questions == [("allow.ads.remote.example", k) for k in (1, 28)] * 2 + [("ok.secure.test", 1)] * 2
     # Query summaries at the second hop distinguish frontend-only answers
     # from an unintended backend lookup that happened to return the same code.
     seen = Counter()
@@ -207,7 +212,9 @@ def exercise(root, core, agh, openssl):
             seen[json.loads(parts[4])["qname"].rstrip(".")] += 1
     assert seen == Counter({"localhost": 1, "blocked.remote.example": 2, "private.home.arpa": 2,
                             "ok.local.example": 2, "allow.ads.remote.example": 4,
-                            "fresh.remote.example": 2, "healthy.local.example": 2}), seen
+                            "fresh.remote.example": 2, "healthy.local.example": 2,
+                            "ok.secure.test": 2, "down.secure.test": 2}), seen
+    print("PASS AGH required SOCKS5: UDP/TCP via pinned relay, fresh queries fail closed on proxy loss",flush=True)
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 
 

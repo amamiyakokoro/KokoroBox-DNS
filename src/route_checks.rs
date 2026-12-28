@@ -266,6 +266,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             _ => return Err(invalid()),
         };
         let mut via = None;
+        let mut group_path = None;
         let mut standby = None;
         let mut threshold = None;
         let mut transport = None;
@@ -278,6 +279,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             match field.split_once('=') {
                 Some(("via", v @ ("direct" | "socks5" | "mixed" | "none"))) if via.is_none() => {
                     via = Some(v)
+                }
+                Some(("group_path", v @ ("direct" | "remote" | "require_socks5" | "none")))
+                    if group_path.is_none() =>
+                {
+                    group_path = Some(v)
                 }
                 Some(("standby", v @ ("always" | "ondemand" | "none"))) if standby.is_none() => {
                     standby = Some(v)
@@ -334,6 +340,17 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                 .to_owned()
         };
         let path = upstream_path(&result, kind).ok_or("unsupported compiled policy")?;
+        let mode = match (
+            result["route"].as_str(),
+            result["lookup"]["group_path"].as_str(),
+            path.via,
+        ) {
+            (Some("group"), Some("require_socks5"), "socks5") => "require_socks5",
+            (Some("group"), Some("direct"), "direct") => "direct",
+            (Some("group"), Some("remote"), "direct" | "socks5") => "remote",
+            (Some("group"), _, _) => return Err("unsupported compiled policy".into()),
+            _ => "none",
+        };
         let (cache_mode, ddns_cap, effective_cap, storage) = if path.via == "none" {
             ("none", "none".into(), "none".into(), "none".into())
         } else {
@@ -347,6 +364,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         if actual != expected
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
+            || group_path.is_some_and(|v| v != mode)
             || standby.is_some_and(|v| v != path.standby)
             || threshold.is_some_and(|v| v != path.threshold)
             || entries.is_some_and(|v| v != size)
@@ -360,6 +378,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = via {
                 failure["via"] = json!(path.via);
                 failure["expected_via"] = json!(v);
+            }
+            if let Some(v) = group_path {
+                failure["group_path"] = json!(mode);
+                failure["expected_group_path"] = json!(v);
             }
             if let Some(v) = standby {
                 failure["standby"] = json!(path.standby);
@@ -606,6 +628,55 @@ mod tests {
             report["lookup"]["threshold_ms"] = bad;
             assert!(upstream_path(&report, 1).is_none());
         }
+    }
+
+    #[test]
+    fn group_path_distinguishes_required_from_inherited_proxy() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["upstream_groups"] = json!([
+            {"name":"strict","path":"require_socks5","upstreams":[p["remote"]]},
+            {"name":"follow","path":"remote","upstreams":[p["local"]]},
+            {"name":"fixed","path":"direct","upstreams":[p["local"]]}]);
+        p["ordered_rules"] = json!([
+            "local full:keep.edge.test",
+            "group:strict domain:edge.test",
+            "group:follow domain:follow.test",
+            "group:fixed domain:fixed.test"
+        ]);
+        let model = serde_json::from_value(p.clone()).unwrap();
+        let cases = "keep.edge.test A local 1 via=direct group_path=none
+            edge.test AAAA group:strict 2 group_path=require_socks5 via=socks5
+            follow.test A group:follow group_path=remote via=socks5
+            fixed.test A group:fixed group_path=direct via=direct
+            localhost A loopback group_path=none via=none";
+        assert_eq!(check(&model, cases).unwrap()["passed"], 5);
+        let bad = check(
+            &model,
+            "follow.test A group:follow group_path=require_socks5 via=socks5",
+        )
+        .unwrap();
+        assert_eq!(bad["failures"][0]["group_path"], "remote");
+        assert_eq!(bad["failures"][0]["expected_group_path"], "require_socks5");
+        for field in [
+            "group_path=unknown",
+            "group_path=socks5",
+            "group_path=direct group_path=remote",
+        ] {
+            assert!(check(&model, &format!("edge.test A group:strict {field}")).is_err());
+        }
+        p["remote_path"] = json!("direct");
+        let invalid = serde_json::from_value(p.clone()).unwrap();
+        assert!(check(&invalid, "localhost A loopback").is_err());
+        p["upstream_groups"][0]["path"] = json!("remote");
+        let legacy = serde_json::from_value(p).unwrap();
+        assert_eq!(
+            check(
+                &legacy,
+                "edge.test A group:strict group_path=remote via=direct"
+            )
+            .unwrap()["passed"],
+            1
+        );
     }
 
     #[test]

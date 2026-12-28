@@ -1275,6 +1275,45 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("explain-active",q)["route"],"remote")
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_required_proxy_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        group = dict(name="secure",path="require_socks5",upstreams=[p["local"],p["remote"]])
+        body = dict(revision=0,settings=dict(default="group:secure",upstream_groups=[group],
+                    remote_path=dict(socks5="127.0.0.1:17654")))
+        with f.running():
+            for path in ("direct",dict(socks5="192.168.2.3:16666")):
+                invalid = dict(body,settings=dict(body["settings"],remote_path=path))
+                for action in ("/api/preview","/api/save"):
+                    self.assertEqual(f.request(action,invalid)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action,invalid)
+            q = dict(name="private.test",qtype="A")
+            plan = f.api("explain",dict(body,**q))
+            self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
+            self.assertEqual(plan["lookup"]["group_path"],"require_socks5")
+            self.assertNotIn("17654",json.dumps(plan))
+            cases = "private.test A group:secure group_path=require_socks5 via=socks5"
+            batch = f.api("route-check",dict(body,cases=cases))
+            self.assertEqual(batch["passed"],1)
+            self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
+            self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+            a,b = f.api("save",body),reference.request("/api/save",body)
+            self.assertEqual((f.workspace/a["folder"]/"mosdns.json").read_bytes(),
+                             (reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+            self.assertEqual(f.policy["upstream_groups"],[group])
+            self.assertNotIn("group_path",f.api("explain-active",q)["lookup"])
+            # A partial edit must still enforce the saved group's mode.
+            off = dict(revision=1,settings=dict(remote_path="direct"))
+            self.assertEqual(f.request("/api/save",off)[0],400)
+            with self.assertRaises(ValueError):
+                reference.request("/api/save",off)
+            self.assertEqual(f.revision,1)
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_group_cache_cli_and_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

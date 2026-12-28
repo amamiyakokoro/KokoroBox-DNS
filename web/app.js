@@ -254,12 +254,13 @@ function groupAnswerScope(row, ips) {
   enabled.onchange = () => { label.hidden = field.disabled = !enabled.checked; };
   enabled.onchange();
 }
+const groupPaths = new Map([["remote","沿用境外路徑"],["require_socks5","必須使用 SOCKS5"],["direct","直連"]]);
 function describeGroup(row) {
   const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
   const items = row.querySelectorAll(".endpoint");
   const standby = row.querySelector('[data-field="always_standby"]');
   row.querySelector("strong").textContent = value("name") || t("未命名群組");
-  row.querySelector("small").textContent = t(value("path") === "direct" ? "直連" : "沿用境外路徑")
+  row.querySelector("small").textContent = t(groupPaths.get(value("path")) || "無法判定上游路徑")
     + " · " + t("{0} 個上游", items.length)
     + (standby.checked ? " · " + t("同步待命") : "")
     + (value("cache_entries") ? " · " + t("群組快取筆數") + " " + value("cache_entries") : "")
@@ -352,8 +353,8 @@ function addGroup(group = {}) {
   const name = groupControl(fields, "name", "群組名稱", group.name);
   name.placeholder = "media";
   name.oninput = () => refreshGroups();
-  groupControl(fields, "path", "連線路徑", group.path || "remote",
-    [["remote", "沿用境外路徑"], ["direct", "直連"]]);
+  const path = groupControl(fields, "path", "連線路徑", group.path ?? "remote", groupPaths);
+  path.setAttribute("aria-describedby","group_path_hint");
   for (const [key, caption, fallback] of [["concurrent", "每批並行數", "1"], ["threshold_ms", "回退門檻（毫秒）", "500"]]) {
     const input = groupControl(fields, key, caption, group[key]);
     input.placeholder = fallback;
@@ -850,10 +851,13 @@ function settings() {
       if (!(field in next[k]) && data.settings[k]?.[field] != null) next[k][field] = null;
     }
   }
+  if (next.remote_path === "direct" && next.upstream_groups?.some(g => g.path === "require_socks5")) {
+    throw Error(t("群組要求 SOCKS5，請啟用境外代理"));
+  }
   if (next.remote_path !== "direct") {
     const viaProxy = [next.remote, next.remote_secondary];
     for (const group of next.upstream_groups || []) {
-      if (group.path === "remote") viaProxy.push(...group.upstreams);
+      if (group.path === "remote" || group.path === "require_socks5") viaProxy.push(...group.upstreams);
     }
     if (viaProxy.some(s => s?.transport === "doh3" || s?.transport === "doq")) {
       throw Error(t("SOCKS5 路徑不支援 DoH3 或 DoQ。請檢查境外上游及沿用境外路徑的群組。"));
@@ -2094,6 +2098,18 @@ function describeRoute(result) {
       primary_failed_or_threshold:"本地失敗或超過門檻", local_answer_rejected:"本地答案未通過"};
     const steps = Array.isArray(lookup.upstreams) ? lookup.upstreams : [];
     if (!steps.length) lines.push(t("無法判定上游路徑"));
+    if (result.route === "group" && steps.length) {
+      const mode = lookup.group_path;
+      const via = (steps[0]?.parallel ?? steps)[0]?.path;
+      const consistent = groupPaths.has(mode) && ["direct","socks5"].includes(via) &&
+        (mode === "remote" || via === (mode === "direct" ? "direct" : "socks5")) &&
+        steps.every((step,i) => {
+          const nodes = step?.parallel ?? [step];
+          return step?.batch === i+1 && Array.isArray(nodes) && nodes.length > 0 &&
+            nodes.every(node => node?.path === via && endpoint(node) !== t("無法判定上游路徑"));
+        });
+      lines.push(t(consistent ? groupPaths.get(mode) : "無法判定上游路徑"));
+    }
     const timingKnown = result.route !== "group" || steps.length < 2 || validGroupTiming(lookup);
     for (const step of steps) {
       if (!step || typeof step !== "object" || (!step.batch && !["local","remote"].includes(step.route)) ||
@@ -2202,6 +2218,7 @@ async function explain(active, batch = false) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
+          (r.expected_group_path && r.expected_group_path !== r.group_path ? " · " + t("群組路徑預期 {0}，設定為 {1}",r.expected_group_path,r.group_path) : "") +
           (r.expected_standby && r.expected_standby !== r.standby ? " · " + t("待命模式預期 {0}，設定為 {1}",r.expected_standby,r.standby) : "") +
           (r.expected_threshold && r.expected_threshold !== r.threshold ? " · " + t("回退門檻預期 {0}，設定為 {1}",r.expected_threshold,r.threshold) : "") +
           (r.expected_via && r.expected_via !== r.via ? " · " + t("預期 {0}，設定為 {1}",r.expected_via,r.via) : "") +
