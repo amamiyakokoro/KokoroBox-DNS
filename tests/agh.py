@@ -235,7 +235,8 @@ def typed_filter_checks(root, core, agh, openssl):
             start(root, core, trusted, local, remote, relay, True, "resolver.test",
                   dict(cache_entries=32, cache_log=True, suppress_aaaa_domains=["addr.test"],
                        aaaa_exceptions=["dual.addr.test"]), filtering=filtering,
-                  groups=[address_group(local,spare)], ordered=["group:addr domain:addr.test"]) as backend, \
+                  groups=[address_group(local,spare)], ordered=["group:addr domain:addr.test",
+                      "local qtype:A domain:split.test", "remote qtype:AAAA domain:split.test"]) as backend, \
             frontend(root, agh, backend, cache=True) as port:
         remote.records[allowed, 28] = (0, 30, ["2001:db8::7"])
         assert not answers(port, False, name, 28)
@@ -255,6 +256,15 @@ def typed_filter_checks(root, core, agh, openssl):
         session = root / "policy.web" / "session.json"
         metrics = json.loads(subprocess.check_output([CLI, "metrics", session]))
         assert metrics["blocked"] == 3 and metrics["failed"] == 0, metrics
+        split = "same.split.test"
+        remote.records[split,28] = (0,30,["2001:db8::29"])
+        for tcp in (False, True):
+            assert answers(port,tcp,split,1)[0][2] == ip_address(local.ip).packed
+            assert answers(port,tcp,split,28)[0][2] == ip_address("2001:db8::29").packed
+        assert [q for q in local.questions if q[0] == split] == [(split,1)]
+        assert [q for q in remote.questions if q[0] == split] == [(split,28)]
+        assert not spare.questions
+        print("PASS AGH + MosDNS: same name A direct and AAAA via SOCKS5, no cross-family cache reuse",flush=True)
         # A suppressed AAAA must stop before even a group that retries missing addresses.
         counts = len(local.questions), len(spare.questions), len(remote.questions)
         for tcp in (False,True):

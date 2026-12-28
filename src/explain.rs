@@ -53,16 +53,9 @@ impl<'a> Plugins<'a> {
 
 fn qtype(text: &str) -> Option<u16> {
     match text.to_ascii_uppercase().as_str() {
-        "A" => Some(1),
-        "CNAME" => Some(5),
         "PTR" => Some(12),
-        "MX" => Some(15),
-        "TXT" => Some(16),
-        "AAAA" => Some(28),
-        "SVCB" => Some(64),
-        "HTTPS" => Some(65),
         s if s.bytes().all(|b| b.is_ascii_digit()) => s.parse().ok().filter(|n| *n > 0),
-        _ => None,
+        s => crate::policy::record_type(s),
     }
 }
 
@@ -430,10 +423,14 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
     let mut hits = 0;
     let mut hints = 0;
     let mut line = 0usize;
-    let mut hit = |number: usize, ty: &str| {
+    let mut hit = |number: usize, ty: &str, constraint: Option<&str>| {
         hits += 1;
         if matches.len() < LIMIT {
-            matches.push(json!({"rule":number,"kind":ty}));
+            let mut item = json!({"rule":number,"kind":ty});
+            if let Some(t) = constraint {
+                item["qtype"] = json!(t);
+            }
+            matches.push(item);
         }
     };
     for step in p.tags.get("dispatch")?.as_array()? {
@@ -443,19 +440,32 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
         if test == "qtype 65" && step["exec"] == "reject 3" {
             line += 1;
             if kind == 65 {
-                hit(line, "qtype");
+                hit(line, "qtype", None);
             }
         } else if let Some(tag) = test.strip_prefix("qname $priority_") {
             if tag.parse::<usize>().ok()? != line + 1 {
                 return None;
             }
+            let code = match step["matches"].as_array()?.as_slice() {
+                [_] => None,
+                [_, test] => Some(test.as_str()?.strip_prefix("qtype ")?.parse::<u16>().ok()?),
+                _ => return None,
+            };
             for expr in p.tags.get(format!("priority_{tag}").as_str())?["exps"].as_array()? {
+                // Count skipped expressions too, so jumps keep their original line.
                 line += 1;
+                let original = p.ordered.get(line - 1)?.split_once(' ')?.1;
+                let (constraint, original) = crate::policy::qualified_expression(original)?;
+                if constraint.and_then(crate::policy::record_type) != code {
+                    return None;
+                }
+                if code.is_some_and(|required| required != kind) {
+                    continue;
+                }
                 let pattern = expr.as_str()?;
                 let ty = pattern.split_once(':')?.0;
                 if matcher(p, name, pattern)? {
                     // Report the user's expression type, not its generated matcher.
-                    let original = p.ordered.get(line - 1)?.split_once(' ')?.1;
                     hit(
                         line,
                         if original.starts_with("wildcard:") {
@@ -463,6 +473,7 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
                         } else {
                             ty
                         },
+                        constraint,
                     );
                 } else if matches!(ty, "full" | "domain") {
                     // Never reinterpret a regexp or feed a possible tag into dispatch.
@@ -477,6 +488,9 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
                 }
             }
         }
+    }
+    if line != p.ordered.len() {
+        return None;
     }
     if let Some(first) = matches.first() {
         report["rule"] = first["rule"].clone();
@@ -1189,6 +1203,37 @@ mod tests {
             assert_eq!(result["route"], route);
             assert!(result.get("lookup").is_none());
             assert!(!result.to_string().contains("nas.home.arpa"));
+        }
+    }
+
+    #[test]
+    fn typed_routes_reject_missing_or_changed_compiled_constraints() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["ordered_rules"] = json!(["local qtype:A domain:test"]);
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        for broken in [
+            json!(["qname $priority_1"]),
+            json!(["qname $priority_1", "qtype 28"]),
+            json!(["qname $priority_1", "qtype 1 28"]),
+            json!(["qname domain:test"]),
+        ] {
+            let mut cfg = policy.compile().unwrap();
+            let dispatch_plugin = cfg["plugins"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|p| p["tag"] == "dispatch")
+                .unwrap();
+            let rule = dispatch_plugin["args"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|s| s["matches"][0] == "qname $priority_1")
+                .unwrap();
+            rule["matches"] = broken;
+            let plugins = Plugins::load(&cfg, &policy).unwrap();
+            assert!(dispatch(&plugins, "video.test", 28).is_none());
         }
     }
 

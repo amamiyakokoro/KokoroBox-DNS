@@ -309,6 +309,7 @@
         <p>萬用字元用 * 匹配一層，開頭的點匹配所有子網域，+. 也包含本身。</p>
         <p><code>remote wildcard:*.video.example · local wildcard:+.lab.example</code></p>
         <p><code>gray domain:cdn.example · fallback full:video.example</code></p>
+        <p><code>remote qtype:AAAA domain:video.example · local qtype:A full:video.example</code></p>
       </details>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="domains" aria-labelledby="show_domains" hidden>
@@ -784,6 +785,15 @@
           <option>domain</option><option>full</option><option>keyword</option><option>wildcard</option><option>regexp</option>
           <option value="qtype">qtype · 65</option>
         </select></label>
+      </div>
+      <div id="rule_scope">
+        <label for="rule_qtype">限定記錄類型</label>
+        <select id="rule_qtype" autocomplete="off" aria-describedby="rule_scope_hint">
+          <option value="">所有類型</option>
+          <option>A</option><option>AAAA</option><option>HTTPS</option><option>SVCB</option>
+          <option>CNAME</option><option>MX</option><option>TXT</option>
+        </select>
+        <small id="rule_scope_hint">網域與記錄類型都要符合。其他類型會繼續比對後面的規則。</small>
       </div>
       <label for="rule_value">比對內容</label>
       <input id="rule_value" required autocomplete="off" spellcheck="false" placeholder="example.org">

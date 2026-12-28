@@ -627,6 +627,44 @@ def wildcard_check(core, trusted, root, contexts):
     print("PASS wildcard route boundaries, ordered exceptions, no private forwarding, UDP/TCP")
 
 
+def typed_route_check(core, trusted, root, contexts):
+    """Use the actual question stream to distinguish routing from a cached or empty answer."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "dot", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        rules = ["local qtype:A domain:video.test", "local qtype:A keyword:edge",
+                 "group:video qtype:AAAA wildcard:*.video.test",
+                 "remote qtype:HTTPS full:cdn.video.test", "nxdomain qtype:65",
+                 "remote qtype:TXT regexp:^cdn[.]video[.]test$", "local domain:video.test"]
+        group = dict(name="video",path="remote",upstreams=[
+            dict(transport="dot",server_name="resolver.test",dial_ip=HOST,port=remote.addr[1])])
+        records = dict(redirects=["alias.test cdn.video.test"])
+        name = "cdn.video.test"
+        remote.records[name,28] = (0,30,["2001:db8::29"])
+        local.records["x.cdn.video.test",28] = (0,30,["2001:db8::17"])
+        with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",
+                   records=records,ordered=rules,groups=[group]) as port:
+            for tcp in (False,True):
+                assert answers(port,tcp,name,1)[0][2] == ip_address(local.ip).packed
+                assert answers(port,tcp,name,28)[0][2] == ip_address("2001:db8::29").packed
+                assert answers(port,tcp,"alias.test",28)[-1][2] == ip_address("2001:db8::29").packed
+                assert answers(port,tcp,"x.cdn.video.test",28)[0][2] == ip_address("2001:db8::17").packed
+                for kind in [65,16,15,64,5]:
+                    assert not answers(port,tcp,name,kind)
+                assert not answers(port,tcp,"other.video.test",65,3)
+                assert not answers(port,tcp,"edge.home.arpa",1,5)
+            assert local.questions == [(name,1),("x.cdn.video.test",28),(name,15),(name,64),(name,5)] * 2, local.questions
+            assert remote.questions == [(name,28),(name,28),(name,65),(name,16)] * 2, remote.questions
+            plan = ("cdn.video.test A local 1\nalias.test AAAA group:video 3\n"
+                    "cdn.video.test HTTPS remote 4\nother.video.test HTTPS nxdomain 5\n"
+                    "cdn.video.test TXT remote 6\ncdn.video.test MX local 7\nedge.home.arpa A refused -")
+            report=json.loads(subprocess.check_output([CLI,"route-check",Path(tmp)/"policy.json"],input=plan.encode()))
+            assert report["passed"]==7
+        check_connections(local,remote,relay,True)
+    print("PASS typed routes: UDP/TCP, direct DoH, group and SOCKS5 DoT, alias, legacy HTTPS reject and query counts",flush=True)
+
+
 def ordered_pair_check(core, trusted, root, contexts):
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
@@ -1116,6 +1154,7 @@ def run(core, openssl, root, expiry):
     scoped_aaaa_check(core, trusted, root, (local, remote))
     wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))
+    typed_route_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))
     proxied_pair_check(core, trusted, root, (local, remote), openssl)
     fallback_checks(core, trusted, root, (local, remote))

@@ -362,7 +362,32 @@ pub(crate) fn compile_expression(expr: &str, count: &mut usize) -> Option<String
     })
 }
 
-// Consecutive expressions with the same outcome are one set. Never merge
+// Shared by the filter grammar and the optional ordered-rule qualifier.
+// PTR has a separate local-only dispatch before either stage.
+pub(crate) fn record_type(token: &str) -> Option<u16> {
+    match token {
+        "A" => Some(1),
+        "CNAME" => Some(5),
+        "MX" => Some(15),
+        "TXT" => Some(16),
+        "AAAA" => Some(28),
+        "SVCB" => Some(64),
+        "HTTPS" => Some(65),
+        _ => None,
+    }
+}
+
+pub(crate) fn qualified_expression(expr: &str) -> Option<(Option<&str>, &str)> {
+    if let Some(rest) = expr.strip_prefix("qtype:") {
+        let (kind, matcher) = rest.split_once(' ')?;
+        record_type(kind)?;
+        Some((Some(kind), matcher))
+    } else {
+        Some((None, expr))
+    }
+}
+
+// Consecutive expressions with the same action and type are one set. Never merge
 // across an intervening action: overlaps use first-match, not longest-suffix.
 fn ordered(
     lines: &[String],
@@ -384,12 +409,18 @@ fn ordered(
             continue;
         }
         let invalid = || format!("ordered_rules[{start}]: invalid ordered rule");
-        let (verb, _) = lines[start].split_once(' ').ok_or_else(invalid)?;
+        let (verb, first) = lines[start].split_once(' ').ok_or_else(invalid)?;
+        let (kind, _) = qualified_expression(first).ok_or_else(invalid)?;
         let action = groups::target(verb, groups_by_name).ok_or_else(invalid)?;
         let prefix = format!("{verb} ");
         let tag = format!("priority_{}", start + 1);
         let mut exps = Vec::new();
-        while let Some(expr) = lines.get(start).and_then(|s| s.strip_prefix(&prefix)) {
+        while let Some(rest) = lines.get(start).and_then(|s| s.strip_prefix(&prefix)) {
+            let (next, expr) = qualified_expression(rest)
+                .ok_or_else(|| format!("ordered_rules[{start}]: invalid ordered rule"))?;
+            if next != kind {
+                break;
+            }
             exps.push(
                 compile_expression(expr, &mut regex_count)
                     .ok_or_else(|| format!("ordered_rules[{start}]: invalid ordered rule"))?,
@@ -397,7 +428,11 @@ fn ordered(
             start += 1;
         }
         plugins.push(json!({"tag":tag,"type":"domain_set","args":{"exps":exps}}));
-        rules.push(json!({"matches":[format!("qname ${tag}")],"exec":action}));
+        let mut conditions = vec![format!("qname ${tag}")];
+        if let Some(code) = kind.and_then(record_type) {
+            conditions.push(format!("qtype {code}"));
+        }
+        rules.push(json!({"matches":conditions,"exec":action}));
     }
     Ok(())
 }

@@ -1115,6 +1115,48 @@ class Native(unittest.TestCase):
             self.assertEqual(f.revision,0)
             self.assertFalse(list(f.workspace.glob("draft-*")))
 
+    def test_typed_routes_cli_and_both_editors(self):
+        f=self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p=json.loads(original[0])
+        group=dict(name="video", path="remote", upstreams=[p["remote"]])
+        rules=["local qtype:A domain:video.test","group:video qtype:AAAA full:cdn.video.test",
+               "remote qtype:HTTPS wildcard:*.video.test","nxdomain qtype:65","local domain:video.test"]
+        def form(lines):
+            return dict(revision=0,settings=dict(ordered_rules=lines,upstream_groups=[group]))
+        with f.running():
+            for bad in ("remote qtype:AAAA", "remote qtype:PTR full:x.test", "local qtype:65 full:x.test",
+                        "group:video qtype:MX bad:test", "local qtype:AAAA qtype:A full:x.test"):
+                body=form(rules+[bad])
+                self.assertEqual(f.request("/api/save",body)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/save",body)
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            body=form(rules)
+            cases=("cdn.video.test A local 1 via=direct transport=doh\n"
+                   "cdn.video.test AAAA group:video 2 via=socks5 transport=dot\n"
+                   "cdn.video.test HTTPS remote 3\nvideo.test HTTPS nxdomain 4 via=none\n"
+                   "cdn.video.test TXT local 5")
+            report=f.api("route-check",dict(body,cases=cases))
+            self.assertEqual(report["passed"],5)
+            self.assertEqual(report,reference.request("/api/route-check",dict(body,cases=cases)))
+            q=dict(name="cdn.video.test",qtype="AAAA")
+            expected=f.api("explain",dict(body,**q))
+            self.assertEqual(expected,reference.request("/api/explain",dict(body,**q)))
+            self.assertEqual(expected["ordered_trace"]["matches"],
+                             [dict(rule=2,kind="full",qtype="AAAA"),dict(rule=5,kind="domain")])
+            self.assertNotIn(q["name"],json.dumps(expected))
+            self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+            a,b=f.api("save",body),reference.request("/api/save",body)
+            folder=f.workspace/a["folder"]
+            self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state")["settings"]["ordered_rules"],rules)
+            self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",folder/"policy.json"],input=cases.encode())),report)
+            self.assertEqual(json.loads(subprocess.check_output([f.cli,"explain",folder/"policy.json",q["name"],q["qtype"]])),expected)
+            self.assertNotIn("rule",f.api("explain-active",q))
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_scoped_aaaa_both_editors_and_cli(self):
         f = self.f
         reference = Editor(f.source, f.cli, f.root/"python", None)

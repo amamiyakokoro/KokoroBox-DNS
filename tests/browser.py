@@ -257,6 +257,8 @@ def check_rule_links(tab, editor):
     tab.click("[data-view=routing]")
     tab.click("#show_priority")
     prefix = [f"local full:d{i}.example" for i in range(39)]
+    # A name match for the wrong type still occupies an editor slot.
+    prefix[1] = "local qtype:MX full:cdn.example"
     raw = "\n".join(prefix + ["", "local full:cdn.example:@tag", "",
                              "remote full:cdn.example", "local domain:example"])
     enter("ordered_rules", raw)
@@ -908,6 +910,63 @@ def check_cname_targets(tab, lang, managed):
     print("PASS CNAME filter, target samples, unknowns, keyboard focus and invalidation",lang)
 
 
+def check_typed_routes(tab, lang):
+    def set_type(field, value):
+        tab.fill(field,value)
+        tab.js(f"el('{field}').dispatchEvent(new Event('change',{{bubbles:true}}))")
+
+    def trial(kind):
+        tab.click("#show_route_test")
+        tab.fill("test_name","cdn.video.test")
+        set_type("test_qtype",kind)
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        return tab.text("test_result")
+
+    tab.click("#show_priority")
+    assert not tab.js("el('ordered_rules').value")
+    tab.click("#rule_add")
+    assert tab.js("""(() => {
+        const c=el('rule_qtype'); c.focus();
+        return document.activeElement===c && c.labels.length===1 && !c.value &&
+            c.getAttribute('aria-describedby')==='rule_scope_hint' && c.options.length===8;
+    })()""")
+    assert tab.js("el('rule_qtype').labels[0].textContent") == {
+        "en":"Record type constraint", "zh-Hans":"限定记录类型","zh-Hant":"限定記錄類型"}[lang]
+    set_type("rule_target","local")
+    set_type("rule_kind","wildcard")
+    tab.fill("rule_value","*.video.test")
+    set_type("rule_qtype","AAAA")
+    line="local qtype:AAAA wildcard:*.video.test"
+    assert tab.text("rule_example")==line
+    tab.click("#rule_apply")
+    assert tab.js("el('ordered_rules').value")==line and "AAAA" in tab.text("rule_rows")
+    assert "#1 wildcard" not in trial("A")
+    assert "#1 wildcard · AAAA" in trial("AAAA")
+    tab.click("#test_result button")
+    assert tab.js("document.activeElement.matches('.rule-edit')")
+    tab.click(".rule-edit")
+    assert tab.js("el('rule_qtype').value==='AAAA' && el('rule_kind').value==='wildcard'")
+    set_type("rule_qtype","HTTPS")
+    tab.click("#rule_cancel")
+    assert tab.js("el('ordered_rules').value")==line and not tab.js("el('rule_qtype').value")
+    tab.click(".rule-edit")
+    set_type("rule_qtype","A")
+    tab.click("#rule_apply")
+    assert not tab.text("test_result")
+    assert "#1 wildcard · A" in trial("A")
+    tab.click("#show_priority")
+    tab.click(".rule-edit")
+    set_type("rule_kind","qtype")
+    assert tab.js("el('rule_scope').hidden && el('rule_qtype').disabled")
+    assert tab.text("rule_example")=="nxdomain qtype:65"
+    tab.click("#rule_delete")
+    assert not tab.js("el('ordered_rules').value")
+    tab.click("#show_route_test")
+    set_type("test_qtype","AAAA")
+    print("PASS typed routes, focus, jump, cancel, invalidation and legacy rule",lang)
+
+
 def check_scoped_aaaa(tab, lang):
     scope, matched, exempt, conflict = {
         "en": ("Suppress AAAA for domains","AAAA suppression list matched","AAAA exception matched","global or scoped"),
@@ -1038,6 +1097,7 @@ def check_languages(tab, editor, tmp):
         tab.click("#show_route_test")
         check_answer_sample(tab, lang, hasattr(editor, "pid"))
         check_scoped_aaaa(tab, lang)
+        check_typed_routes(tab, lang)
         tab.fill("test_name", "nas.home.arpa")
         tab.fill("test_qtype", "AAAA")
         tab.click("#explain")

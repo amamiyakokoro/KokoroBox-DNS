@@ -665,6 +665,128 @@ fn group_references_bounds_and_conflicts() {
 }
 
 #[test]
+fn typed_routes_keep_first_match_and_original_positions() {
+    let mut p = policy();
+    p["records"] =
+        json!({"redirects":["alias.test cdn.video.test"],"hosts":["host.video.test 192.0.2.3"]});
+    p["resolution"] =
+        json!({"suppress_aaaa_domains":["stop.video.test"],"local_ips":["192.0.2.0/24"]});
+    p["filter"] = json!({"enabled":true,"rules":["||ads.video.test^$dnstype=AAAA"]});
+    p["upstream_groups"] = json!([{"name":"edge","path":"remote","upstreams":[p["remote"]]}]);
+    p["ordered_rules"] = json!([
+        "local full:keep.video.test",
+        "local qtype:A full:cdn.video.test:@tag",
+        "local qtype:A wildcard:*.video.test",
+        "local qtype:MX keyword:video",
+        r"group:edge qtype:AAAA regexp:^cdn\.video\.test$",
+        "remote qtype:HTTPS domain:video.test",
+        "nxdomain qtype:65",
+        "gray qtype:AAAA domain:video.test",
+        "fallback qtype:A domain:video.test",
+        "remote domain:video.test"
+    ]);
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "priority_2")["args"]["exps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        plugin(&cfg, "priority_4")["args"]["exps"],
+        json!(["keyword:video"])
+    );
+    let model = serde_json::from_value(p).unwrap();
+    let query = |name, kind| crate::explain::predict(&model, name, kind).unwrap();
+    let a = query("alias.test", "a");
+    assert_eq!(a["route"], "local");
+    assert_eq!(
+        a["ordered_trace"],
+        json!({"matches":[
+        {"rule":3,"kind":"wildcard","qtype":"A"},{"rule":9,"kind":"domain","qtype":"A"},
+        {"rule":10,"kind":"domain"}],"match_count":3,"tagged":[2],"tagged_count":1})
+    );
+    let v6 = query("alias.test", "28");
+    assert_eq!(v6["lookup"]["group"], "edge");
+    assert_eq!(v6["ordered_trace"]["tagged_count"], 0);
+    assert_eq!(
+        v6["ordered_trace"]["matches"][0],
+        json!({"rule":5,"kind":"regexp","qtype":"AAAA"})
+    );
+    assert!(!v6.to_string().contains("video.test"));
+    for (name, kind, route, line) in [
+        ("keep.video.test", "AAAA", "local", 1),
+        ("cdn.video.test", "MX", "local", 4),
+        ("cdn.video.test", "HTTPS", "remote", 6),
+        ("outside.test", "HTTPS", "nxdomain", 7),
+        ("video.test", "AAAA", "gray", 8),
+        ("video.test", "A", "fallback", 9),
+        ("video.test", "TXT", "remote", 10),
+    ] {
+        let r = query(name, kind);
+        assert_eq!((&r["route"], &r["rule"]), (&json!(route), &json!(line)));
+    }
+    for (name, kind, route) in [
+        ("stop.video.test", "AAAA", "empty"),
+        ("host.video.test", "A", "static"),
+        ("ads.video.test", "AAAA", "blocked"),
+        ("x.home.arpa", "A", "refused"),
+        ("video.test", "PTR", "refused"),
+    ] {
+        let r = query(name, kind);
+        assert_eq!(r["route"], route);
+        assert!(r.get("ordered_trace").is_none());
+    }
+}
+
+#[test]
+fn typed_routes_are_strict_and_keep_group_limits() {
+    let mut p = policy();
+    let kinds = [
+        ("A", 1),
+        ("AAAA", 28),
+        ("CNAME", 5),
+        ("MX", 15),
+        ("TXT", 16),
+        ("SVCB", 64),
+        ("HTTPS", 65),
+    ];
+    p["ordered_rules"] = json!(kinds.map(|(name, _)| format!("local qtype:{name} domain:test")));
+    let model = serde_json::from_value(p.clone()).unwrap();
+    for (i, (_, code)) in kinds.iter().enumerate() {
+        let r = crate::explain::predict(&model, "host.test", &code.to_string()).unwrap();
+        assert_eq!(r["rule"], i + 1);
+        assert_eq!(r["ordered_trace"]["match_count"], 1);
+    }
+    for invalid in [
+        "local qtype:A",
+        "remote qtype:PTR full:test",
+        "remote qtype:65 full:test",
+        "remote qtype:TXT qtype:A full:test",
+        "remote qtype:a full:test",
+        "local qtype:MX  full:test",
+        "local qtype:A|AAAA domain:test",
+        "local qtype:A full:test\nreject 0",
+        "nxdomain qtype:HTTPS domain:test",
+        "group:no qtype:A full:test",
+    ] {
+        p["ordered_rules"] = json!(["local domain:test", invalid]);
+        assert!(
+            compile(p.clone()).unwrap_err().contains("ordered_rules[1]"),
+            "{invalid}"
+        );
+    }
+    let rows: Vec<_> = (0..257)
+        .map(|i| format!("local qtype:{} domain:d{i}.test", kinds[i % 2].0))
+        .collect();
+    p["ordered_rules"] = json!(&rows[..256]);
+    compile(p.clone()).unwrap();
+    p["ordered_rules"] = json!(rows);
+    assert_eq!(compile(p).unwrap_err(), "too many ordered rule groups");
+}
+
+#[test]
 fn ordered_dispatch_is_first_match_after_privacy_and_filtering() {
     let mut p = policy();
     p["records"] = json!({"private_domains":["corp.test"],"redirects":["alias.test x.example.cn"]});

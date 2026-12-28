@@ -470,8 +470,11 @@ function updateField(field, value) {
   field.dispatchEvent(new Event("input", {bubbles:true}));
 }
 function splitRule(line) {
-  return /^(local|remote|gray|fallback|group:[a-z][a-z0-9-]{0,31}) (domain|full|keyword|wildcard|regexp):(.+)$/.exec(line)
-    || /^(nxdomain) (qtype):(65)$/.exec(line);
+  if (line === "nxdomain qtype:65") return {action:"nxdomain", kind:"qtype", value:"65"};
+  const match = /^(local|remote|gray|fallback|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
+  if (!match) return null;
+  const [,action,qtype,kind,value] = match;
+  return {action,qtype,kind,value};
 }
 function drawRules() {
   const rows = el("rule_rows");
@@ -503,9 +506,9 @@ function drawRules() {
     const ordinal = document.createElement("span"), info = document.createElement("span");
     const title = document.createElement("strong"), detail = document.createElement("small");
     ordinal.textContent = "#" + number;
-    title.textContent = parsed ? parsed[3] : line;
+    title.textContent = parsed ? parsed.value : line;
     title.title = title.textContent;
-    detail.textContent = parsed ? parsed[2] + "  →  " + parsed[1] : t("原文編輯");
+    detail.textContent = parsed ? [parsed.qtype,parsed.kind].filter(Boolean).join(" · ") + "  →  " + parsed.action : t("原文編輯");
     info.append(title, detail);
     edit.append(ordinal, info);
     edit.onclick = () => {
@@ -538,20 +541,22 @@ function drawRules() {
 }
 
 const ruleDialog = el("rule_dialog"), kind = el("rule_kind"), target = el("rule_target"), pattern = el("rule_value");
+const ruleQtype = el("rule_qtype");
 function rulePreview() {
   const special = kind.value === "qtype";
-  pattern.disabled = target.disabled = special;
+  pattern.disabled = target.disabled = ruleQtype.disabled = special;
+  el("rule_scope").hidden = special;
   pattern.hidden = target.parentElement.hidden = pattern.labels[0].hidden = special;
   el("rule_example").textContent = special ? "nxdomain qtype:65" :
-    target.value + " " + kind.value + ":" + pattern.value;
+    target.value + " " + (ruleQtype.value ? "qtype:" + ruleQtype.value + " " : "") + kind.value + ":" + pattern.value;
 }
-kind.onchange = target.onchange = pattern.oninput = rulePreview;
+ruleQtype.onchange = kind.onchange = target.onchange = pattern.oninput = rulePreview;
 function clearRule() {
   ruleDialog.close();
   target.replaceChildren(document.createElement("option"));
   el("rule_position").value = "";
   el("rule_position").removeAttribute("max");
-  pattern.value = el("rule_example").textContent = el("rule_heading").textContent = "";
+  ruleQtype.value = pattern.value = el("rule_example").textContent = el("rule_heading").textContent = "";
   el("rule_form").onsubmit = el("rule_delete").onclick = null;
 }
 el("rule_cancel").onclick = clearRule;
@@ -581,13 +586,14 @@ function editRule(index, parsed, fromLog = "") {
   el("rule_delete").hidden = !parsed;
   const targets = new Set(["remote","local","gray","fallback"]);
   for (const option of el("default_groups").children) targets.add(option.value);
-  const chosen = parsed && parsed[1] !== "nxdomain" ? parsed[1] : "remote";
+  const chosen = parsed && parsed.action !== "nxdomain" ? parsed.action : "remote";
   targets.add(chosen);
   target.replaceChildren();
   for (const value of targets) target.append(new Option(value, value));
   target.value = chosen;
-  kind.value = parsed?.[2] || (fromLog ? "full" : "domain");
-  pattern.value = parsed?.[3] || fromLog;
+  kind.value = parsed?.kind || (fromLog ? "full" : "domain");
+  ruleQtype.value = parsed?.qtype || "";
+  pattern.value = parsed?.value || fromLog;
   rulePreview();
   function apply(remove) {
     const dest = position.disabled ? original : position.valueAsNumber - 1;
@@ -1938,7 +1944,7 @@ function describeRoute(result) {
   const lines = [title + " · " + why];
   const trace = result.ordered_trace;
   if (trace?.match_count) {
-    const rules = trace.matches.map(m => "#" + m.rule + " " + m.kind).join(", ");
+    const rules = trace.matches.map(m => "#" + m.rule + " " + m.kind + (m.qtype ? " · " + m.qtype : "")).join(", ");
     lines.push(t("依序符合 {0} 條，僅首條生效（最多列 8 條） · {1}", trace.match_count, rules));
   }
   if (trace?.tagged_count) {

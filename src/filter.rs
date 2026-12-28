@@ -36,16 +36,8 @@ fn insert(line: &str, deny: &mut Sets, allow: &mut Sets) -> Result<(), &'static 
             Some((domain, list)) => {
                 let mut kinds = BTreeSet::new();
                 for token in list.split('|') {
-                    let kind = match token {
-                        "A" => 1,
-                        "CNAME" => 5,
-                        "MX" => 15,
-                        "TXT" => 16,
-                        "AAAA" => 28,
-                        "SVCB" => 64,
-                        "HTTPS" => 65,
-                        _ => return Err("invalid or duplicate dnstype"),
-                    };
+                    let kind =
+                        crate::policy::record_type(token).ok_or("invalid or duplicate dnstype")?;
                     if !kinds.insert(kind) {
                         return Err("invalid or duplicate dnstype");
                     }

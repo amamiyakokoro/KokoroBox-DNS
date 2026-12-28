@@ -171,7 +171,7 @@ python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/o
 
 ### 編輯規則與長清單
 
-在「分流與代理 → 優先規則」可切換清單和原文編輯。兩者共用同一個表單欄位。新增或點選一條規則，選擇分流目標、比對類型和內容，再按「加入表單」。類型 qtype 僅支援 `nxdomain qtype:65`。無法拆成欄位的行會直接選取原文，方便修正。
+在「分流與代理 → 優先規則」可切換清單和原文編輯。兩者共用同一個表單欄位。新增或點選一條規則，選擇分流目標、比對類型和內容，再按「加入表單」。開發版可[按網域和記錄類型分流](#按網域和記錄類型分流)。比對類型中的 `qtype · 65` 保留原本的 HTTPS 封鎖。無法拆成欄位的行會直接選取原文，方便修正。
 
 - **排序**　新規則預設排在最後。指定優先位置 1 可插到最前面，也可以按箭頭調整順序。編號從 1 開始，忽略空白行。清單每頁最多 40 條，搜尋依原文比對，不會改變實際次序。篩選期間不能移動既有規則，清除搜尋後即可排序。
 - **群組**　在「上游群組」展開一組，調整端點順序或每批並行數即可看到分批編號。群組更名不會改寫既有引用。需要修改未分類路徑、SOCKS5 或計時回退時，請開啟「網域與代理」。
@@ -201,11 +201,45 @@ python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/o
 
 先執行既有 PTR、保留名稱、靜態紀錄、私有區、過濾與重新導向保護，再對最終名稱套用優先規則，第一條命中即停止分流。接著才用原有後綴清單，最後使用 `default`。因此上例的精確白名單可先於 HTTPS 類型封鎖，灰名單強制境外也先於國內父網域。需要強制境外的名稱應排在可能命中的本地規則之前。使用 `explain` 檢視名稱規則的 `rule`（從 1 開始）及路徑，類型封鎖會顯示 `reason=qtype`。
 
-- `local`、`remote`、`gray`、`fallback` 或 `group:名稱` 後加一個空格，再填 `domain:`（含自身與子網域）、`full:`（精確）或 `keyword:`（不分 ASCII 大小寫的子字串，可跨標籤）。關鍵字限英數、點和連字號，須含英數。相鄰同動作合成一組，最多 256 組，避免為每條清單項目產生外掛。
+- `local`、`remote`、`gray`、`fallback` 或 `group:名稱` 後加一個空格，再填 `domain:`（含自身與子網域）、`full:`（精確）或 `keyword:`（不分 ASCII 大小寫的子字串，可跨標籤）。關鍵字限英數、點和連字號，須含英數。相鄰且動作及記錄類型限制相同的規則合成一組，最多 256 組，避免為每條清單項目產生外掛。
 - 在優先規則或匯入的 `domain_set` 明列 `wildcard:`。例如 `remote wildcard:*.video.example` 只匹配一層，`local wildcard:api.*.example` 的星號也只能代表一個完整標籤。`wildcard:.video.example` 包含任意深度的子網域，`wildcard:+.video.example` 再包含自身。依原順序首次命中，精確例外請放前面。試算保留原行號和 `wildcard` 類型。此為 KokoroBox 語法，不直接匯入 Mihomo YAML。拒絕全星號、部分標籤星號、標記及裸的 `*.example`。除 `+.` 轉為後綴外，其餘產生的正規式與手寫規則共用下述上限。
 - 特例 `nxdomain qtype:65` 僅拒絕 HTTPS 記錄查詢，不會禁止 DoH 傳輸。此行單獨計為一組。不接受任意 MosDNS 指令或檔案引用。開發版另有 `regexp:` 子集，保留模式大小寫和跳脫。例如 Web 單行填 `remote regexp:^cdn[0-9]+\.example$`，JSON 字串中的反斜線需雙寫。限 256 條、每條最多 512 個可見 ASCII 字元，另限制編譯大小和巢狀深度。拒絕匹配空字串、反向參照、先行斷言及部分跨引擎不一致的寫法。離線檢查使用 Rust regex，實際匹配由 MosDNS 負責。仍應核對兩者對代表性名稱的判定。
 - 對帶有 `:@` 的 domain、full 以及 regexp 保留完整字串。它可能是清單來源的標記，但移除會改變匹配範圍。不把它解讀成篩選指令，也不自動補入去標記後的名稱。
 - **選擇 gray 預設值會先向本地透露未分類 A／AAAA 名稱**，必須提供 `resolution.local_ips`。本地回答通過下述全部位址檢查才會採用，否則循序向境外重查。其他類型走境外。若要重現計時備援，另選下列模式。
+
+#### 按網域和記錄類型分流
+
+**0.4.0 之後的開發版**。同一名稱的 A 和 AAAA 可以使用不同的解析器。例如將以下片段加入 [範例策略](../examples/policy.json) 的副本，讓影片服務的 A 使用本地上游，AAAA 交給境外上游，並只為指定主機放行原本會被後續規則拒絕的 HTTPS 查詢。
+
+```json
+{
+  "ordered_rules": [
+    "local qtype:A domain:video.test",
+    "remote qtype:AAAA domain:video.test",
+    "remote qtype:HTTPS full:cdn.video.test",
+    "nxdomain qtype:65",
+    "local domain:video.test"
+  ]
+}
+```
+
+在 Web「分流與代理 → 優先規則」新增或編輯一行，選擇「限定記錄類型」並核對預覽。保留「所有類型」會沿用舊格式。上方較寬的規則仍可能先命中，請把例外排在通用規則之前。加入表單與儲存草稿都不會變更運行中的 DNS。
+
+- 格式為 `動作 qtype:類型 名稱條件`。每行只選一個大寫的 A、AAAA、CNAME、MX、TXT、SVCB 或 HTTPS。適用於 `local`、`remote`、`gray`、`fallback` 和具名群組，例如 `group:media qtype:AAAA wildcard:*.video.test`。群組須先定義。支援既有五種名稱條件，必須同時符合名稱和查詢類型。
+- 比對單筆 IN 問題，轉址後採用目標名稱。PTR、本地紀錄、私有區、廣告過濾及 AAAA 停用仍優先。`qtype:CNAME` 只選擇查詢類型，回覆別名另見 [CNAME 目標過濾](#過濾上游-cname-目標)。`HTTPS` 指記錄類型，傳輸方式仍由上游決定。
+- 不接受缺少名稱條件的轉送、數字類型、PTR 或多種類型的組合。原有 `nxdomain qtype:65` 是獨立的 HTTPS 封鎖特例。匯入 `domain_set` 仍會產生不限定類型的規則。敏感名稱要逐類型核對未命中時會走的路徑。
+
+可在 Web「分流試算」或 `kokorobox-dns route-check POLICY.json` 的標準輸入核對下列案例。
+
+```text
+cdn.video.test A local 1 via=direct transport=doh
+cdn.video.test AAAA remote 2 via=socks5 transport=dot
+cdn.video.test HTTPS remote 3
+other.video.test HTTPS nxdomain 4 via=none
+cdn.video.test TXT local 5
+```
+
+`explain` 的 `ordered_trace.matches` 在限定類型的項目加上 `qtype`。類型不符的行不列入命中或標記提示，後面規則的編號不會提前。離線試算不發查詢，不能證明實際出口、快取或網路健康。
 
 ### 匯入本機 MosDNS 清單
 
