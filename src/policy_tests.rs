@@ -85,6 +85,91 @@ fn suppress_only_forwarded_aaaa_and_preserve_local_decisions() {
 }
 
 #[test]
+fn scoped_aaaa_retains_ordered_routes_and_only_exempts_redirect_targets() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":64, "suppress_aaaa_domains":["V4.Test","v4.test"],
+        "aaaa_exceptions":["dual.v4.test","DuAL.V4.Test"]});
+    p["filter"] = json!({"enabled":true,"rules":["block.dual.v4.test","||held.v4.test^","@@||ok.held.v4.test^"]});
+    p["records"] = json!({"hosts":["host.v4.test 2001:db8::2"],
+        "redirects":["src.dual.v4.test target.v4.test","origin.v4.test target.dual.v4.test"]});
+    p["ordered_rules"] = json!(["local domain:v4.test"]);
+    let cfg = compile(p.clone()).unwrap();
+    for tag in ["aaaa_suppressed", "aaaa_exceptions"] {
+        assert_eq!(
+            plugin(&cfg, tag)["args"]["exps"].as_array().unwrap().len(),
+            1
+        );
+    }
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let query = |name| crate::explain::predict(&model, name, "AAAA").unwrap();
+    for name in [
+        "v4.test",
+        "A.V4.TEST.",
+        "ok.held.v4.test",
+        "src.dual.v4.test",
+    ] {
+        let result = query(name);
+        assert_eq!(result["route"], "empty");
+        assert_eq!(result["reason"], "suppress_aaaa_domains");
+        assert_eq!(result["rcode"], 0);
+        assert!(result.get("lookup").is_none() && result.get("rule").is_none());
+        assert!(result.get("aaaa_exception").is_none());
+    }
+    for name in ["dual.v4.test", "shop.DUAL.v4.test.", "origin.v4.test"] {
+        let r = query(name);
+        assert_eq!(r["route"], "local");
+        assert_eq!(r["rule"], 1);
+        assert_eq!(r["aaaa_exception"], true);
+        assert_eq!(r["filter_exception"], false);
+        assert_eq!(r["lookup"]["cache_eligible"], true);
+    }
+    assert_eq!(query("notv4.test")["route"], "remote");
+    assert_eq!(query("v4.test.example")["route"], "remote");
+    assert_eq!(query("host.v4.test")["route"], "static");
+    assert_eq!(query("block.dual.v4.test")["route"], "blocked");
+    assert_eq!(query("ok.held.v4.test")["filter_exception"], true);
+    for kind in ["A", "HTTPS", "TXT"] {
+        let r = crate::explain::predict(&model, "dual.v4.test", kind).unwrap();
+        assert_eq!(r["route"], "local");
+        assert!(r.get("aaaa_exception").is_none());
+    }
+    p["resolution"] =
+        json!({"suppress_upstream_aaaa":true,"aaaa_exceptions":["dual.v4.test","home.arpa"]});
+    let global = serde_json::from_value(p).unwrap();
+    let query = |name| crate::explain::predict(&global, name, "28").unwrap();
+    assert_eq!(query("dual.v4.test")["aaaa_exception"], true);
+    assert_eq!(query("notdual.v4.test")["reason"], "suppress_upstream_aaaa");
+    assert_eq!(query("missing.home.arpa")["route"], "refused");
+}
+
+#[test]
+fn scoped_aaaa_rejects_conflicts_and_preserves_old_output() {
+    let mut p = policy();
+    for global in [false, true] {
+        p["resolution"] = json!({"suppress_upstream_aaaa":global});
+        let before = compile(p.clone()).unwrap();
+        p["resolution"]["suppress_aaaa_domains"] = json!([]);
+        p["resolution"]["aaaa_exceptions"] = json!([]);
+        assert_eq!(before, compile(p.clone()).unwrap());
+    }
+    for invalid in [
+        json!({"suppress_upstream_aaaa":true,"suppress_aaaa_domains":["v4.test"]}),
+        json!({"aaaa_exceptions":["v4.test"]}),
+        json!({"suppress_aaaa_domains":["v4.test"],"aaaa_exceptions":["notv4.test"]}),
+        json!({"suppress_aaaa_domains":["v4.test"],"aaaa_exceptions":["V4.TEST"]}),
+        json!({"suppress_aaaa_domains":["v4.test","x.app.v4.test"],"aaaa_exceptions":["app.v4.test"]}),
+        json!({"suppress_aaaa_domains":["*.test"]}),
+        json!({"suppress_aaaa_domains":["test"]}),
+        json!({"suppress_aaaa_domains":["v4.test."]}),
+        json!({"suppress_upstream_aaaa":true,"aaaa_exceptions":["192.0.2.1"]}),
+        json!({"aaaa_exceptions":null}),
+    ] {
+        p["resolution"] = invalid;
+        assert!(compile(p.clone()).is_err());
+    }
+}
+
+#[test]
 fn observations_are_opt_in_and_identify_a_changed_forward() {
     let mut p = policy();
     let before = compile(p.clone()).unwrap();

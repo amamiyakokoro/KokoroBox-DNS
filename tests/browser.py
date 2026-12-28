@@ -908,6 +908,55 @@ def check_cname_targets(tab, lang, managed):
     print("PASS CNAME filter, target samples, unknowns, keyboard focus and invalidation",lang)
 
 
+def check_scoped_aaaa(tab, lang):
+    scope, matched, exempt, conflict = {
+        "en": ("Suppress AAAA for domains","AAAA suppression list matched","AAAA exception matched","global or scoped"),
+        "zh-Hant": ("停止 AAAA 的網域","命中 AAAA 停用清單","命中 AAAA 例外","請關閉全域"),
+        "zh-Hans": ("停止 AAAA 的域名","命中 AAAA 停用列表","命中 AAAA 例外","请关闭全局"),
+    }[lang]
+
+    def enter(key, value):
+        tab.fill(key, value)
+        tab.js(f"el('{key}').dispatchEvent(new Event('input',{{bubbles:true}}))")
+
+    def explain(name):
+        enter("test_name",name)
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        return tab.text("test_result")
+
+    tab.click("[data-view=resolution]")
+    tab.click("#show_ip_policy")
+    for field,help_id in [("suppress_aaaa_domains","aaaa_scope_hint"),("aaaa_exceptions","aaaa_exception_hint")]:
+        assert tab.js(f"""(() => {{
+            const node=el('{field}');
+            node.focus();
+            return document.activeElement===node && node.labels.length===1 &&
+                node.getAttribute('aria-describedby')==='{help_id}' && el('{help_id}').textContent.length>0;
+        }})()""")
+    enter("suppress_aaaa_domains","v4.test")
+    enter("aaaa_exceptions","dual.v4.test")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert scope in tab.text("notice") and "v4.test" not in tab.text("notice"), tab.text("notice")
+    tab.click("#suppress_upstream_aaaa")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert conflict in tab.text("notice"),tab.text("notice")
+    tab.click("#suppress_upstream_aaaa")
+    tab.click("[data-view=routing]")
+    tab.click("#show_route_test")
+    enter("test_qtype","AAAA")
+    assert matched in explain("v4.test") and "RCODE 0" in tab.text("test_result")
+    assert exempt in explain("a.dual.v4.test") and ".test" not in tab.text("test_result")
+    enter("aaaa_exceptions","")
+    assert not tab.text("test_result")
+    assert matched in explain("a.dual.v4.test")
+    enter("suppress_aaaa_domains","")
+    assert not tab.text("test_result")
+    print("PASS scoped AAAA, exception, localized conflict, keyboard focus and invalidation",lang)
+
+
 def check_languages(tab, editor, tmp):
     # Switch only on the lock screen. Never persist a token or language.
     digest = None
@@ -988,6 +1037,7 @@ def check_languages(tab, editor, tmp):
         tab.fill("listen_port", "21553")
         tab.click("#show_route_test")
         check_answer_sample(tab, lang, hasattr(editor, "pid"))
+        check_scoped_aaaa(tab, lang)
         tab.fill("test_name", "nas.home.arpa")
         tab.fill("test_qtype", "AAAA")
         tab.click("#explain")

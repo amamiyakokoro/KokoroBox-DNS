@@ -240,6 +240,10 @@ impl Language {
                 "每條路徑的 cache_entries 不得超過 1000000",
                 "每条路径的 cache_entries 不得超过 1000000",
             ),
+            "invalid AAAA suffix" => ("AAAA 後綴須為至少兩段的有效網域","AAAA 后缀须为至少两段的有效域名"),
+            "choose global or scoped AAAA suppression" => ("請關閉全域 AAAA 開關或清空指定網域","请关闭全局 AAAA 开关或清空指定域名"),
+            "AAAA exception outside suppression scope" => ("AAAA 例外須位於停用範圍內","AAAA 例外须位于停用范围内"),
+            "AAAA exception masks a suppression suffix" => ("AAAA 例外不可涵蓋整個指定後綴","AAAA 例外不可覆盖整个指定后缀"),
             "cache_bypass_domains requires valid domain suffixes" => (
                 "略過快取清單須使用有效網域後綴",
                 "跳过缓存列表须使用有效域名后缀",

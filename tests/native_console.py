@@ -1115,6 +1115,55 @@ class Native(unittest.TestCase):
             self.assertEqual(f.revision,0)
             self.assertFalse(list(f.workspace.glob("draft-*")))
 
+    def test_scoped_aaaa_both_editors_and_cli(self):
+        f = self.f
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        original = f.source.read_bytes(), f.config.read_bytes()
+        def draft(revision=0, **changes):
+            return dict(revision=revision,settings=dict(resolution=changes))
+        with f.running():
+            for invalid in [
+                dict(aaaa_exceptions=["example.test"]), dict(suppress_aaaa_domains="example.test"),
+                dict(suppress_aaaa_domains=["v4.test"],aaaa_exceptions=["notv4.test"]),
+                dict(suppress_upstream_aaaa=True,suppress_aaaa_domains=["v4.test"]),
+                dict(aaaa_exceptions=["*.bad.test"],suppress_upstream_aaaa=True),
+                dict(suppress_aaaa_domains=[False]), dict(aaaa_exceptions=None),
+            ]:
+                body = draft(**invalid)
+                self.assertEqual(f.request("/api/save",body)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/save",body)
+            self.assertEqual((f.revision,reference.revision),(0,0))
+            changes = draft(suppress_aaaa_domains=["v4.test"],aaaa_exceptions=["dual.v4.test"])
+            preview = f.api("preview",changes)
+            self.assertEqual(preview,reference.request("/api/preview",changes))
+            self.assertEqual({c["field"] for c in preview["diff"]["changes"]},
+                             {"resolution.suppress_aaaa_domains","resolution.aaaa_exceptions"})
+            cases = ("v4.test AAAA empty - via=none cache=none ddns=none ttl=none\n"
+                     "x.dual.v4.test AAAA remote - via=socks5 transport=dot\n"
+                     "v4.test A remote - via=socks5\nnotv4.test AAAA remote")
+            batch = f.api("route-check",dict(changes,cases=cases))
+            self.assertEqual(batch,reference.request("/api/route-check",dict(changes,cases=cases)))
+            self.assertEqual(batch["passed"],4)
+            self.assertEqual(f.api("route-check-active",dict(cases=cases))["passed"],3)
+            for body in [changes,draft(1,cache_entries=16),
+                         draft(2,suppress_upstream_aaaa=True,suppress_aaaa_domains=[]),
+                         draft(3,suppress_upstream_aaaa=None,aaaa_exceptions=[],cache_entries=None)]:
+                a,b = f.api("save",body), reference.request("/api/save",body)
+                folder = f.workspace/a["folder"]
+                self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                if body["revision"]==0:
+                    output = subprocess.check_output([f.cli,"route-check",folder/"policy.json"],input=cases.encode())
+                    self.assertEqual(json.loads(output),batch)
+                q = dict(name="dual.v4.test",qtype="AAAA")
+                plan = f.api("explain",dict(draft(f.revision),**q))
+                self.assertEqual(plan,reference.request("/api/explain",dict(draft(f.revision),**q)))
+                self.assertEqual(plan.get("aaaa_exception",False),body["revision"]<3)
+                self.assertNotIn("aaaa_exception",f.api("explain-active",q))
+            self.assertFalse(f.api("status")["pending"])
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_aaaa_policy_preview_and_restore(self):
         f = self.f
         with f.running():

@@ -494,6 +494,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
     let mut name = query;
     let mut ptr = false;
     let mut exception = false;
+    let mut aaaa_exception = false;
     'step: for step in p.tags.get("dispatch")?.as_array()? {
         if let Some(conditions) = step.get("matches") {
             for condition in conditions.as_array()? {
@@ -511,6 +512,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                     let hit = matches_name(p, name, positive.strip_prefix("qname ")?)?;
                     // The type and deny predicates have already matched.
                     exception |= hit && cond.starts_with("!qname $allow");
+                    aaaa_exception |= hit && cond == "!qname $aaaa_exceptions";
                     hit
                 };
                 let matched = hit != cond.starts_with('!');
@@ -535,7 +537,14 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             "accept" if ptr => ("static_ptr", "ptr"),
             "reject 0" if kind == 28 => {
                 report["rcode"] = json!(0);
-                ("empty", "suppress_upstream_aaaa")
+                (
+                    "empty",
+                    if p.tags.contains_key("aaaa_suppressed") {
+                        "suppress_aaaa_domains"
+                    } else {
+                        "suppress_upstream_aaaa"
+                    },
+                )
             }
             "reject 3" => {
                 report["rcode"] = json!(3);
@@ -590,6 +599,9 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
         });
         if matches!(reason, "ordered" | "qtype" | "suffix" | "default") {
             ordered_trace(p, name, kind, &mut report)?;
+        }
+        if aaaa_exception {
+            report["aaaa_exception"] = json!(true);
         }
         report["reason"] = json!(reason);
         return Some(report);

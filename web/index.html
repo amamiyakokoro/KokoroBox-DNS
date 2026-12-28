@@ -640,8 +640,20 @@
       <button class="tab-step" aria-label="下一個分頁" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="ip_policy" aria-labelledby="show_ip_policy">
-    <label class="switch">停止向上游查詢 AAAA<input id="suppress_upstream_aaaa" autocomplete="off" type="checkbox" role="switch"></label>
-    <p>保留本地紀錄與封鎖結果。其餘 AAAA 回空答案，不讀取分流快取，不影響系統 IPv6。</p>
+    <label class="switch">停止向上游查詢 AAAA<input id="suppress_upstream_aaaa" autocomplete="off" type="checkbox" role="switch" aria-describedby="aaaa_hint"></label>
+    <p id="aaaa_hint">開啟時適用全部網域，關閉時只套用指定清單。保留本地紀錄和封鎖結果，命中時回空答案，不讀分流快取。</p>
+      <div class="fields">
+        <div>
+          <label for="suppress_aaaa_domains">停止 AAAA 的網域</label>
+          <p id="aaaa_scope_hint">關閉全域開關後可用。每行一個後綴，包含子網域。留白維持雙棧。</p>
+          <textarea id="suppress_aaaa_domains" aria-describedby="aaaa_scope_hint" rows="3" autocomplete="off" spellcheck="false" placeholder="v4.example"></textarea>
+        </div>
+        <div>
+          <label for="aaaa_exceptions">AAAA 例外網域</label>
+          <p id="aaaa_exception_hint">每行一個後綴。在停用範圍內恢復正常分流。轉址時比對目標網域。</p>
+          <textarea id="aaaa_exceptions" aria-describedby="aaaa_exception_hint" rows="3" autocomplete="off" spellcheck="false" placeholder="dual.v4.example"></textarea>
+        </div>
+      </div>
       <div class="fields">
         <div>
           <label for="gray_domains">灰名單網域</label>

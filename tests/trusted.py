@@ -522,6 +522,51 @@ def aaaa_policy_check(core, trusted, root, contexts):
     print("PASS upstream AAAA suppression, privacy and filter priority, cached A via direct/SOCKS5")
 
 
+def scoped_aaaa_check(core, trusted, root, contexts):
+    """Observe both resolvers. Empty replies alone cannot prove suppression."""
+    for global_stop in (False, True):
+        with tempfile.TemporaryDirectory(dir=root) as tmp, \
+                Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+                Upstream(contexts[1], "dot", "198.51.100.29") as remote, \
+                Relay(remote.addr) as relay:
+            opts = dict(cache_entries=32, suppress_upstream_aaaa=global_stop,
+                        suppress_aaaa_domains=[] if global_stop else ["V4.Test","v4.test"],
+                        aaaa_exceptions=["DuAL.v4.test"])
+            records = dict(hosts=["host.v4.test 2001:db8::9"],
+                           redirects=["in.dual.v4.test stop.v4.test","out.v4.test api.dual.v4.test"])
+            filtering = dict(enabled=True,rules=["||deny.dual.v4.test^$dnstype=AAAA",
+                                                   "||held.v4.test^","@@||ok.held.v4.test^"])
+            with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",
+                       opts,records=records,filtering=filtering,
+                       ordered=["remote domain:v4.test"]) as port:
+                for tcp in (False,True):
+                    for name in ("v4.test","deep.host.v4.test","notdual.v4.test","ok.held.v4.test"):
+                        assert not answers(port,tcp,name,28)
+                    assert not any(row[0]==28 for row in answers(port,tcp,"in.dual.v4.test",28))
+                    assert not answers(port,tcp,"deny.dual.v4.test",28,3)
+                    assert not answers(port,tcp,"unknown.home.arpa",28,5)
+                    assert answers(port,tcp,"host.v4.test",28)[0][2] == ip_address("2001:db8::9").packed
+                assert not local.peers and not remote.peers and not relay.targets
+                for name in ("dual.v4.test","api.dual.v4.test"):
+                    remote.records[name,28] = (0,30,["2001:db8::12"])
+                local.records["notv4.test",28] = (0,30,["2001:db8::11"])
+                for tcp in (False,True):
+                    assert answers(port,tcp,"v4.test")[0][2] == ip_address(remote.ip).packed
+                    assert answers(port,tcp,"dual.v4.test",28)[0][2] == ip_address("2001:db8::12").packed
+                    alias = answers(port,tcp,"out.v4.test",28)
+                    assert [r[0] for r in alias] == [5,28] and alias[-1][2] == ip_address("2001:db8::12").packed
+                    rows = answers(port,tcp,"notv4.test",28)
+                    if global_stop:
+                        assert not rows
+                    else:
+                        assert rows[0][2] == ip_address("2001:db8::11").packed
+                    assert answers(port,tcp,"notv4.test")[0][2] == ip_address(local.ip).packed
+                assert remote.questions == [("v4.test",1),("dual.v4.test",28),("api.dual.v4.test",28)], remote.questions
+                assert local.questions == ([] if global_stop else [("notv4.test",28)]) + [("notv4.test",1)], local.questions
+            check_connections(local,remote,relay,True)
+    print("PASS scoped/global AAAA, suffix exceptions, redirects, filter order, cache, direct and SOCKS5 UDP/TCP",flush=True)
+
+
 def wildcard_hosts_check(core, trusted, root, contexts):
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
@@ -1068,6 +1113,7 @@ def run(core, openssl, root, expiry):
     cname_check(core, trusted, root, (local, remote))
     typed_filter_check(core, trusted, root, (local, remote))
     aaaa_policy_check(core, trusted, root, (local, remote))
+    scoped_aaaa_check(core, trusted, root, (local, remote))
     wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))
     ordered_pair_check(core, trusted, root, (local, remote))

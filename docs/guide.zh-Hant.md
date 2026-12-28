@@ -770,7 +770,36 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 
 localhost、私有區、過濾、轉址及 Hosts 仍優先處理。其餘 IN AAAA 在優先規則、分流快取及任何上游之前停止，回 NOERROR 且不產生 AAAA 答案。轉址仍可能帶有別名。`explain` 的預測路徑為 `empty`，原因為 `suppress_upstream_aaaa`。例如用 `example.test AAAA empty -` 驗收。未開啟或明確設為 false 都保留舊設定輸出。
 
-這個選項不調整系統 IPv6、上游撥號位址、IPv6 PTR 或 HTTPS／SVCB 內的提示，也不清除 AGH 及用戶端既有快取。仍需要外部 IPv6 答案的網路請保持關閉。
+這個選項不調整系統 IPv6、上游撥號位址、IPv6 PTR 或 HTTPS／SVCB 內的提示，也不清除 AGH 及用戶端既有快取。即使停止 AAAA，其他查詢仍可能傳回 IPv6 資訊。
+
+#### 按網域控制 AAAA
+
+**0.4.0 之後的開發版**。例如只有某個服務的 IPv6 連線不穩，想讓該服務使用 IPv4，但保留其部分子網域的雙棧解析。到「解析策略」關閉「停止向上游查詢 AAAA」全域開關，在「停止 AAAA 的網域」填入 `v4.test`，在「AAAA 例外網域」填入 `dual.v4.test`。以下是對應的策略片段。
+
+```json
+{
+  "resolution": {
+    "suppress_aaaa_domains": ["v4.test"],
+    "aaaa_exceptions": ["dual.v4.test"]
+  }
+}
+```
+
+- **只停用指定範圍**　全域開關關閉或省略時，`v4.test` 和 `shop.v4.test` 的 AAAA 回空答案，`notv4.test` 不受影響。`dual.v4.test` 及其子網域沿用正常分流。兩份清單都留白則維持雙棧。
+- **全域停用，保留少數例外**　開啟 `suppress_upstream_aaaa`，清空 `suppress_aaaa_domains`，只填 `aaaa_exceptions`。例外只略過 AAAA 限制，不會繞過私有區、過濾、固定解析或後續 IP 檢查，也不保證能取得 IPv6 位址。
+- **輸入限制**　每行一個至少兩段的 ASCII 網域，含子網域，忽略大小寫，編譯時去重。不接受尾點、萬用字元或 IP。指定模式下，例外必須位於停用範圍內，不可覆蓋整條停用後綴。若同時開啟全域並填入停用清單，預覽與儲存都會拒絕。
+- **處理順序**　轉址時比對改寫後的目標。命中停用條件時在分流和快取之前結束，不會觸發群組空位址備援。A 及其他類型照原策略處理。若已有 `$dnstype=AAAA` 封鎖，須另外檢查過濾例外。儲存草稿不會套用至運行中的服務。
+
+套用上述片段至 [範例策略](../examples/policy.json) 的副本後，可在 Web「分流試算」或 `kokorobox-dns route-check POLICY.json` 的標準輸入檢查以下案例。
+
+```text
+shop.v4.test AAAA empty - via=none cache=none
+shop.v4.test A remote - via=socks5
+dual.v4.test AAAA remote - via=socks5
+notv4.test AAAA remote - via=socks5
+```
+
+`explain` 以 `reason=suppress_aaaa_domains` 區分清單停用，原全域停用仍顯示 `suppress_upstream_aaaa`。確實命中例外並繼續時加上 `aaaa_exception=true`。離線試算不發出查詢，無法確認前置 AGH 或客戶端是否已經快取答案。
 
 ### 回應 IP、灰名單與快取
 

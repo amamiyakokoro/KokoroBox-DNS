@@ -233,7 +233,8 @@ def typed_filter_checks(root, core, agh, openssl):
             Upstream(sctx, "doh", "192.0.2.18") as spare, \
             Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
             start(root, core, trusted, local, remote, relay, True, "resolver.test",
-                  dict(cache_entries=32, cache_log=True), filtering=filtering,
+                  dict(cache_entries=32, cache_log=True, suppress_aaaa_domains=["addr.test"],
+                       aaaa_exceptions=["dual.addr.test"]), filtering=filtering,
                   groups=[address_group(local,spare)], ordered=["group:addr domain:addr.test"]) as backend, \
             frontend(root, agh, backend, cache=True) as port:
         remote.records[allowed, 28] = (0, 30, ["2001:db8::7"])
@@ -254,6 +255,18 @@ def typed_filter_checks(root, core, agh, openssl):
         session = root / "policy.web" / "session.json"
         metrics = json.loads(subprocess.check_output([CLI, "metrics", session]))
         assert metrics["blocked"] == 3 and metrics["failed"] == 0, metrics
+        # A suppressed AAAA must stop before even a group that retries missing addresses.
+        counts = len(local.questions), len(spare.questions), len(remote.questions)
+        for tcp in (False,True):
+            assert not answers(port,tcp,"onlyv4.addr.test",28)
+        assert counts == (len(local.questions),len(spare.questions),len(remote.questions))
+        assert answers(port,False,"onlyv4.addr.test",1)[0][2] == ip_address(local.ip).packed
+        key = ("dual.addr.test",28)
+        spare.records[key] = (0,30,["2001:db8::18"])
+        for tcp in (False,True):
+            assert answers(port,tcp,*key)[0][2] == ip_address("2001:db8::18").packed
+        assert all(s.questions.count(key)==1 for s in (local,spare))
+        print("PASS AGH + MosDNS scoped AAAA stops before group retry, exception reaches backup, A preserved",flush=True)
         key = ("dual.addr.test",1)
         local.records[key] = (0,30,[])
         assert answers(port,False,*key)[0][2] == ip_address(spare.ip).packed

@@ -176,11 +176,14 @@ fn normalized(policy: &Value, network: bool) -> Value {
             }
         }
     }
-    if v["resolution"]["cache_bypass_domains"] == json!([]) {
-        v["resolution"]
-            .as_object_mut()
-            .unwrap()
-            .remove("cache_bypass_domains");
+    for field in [
+        "cache_bypass_domains",
+        "suppress_aaaa_domains",
+        "aaaa_exceptions",
+    ] {
+        if v["resolution"][field] == json!([]) {
+            v["resolution"].as_object_mut().unwrap().remove(field);
+        }
     }
     if v["resolution"]["response_ttl_max"].is_null() {
         v["resolution"]
@@ -260,6 +263,8 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 ],
                 "resolution" => &[
                     "suppress_upstream_aaaa",
+                    "suppress_aaaa_domains",
+                    "aaaa_exceptions",
                     "cache_entries",
                     "cache_bypass_domains",
                     "cache_log",
@@ -286,7 +291,13 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 ],
             };
             for &sub in fields {
-                if matches!(sub, "cache_bypass_domains" | "cname_domains") {
+                if matches!(
+                    sub,
+                    "cache_bypass_domains"
+                        | "cname_domains"
+                        | "suppress_aaaa_domains"
+                        | "aaaa_exceptions"
+                ) {
                     let empty = json!([]);
                     compare(
                         format!("{k}.{sub}"),

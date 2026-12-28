@@ -135,7 +135,7 @@ function updateCount() {
 const recordFlags = ["ptr_from_hosts", "disable_hosts"];
 const lists = {
   records: ["hosts", "wildcard_hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
-  resolution: ["ddns_domains", "cache_bypass_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
+  resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "cache_bypass_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const numbers = ["cache_entries", "response_ttl_max", "ddns_ttl", "fallback_threshold_ms"];
 const resolutionFlags = {suppress_upstream_aaaa:false, fallback_always_standby:true, fallback_require_all:false, cache_log:false, upstream_log:false};
@@ -1928,7 +1928,7 @@ function describeRoute(result) {
   const routes = {empty:"空答案", gray:"灰名單", local:"本地上游", remote:"境外上游", fallback:"計時回退",
     blocked:"已封鎖", loopback:"本機回環", static:"固定解析", static_ptr:"反向解析",
     refused:"REFUSED", nxdomain:"NXDOMAIN"};
-  const reasons = {suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
+  const reasons = {suppress_aaaa_domains:"命中 AAAA 停用清單", suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
     hosts:"Hosts", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
@@ -1947,6 +1947,7 @@ function describeRoute(result) {
   }
   if (result.redirected) lines.push(t("已套用重新導向"));
   if (result.filter_exception) lines.push(t("已套用過濾例外"));
+  if (result.aaaa_exception) lines.push(t("命中 AAAA 例外，沿用正常分流"));
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
   if (result.route === "blocked" && result.rcode === 0) lines.push(t("NODATA · 空回答"));
   const lookup = result.lookup;
@@ -2155,7 +2156,8 @@ const labels = {
   enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
   ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
-  suppress_upstream_aaaa:"停止向上游查詢 AAAA", deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
+  suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
+  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };
 let reviewed;
 function resetReview() {

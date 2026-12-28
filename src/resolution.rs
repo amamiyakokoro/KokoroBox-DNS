@@ -5,11 +5,14 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Resolution {
-    pub suppress_upstream_aaaa: bool,
+    suppress_upstream_aaaa: bool,
+    suppress_aaaa_domains: Vec<String>,
+    aaaa_exceptions: Vec<String>,
     cache_entries: u32,
     cache_log: bool,
     pub upstream_log: bool,
@@ -43,6 +46,62 @@ pub(crate) fn bypass_matcher(ddns: bool, listed: bool) -> Option<&'static str> {
 }
 
 impl Resolution {
+    // Local data and both query-filter passes have already run. An exception
+    // skips just this stop, leaving the normal dispatch order intact.
+    pub fn append_aaaa(
+        &self,
+        plugins: &mut Vec<Value>,
+        rules: &mut Vec<Value>,
+    ) -> Result<(), String> {
+        fn domains(field: &str, lines: &[String]) -> Result<BTreeSet<String>, String> {
+            lines
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    if !valid_name(name) || !name.contains('.') {
+                        return Err(format!("resolution.{field}[{i}]: invalid AAAA suffix"));
+                    }
+                    Ok(name.to_ascii_lowercase())
+                })
+                .collect()
+        }
+        fn covered(set: &BTreeSet<String>, name: &str) -> bool {
+            set.contains(name)
+                || name
+                    .match_indices('.')
+                    .any(|(i, _)| set.contains(&name[i + 1..]))
+        }
+        let scope = domains("suppress_aaaa_domains", &self.suppress_aaaa_domains)?;
+        let exceptions = domains("aaaa_exceptions", &self.aaaa_exceptions)?;
+        if self.suppress_upstream_aaaa && !scope.is_empty() {
+            return Err("choose global or scoped AAAA suppression".into());
+        }
+        if !self.suppress_upstream_aaaa {
+            if exceptions.iter().any(|name| !covered(&scope, name)) {
+                return Err("AAAA exception outside suppression scope".into());
+            }
+            if scope.iter().any(|name| covered(&exceptions, name)) {
+                return Err("AAAA exception masks a suppression suffix".into());
+            }
+            if scope.is_empty() {
+                return Ok(());
+            }
+        }
+        let mut matches = vec!["qtype 28"];
+        for (tag, names, condition) in [
+            ("aaaa_suppressed", scope, "qname $aaaa_suppressed"),
+            ("aaaa_exceptions", exceptions, "!qname $aaaa_exceptions"),
+        ] {
+            if !names.is_empty() {
+                let exps: Vec<_> = names.iter().map(|s| format!("domain:{s}")).collect();
+                plugins.push(json!({"tag":tag,"type":"domain_set","args":{"exps":exps}}));
+                matches.push(condition);
+            }
+        }
+        rules.push(json!({"matches":matches,"exec":"reject 0"}));
+        Ok(())
+    }
+
     pub fn has_deny_ips(&self) -> bool {
         !self.deny_ips.is_empty()
     }
