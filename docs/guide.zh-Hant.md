@@ -612,7 +612,7 @@ CASES
 | 預期 | 編譯後的意義 |
 |---|---|
 | `cache=eligible` | 所選路徑有快取，此名稱符合使用資格。是否命中仍未知。 |
-| `cache=bypass` | 有快取，但該名稱因 DDNS 規則略過快取。 |
+| `cache=bypass` | 有快取，但該名稱命中 DDNS 或後端快取略過清單。 |
 | `cache=off` | 轉送路徑未啟用快取。容量省略或明列 0 都會停用，DDNS 上限仍可生效。 |
 | `ddns=20s` | 命中 DDNS 規則，指定的 TTL 上限須恰為 20 秒。使用 1 至 3600 的十進位整數加小寫 s，不加前導零。 |
 | `ddns=unmatched` | 已啟用 DDNS，該名稱未匹配後綴。 |
@@ -641,7 +641,7 @@ CASES
 ```
 
 - `response_ttl_max` 接受 1 至 86400 的整數秒。這是一日以內的管理限制。MosDNS v5.3.4 的 `ttl 0-0` 不會強制清零，因此本專案拒絕 0。上游原有的零值與較短 TTL 都會保留。
-- 本地與境外上游、灰名單、計時回退及具名群組的回覆在快取查找和拒絕 IP 檢查後套用上限。快取命中也適用。未改變核心內部保存時間、負面快取規則或 DDNS 略過快取的行為。若要加快動態名稱的回源，仍須設定 DDNS。
+- 本地與境外上游、灰名單、計時回退及具名群組的回覆在快取查找和拒絕 IP 檢查後套用上限。快取命中也適用。未改變核心內部保存時間、負面快取規則或 DDNS 略過快取的行為。需要經常回源時可指定 DDNS，或單獨略過後端快取。
 - 依鎖定核心的 `pkg/dnsutils` 和 `plugin/executable/ttl`，限制轉送回覆中各區段的記錄 TTL，跳過 OPT，未改寫 SOA 內的 MINIMUM。固定解析、PTR、封鎖及轉送步驟以外新增的記錄不適用。AGH 和客戶端另有快取策略。
 - 上例在 `examples/policy.json` 的預設分流下，可用 `x.dyn.example A remote cache=bypass ddns=20s ttl=10s` 和 `other.test AAAA remote cache=eligible ddns=unmatched ttl=10s` 試算。啟用一般上限後，`lookup.response_ttl_max` 是設定值，`lookup.effective_ttl_max` 是這次選中路徑的較低上限。實際 TTL 可能更短。
 - [Linux 隔離測試](../tests/trusted.py) 以本地 DoT 和經 SOCKS5 的 DoH 產生合成回答。30 秒的 A 記錄限制為 2 秒，等候 2.3 秒再用 TCP 重查，核心仍命中且未重查上游。DDNS 則重新查詢並取得新位址。測試也涵蓋灰名單、AAAA、固定解析及原始 0、1、2 秒的邊界。
@@ -658,6 +658,32 @@ CASES
 | 原始 TTL 為 0，立即重查 | 回源更新 | 回源更新 |
 
 所以調低回覆上限不能保證上游變動在同樣秒數內可見。AGH 設定不同或另有客戶端快取時，需要單獨驗證。
+
+### 按網域略過後端快取
+
+**0.4.0 之後的開發版**。在 Web「解析策略 → 快取與 DDNS → 略過 MosDNS 快取的網域」每行填一個後綴，或在策略的 `resolution` 中設定。可先試算、檢視差異再儲存草稿，不會即時套用或清空運行中的快取。
+
+```json
+{
+  "resolution": {
+    "cache_entries": 128,
+    "cache_bypass_domains": ["fresh.example"]
+  }
+}
+```
+
+- 省略或空陣列維持既有行為。接受至少兩段的 ASCII 網域後綴，忽略大小寫，包含自身與各層子網域。不加星號、前導點或尾點。快取筆數為 0 時保留清單但不啟用，試算顯示 `cache=off`。
+- 先處理本地紀錄、私有區、過濾及分流，依轉址後的名稱判斷。命中時不讀寫該路徑的 MosDNS 快取，包含負面回答。上游順序、代理和故障處理不變。清單本身不改 TTL，同時命中 DDNS 仍限制 TTL，若另設一般上限則取較小者。
+- 若只需調整用戶端可保留多久，可單用 `response_ttl_max`。若某些名稱還需要後端每次回源，可搭配此清單。AGH 或客戶端仍可命中自己的快取。這兩種設定都不能清除前端已有資料。
+- 啟用清單和快取後，`explain` 的 `lookup.cache_bypass_match` 顯示後綴是否命中，`cache_eligible` 則同時考慮 DDNS。以 `examples/policy.json` 合併上例後，可用下列批次試算確認邊界。試算不會送出 DNS 查詢。
+
+```text
+fresh.example A remote cache=bypass ddns=off ttl=off
+x.fresh.example AAAA remote cache=bypass ddns=off ttl=off
+notfresh.example A remote cache=eligible ddns=off ttl=off
+```
+
+[雙核心隔離驗證](../tests/agh.py) 直接向後端重查命中的名稱，原始 30 秒 TTL 未改寫，第二次即取得新位址。AAAA 的 NXDOMAIN 亦能立即更新。經 AGH 查詢另一個 2 秒 TTL 的名稱時，立即重查命中前端，約 2.3 秒後才回源更新。摘要記錄 10 次略過、1 次命中、1 次未命中及 1 次未標記的就緒查詢，其中重疊 DDNS 規則未重複計數。
 
 ### 本地紀錄與私有網域
 
@@ -866,7 +892,7 @@ tail -c 524288 /path/to/private.log | kokorobox-dns upstream-stats
 |---|---|
 | hit | 快取外掛已產生回應，含負面快取 |
 | miss | 快取分支需要繼續查詢，結果未必會被儲存 |
-| bypass | DDNS 直接略過快取 |
+| bypass | DDNS 或網域清單略過後端快取，同時命中只計一次 |
 | unknown | 不經快取、未啟用、舊日誌、遺失或重複標記 |
 
 以查詢 ID 和類型配對 `kbox_cache_*` 與外層 `kbox_query`。拒絕 IP 時外層可能改寫 RCODE。命中率只用 hit 除以 hit 加 miss，兩者都是零時沒有可用樣本。此計數不涵蓋 AGH、客戶端或上游的快取。離線試算只提示將記錄判定或略過快取。

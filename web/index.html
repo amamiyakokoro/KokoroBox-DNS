@@ -646,6 +646,9 @@
           <label for="ddns_domains">動態 DNS 網域</label>
           <p>每行一個後綴，略過快取。指定網域時須一併設定 TTL 上限。</p>
           <textarea autocomplete="off" id="ddns_domains" rows="3" spellcheck="false" placeholder="dynamic.example"></textarea>
+          <label for="cache_bypass_domains">略過 MosDNS 快取的網域</label>
+          <p id="bypass_hint">每行一個後綴，含子網域。只略過後端快取，不改寫 TTL。AGH 仍可快取。</p>
+          <textarea autocomplete="off" id="cache_bypass_domains" aria-describedby="bypass_hint" rows="3" spellcheck="false" placeholder="fresh.example"></textarea>
         </div>
         <div>
           <label for="ddns_ttl">動態 DNS 的 TTL 上限（秒）</label>

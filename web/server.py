@@ -27,7 +27,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain"},
     "records": {"hosts": [], "wildcard_hosts": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
-    "resolution": {"suppress_upstream_aaaa": False, "cache_entries": 0, "cache_log": None, "upstream_log": None, "response_ttl_max": None, "ddns_ttl": None, "ddns_domains": [],
+    "resolution": {"suppress_upstream_aaaa": False, "cache_entries": 0, "cache_bypass_domains": [], "cache_log": None, "upstream_log": None, "response_ttl_max": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
                    "fallback_require_all": None},
@@ -149,6 +149,8 @@ def projection(policy, network=False):
     for key in ("response_ttl_max", "fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
         if view["resolution"][key] is None:
             del view["resolution"][key]
+    if not view["resolution"]["cache_bypass_domains"]:
+        del view["resolution"]["cache_bypass_domains"]
     if not view["resolution"]["suppress_upstream_aaaa"]:
         del view["resolution"]["suppress_upstream_aaaa"]
     # Keep pre-existing fingerprints stable when automatic PTR is disabled.
@@ -194,7 +196,8 @@ def policy_diff(base, draft, network=False):
                 compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
         elif field in DEFAULTS:
             for key in DEFAULTS[field]:
-                compare(f"{field}.{key}", before[field].get(key), after[field].get(key))
+                missing = [] if key == "cache_bypass_domains" else None
+                compare(f"{field}.{key}", before[field].get(key, missing), after[field].get(key, missing))
         else:
             missing = [] if field in ("ordered_rules", "upstream_groups") else None
             compare(field, before.get(field, missing), after.get(field, missing))

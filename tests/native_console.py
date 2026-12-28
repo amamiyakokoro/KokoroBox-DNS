@@ -1092,6 +1092,42 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_cache_bypass_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        with f.running():
+            q = dict(name="x.fresh.test", qtype="A")
+            for bad in (["*.test"], ["x.test", "bad"], "x.test", [False], None):
+                invalid = dict(revision=0, settings=dict(resolution=dict(cache_bypass_domains=bad)))
+                for action in ("/api/preview", "/api/save"):
+                    self.assertEqual(f.request(action, invalid)[0], 400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action, invalid)
+            for revision, entries in enumerate((["fresh.test"], [])):
+                settings = dict(resolution=dict(cache_bypass_domains=entries))
+                if not revision:
+                    settings["resolution"]["cache_entries"] = 64
+                body = dict(revision=revision, settings=settings)
+                plan = f.api("explain", dict(body, **q))
+                self.assertEqual(plan, reference.request("/api/explain", dict(body, **q)))
+                self.assertEqual(plan["lookup"]["cache_eligible"], not entries)
+                self.assertFalse(plan["lookup"]["ddns_enabled"])
+                preview = f.api("preview", body)
+                self.assertEqual(preview, reference.request("/api/preview", body))
+                self.assertIn(dict(field="resolution.cache_bypass_domains", added=1-revision,
+                                   removed=revision), preview["diff"]["changes"])
+                self.assertNotIn("fresh.test", json.dumps(preview["diff"]))
+                saved = f.api("save", body)
+                legacy = reference.request("/api/save", body)
+                left = f.workspace/saved["folder"]
+                right = reference.workspace/legacy["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(), (right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"), reference.request("/api/state", {}))
+                self.assertEqual(f.policy["resolution"]["cache_entries"], 64)
+                self.assertNotIn("cache_bypass_match", f.api("explain-active", q)["lookup"])
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_response_ttl_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

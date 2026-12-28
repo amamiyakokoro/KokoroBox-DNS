@@ -19,6 +19,7 @@ pub struct Resolution {
     pub response_ttl_max: Option<u32>,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
+    cache_bypass_domains: Vec<String>,
     deny_ips: Vec<String>,
     pub gray_domains: Vec<String>,
     local_ips: Vec<String>,
@@ -28,6 +29,16 @@ pub struct Resolution {
 fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
     if !ips.is_empty() {
         plugins.push(json!({"tag":name,"type":"ip_set","args":{"ips":ips}}));
+    }
+}
+
+// One OR matcher prevents duplicate bypass events when both sets match.
+pub(crate) fn bypass_matcher(ddns: bool, listed: bool) -> Option<&'static str> {
+    match (ddns, listed) {
+        (true, true) => Some("qname $dynamic_names $uncached_names"),
+        (true, false) => Some("qname $dynamic_names"),
+        (false, true) => Some("qname $uncached_names"),
+        (false, false) => None,
     }
 }
 
@@ -72,6 +83,17 @@ impl Resolution {
                 .any(|s| !valid_name(s) || !s.contains('.'))
         {
             return Err("DDNS requires valid domain suffixes and ddns_ttl in 1..3600".into());
+        }
+        if self
+            .cache_bypass_domains
+            .iter()
+            .any(|s| !valid_name(s) || !s.contains('.'))
+        {
+            return Err("cache_bypass_domains requires valid domain suffixes".into());
+        }
+        if self.cache_entries > 0 && !self.cache_bypass_domains.is_empty() {
+            plugins.push(json!({"tag":"uncached_names","type":"domain_set",
+                "args":{"exps":suffixes(&self.cache_bypass_domains)}}));
         }
         if !self.ddns_domains.is_empty() {
             plugins.push(json!({"tag":"dynamic_names","type":"domain_set","args":{"exps":suffixes(&self.ddns_domains)}}));
@@ -145,18 +167,22 @@ impl Resolution {
             plugins.push(json!({"tag":cache,"type":"cache",
                 "args":{"size":self.cache_entries,"lazy_cache_ttl":0}}));
             let mut call = json!({"exec":format!("${cache}")});
-            if self.ddns_ttl.is_some() {
-                call["matches"] = json!(["!qname $dynamic_names"]);
+            let bypass = bypass_matcher(
+                self.ddns_ttl.is_some(),
+                !self.cache_bypass_domains.is_empty(),
+            );
+            if let Some(expr) = bypass {
+                call["matches"] = json!([format!("!{expr}")]);
             }
             steps.push(call);
             // Observe the response before any forwarding. A miss only means
             // the continuation needs a lookup, not that a record will be stored.
             if self.cache_log {
                 steps.push(json!({"matches":["has_resp"],"exec":"query_summary kbox_cache_hit"}));
-                let mut miss = vec!["!has_resp"];
-                if self.ddns_ttl.is_some() {
-                    steps.push(json!({"matches":["qname $dynamic_names"],"exec":"query_summary kbox_cache_bypass"}));
-                    miss.push("!qname $dynamic_names");
+                let mut miss = vec!["!has_resp".to_owned()];
+                if let Some(expr) = bypass {
+                    steps.push(json!({"matches":[expr],"exec":"query_summary kbox_cache_bypass"}));
+                    miss.push(format!("!{expr}"));
                 }
                 steps.push(json!({"matches":miss,"exec":"query_summary kbox_cache_miss"}));
             }

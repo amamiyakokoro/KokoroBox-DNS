@@ -176,6 +176,12 @@ fn normalized(policy: &Value, network: bool) -> Value {
             }
         }
     }
+    if v["resolution"]["cache_bypass_domains"] == json!([]) {
+        v["resolution"]
+            .as_object_mut()
+            .unwrap()
+            .remove("cache_bypass_domains");
+    }
     if v["resolution"]["response_ttl_max"].is_null() {
         v["resolution"]
             .as_object_mut()
@@ -252,6 +258,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 "resolution" => &[
                     "suppress_upstream_aaaa",
                     "cache_entries",
+                    "cache_bypass_domains",
                     "cache_log",
                     "upstream_log",
                     "response_ttl_max",
@@ -276,7 +283,16 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 ],
             };
             for &sub in fields {
-                compare(format!("{k}.{sub}"), &a[k][sub], &b[k][sub]);
+                if sub == "cache_bypass_domains" {
+                    let empty = json!([]);
+                    compare(
+                        format!("{k}.{sub}"),
+                        a[k].get(sub).unwrap_or(&empty),
+                        b[k].get(sub).unwrap_or(&empty),
+                    );
+                } else {
+                    compare(format!("{k}.{sub}"), &a[k][sub], &b[k][sub]);
+                }
             }
         } else if matches!(k, "ordered_rules" | "upstream_groups") {
             let empty = json!([]);

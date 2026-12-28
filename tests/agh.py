@@ -211,6 +211,59 @@ def exercise(root, core, agh, openssl):
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 
 
+def bypass_checks(root, core, agh, openssl):
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    opts = dict(cache_entries=128, cache_log=True, cache_bypass_domains=["Fresh.Remote.Example"],
+                ddns_domains=["dyn.fresh.remote.example", "dyn.local.example"], ddns_ttl=1)
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test", opts) as backend:
+        def check(port, name, value, ttl, tcp=False):
+            addr = ip_address(value)
+            kind = 1 if addr.version == 4 else 28
+            row, = answers(port, tcp, name, kind)
+            assert row[0] == kind and row[2] == addr.packed and 0 < row[1] <= ttl, (name, row)
+            return row[1]
+
+        for name, server, ttl in [("fresh.remote.example", remote, 30),
+                                  ("dyn.fresh.remote.example", remote, 1),
+                                  ("dyn.local.example", local, 1)]:
+            assert check(backend, name, server.ip, ttl) == ttl
+            server.records[name, 1] = (0, 30, ["192.0.2.88"])
+            assert check(backend, name, "192.0.2.88", ttl, True) == ttl
+            assert server.questions.count((name, 1)) == 2
+        control = "notfresh.remote.example"
+        check(backend, control, remote.ip, 30)
+        remote.records[control, 1] = (0, 30, ["192.0.2.88"])
+        check(backend, control, remote.ip, 30, True)
+        assert remote.questions.count((control, 1)) == 1
+        name = "nx.fresh.remote.example"
+        remote.records[name, 28] = (3, 60, [])
+        assert not answers(backend, False, name, 28, 3)
+        remote.records[name, 28] = (0, 30, ["2001:db8::2"])
+        check(backend, name, "2001:db8::2", 30, True)
+        assert remote.questions.count((name, 28)) == 2
+        with frontend(root, agh, backend, cache=True) as front:
+            name = "front.fresh.remote.example"
+            remote.records[name, 1] = (0, 2, [remote.ip])
+            assert check(front, name, remote.ip, 2) == 2
+            remote.records[name, 1] = (0, 2, ["192.0.2.89"])
+            sent = udp_sent()
+            check(front, name, remote.ip, 2, True)
+            assert udp_sent() == sent and remote.questions.count((name, 1)) == 1
+            time.sleep(2.3)
+            check(front, name, "192.0.2.89", 2, True)
+            assert remote.questions.count((name, 1)) == 2
+        session = root / "policy.web" / "session.json"
+        counts = json.loads(subprocess.check_output([CLI, "metrics", session]))["cache"]
+        assert counts == dict(hit=1, miss=1, bypass=10, unknown=1), counts
+    check_connections(local, remote, relay, True)
+    print("PASS suffix bypass, DDNS overlap counted once, NXDOMAIN refresh, AGH still caches", flush=True)
+
+
 def response_cap_checks(root, core, agh, openssl, *, stacked):
     """Separate AGH expiry from MosDNS storage and encrypted upstream refresh."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -367,6 +420,8 @@ if __name__ == "__main__":
         exercise(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         rollback(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        bypass_checks(Path(tmp), args.core, args.agh, args.openssl)
     for stacked in (False, True):
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
             response_cap_checks(Path(tmp), args.core, args.agh, args.openssl, stacked=stacked)

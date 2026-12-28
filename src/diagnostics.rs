@@ -224,6 +224,10 @@ impl Language {
                 "每條路徑的 cache_entries 不得超過 1000000",
                 "每条路径的 cache_entries 不得超过 1000000",
             ),
+            "cache_bypass_domains requires valid domain suffixes" => (
+                "略過快取清單須使用有效網域後綴",
+                "跳过缓存列表须使用有效域名后缀",
+            ),
             "response_ttl_max must be in 1..86400 seconds" => (
                 "轉送回覆的 TTL 上限須為 1 至 86400 秒",
                 "转发响应的 TTL 上限须为 1 至 86400 秒",

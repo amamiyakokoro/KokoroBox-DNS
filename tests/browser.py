@@ -898,6 +898,23 @@ def check_languages(tab, editor, tmp):
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
         tab.fill("cache_entries", "32")
+        assert tab.js("""el('cache_bypass_domains').labels.length === 1 &&
+            el('cache_bypass_domains').getAttribute('aria-describedby') === 'bypass_hint'""")
+        assert "AGH" in tab.text("bypass_hint")
+        tab.fill("cache_bypass_domains", "Fresh.Test")
+        tab.fill("test_name", "x.fresh.test")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        bypass = {"en":"List matched, bypassing the MosDNS cache",
+                  "zh-Hans":"列表命中，跳过 MosDNS 缓存","zh-Hant":"清單命中，略過 MosDNS 快取"}[lang]
+        assert bypass in tab.text("test_result")
+        tab.fill("route_cases","x.fresh.test A remote cache=bypass ddns=off ttl=off")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary + " 1 / 1" in tab.text("batch_result")
+        tab.fill("cache_bypass_domains", "")
+        tab.js("el('cache_bypass_domains').dispatchEvent(new Event('input',{bubbles:true}))")
+        assert not tab.text("batch_result") and not tab.text("test_result")
         tab.fill("ddns_domains", "dynamic.example")
         tab.fill("ddns_ttl", "20")
         assert tab.js("""el('response_ttl_max').labels.length === 1 &&

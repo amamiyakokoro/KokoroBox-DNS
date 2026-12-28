@@ -150,11 +150,15 @@ fn upstream(p: &Plugins, route: &str, when: &str) -> Option<Value> {
 struct CachePlan {
     cache_enabled: bool,
     ddns_enabled: bool,
+    listed: bool,
     ttl: Option<u32>,
 }
 
 fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
     let ddns_enabled = p.tags.contains_key("dynamic_names");
+    let has_list = p.tags.contains_key("uncached_names");
+    let listed = has_list && matches_name(p, name, "$uncached_names")?;
+    let bypass = crate::resolution::bypass_matcher(ddns_enabled, has_list);
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
     let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
     let outer = if let Some(max) = p.response_ttl_max {
@@ -202,8 +206,8 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
         Some(args) => {
             if !(1..=1_000_000).contains(&args["size"].as_u64()?)
                 || first_step["exec"] != format!("${cache_tag}")
-                || (ddns_enabled && first_step["matches"] != json!(["!qname $dynamic_names"]))
-                || (!ddns_enabled && first_step.get("matches").is_some())
+                || first_step.get("matches")
+                    != bypass.map(|expr| json!([format!("!{expr}")])).as_ref()
             {
                 return None;
             }
@@ -215,7 +219,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
                 "gray" => "$local_tls".to_string(),
                 _ => format!("${route}_tls"),
             };
-            if first_step["exec"] != forward {
+            if has_list || first_step["exec"] != forward {
                 return None;
             }
             false
@@ -224,6 +228,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str) -> Option<CachePlan> {
     Some(CachePlan {
         cache_enabled,
         ddns_enabled,
+        listed,
         ttl,
     })
 }
@@ -232,10 +237,11 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let CachePlan {
         cache_enabled,
         ddns_enabled,
+        listed,
         ttl,
     } = cache_plan(p, route, name)?;
-    let dynamic = ttl.is_some();
-    let cache = !dynamic && cache_enabled;
+    let bypass = ttl.is_some() || listed;
+    let cache = !bypass && cache_enabled;
     let first = if cache { "cache_miss" } else { "lookup" };
     let steps = match route {
         "fallback" => vec![
@@ -286,6 +292,9 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let mut info = json!({"cache_enabled":cache_enabled,"cache_eligible":cache,
                 "ddns_enabled":ddns_enabled,"ddns_ttl":ttl,
                 "deny_ip_check":p.tags.contains_key("unsafe_ips"),"upstreams":steps});
+    if p.tags.contains_key("uncached_names") {
+        info["cache_bypass_match"] = json!(listed);
+    }
     if let Some(max) = p.response_ttl_max {
         info["response_ttl_max"] = json!(max);
         info["effective_ttl_max"] = json!(ttl.unwrap_or(max).min(max));
@@ -300,7 +309,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
                     .any(|s| s["exec"] == "query_summary kbox_cache_hit")
             })
     }) {
-        info["cache_log"] = json!(if dynamic { "bypass" } else { "lookup" });
+        info["cache_log"] = json!(if bypass { "bypass" } else { "lookup" });
     }
     if let Some(group) = route.strip_prefix("group_") {
         info["group"] = json!(group);

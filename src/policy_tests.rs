@@ -1564,6 +1564,50 @@ fn cache_is_per_route_and_ddns_bypasses_cache_before_ttl_cap() {
 }
 
 #[test]
+fn bypass_without_ddns_preserves_ttl_and_rejects_invalid_suffixes() {
+    let mut p = policy();
+    p["query_log"] = json!(true);
+    p["resolution"] = json!({"cache_entries":3, "cache_log":true});
+    let before = compile(p.clone()).unwrap();
+    p["resolution"]["cache_bypass_domains"] = json!([]);
+    assert_eq!(compile(p.clone()).unwrap(), before);
+    for bad in [
+        json!(null),
+        json!(true),
+        json!("x.test"),
+        json!(["*"]),
+        json!(["test"]),
+        json!([".test"]),
+        json!(["x.test."]),
+        json!(["ok.test", "*.invalid.test"]),
+    ] {
+        p["resolution"]["cache_bypass_domains"] = bad;
+        assert!(compile(p.clone()).is_err());
+    }
+    p["resolution"]["cache_bypass_domains"] = json!(["Fresh.Test"]);
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "uncached_names")["args"]["exps"],
+        json!(["domain:fresh.test"])
+    );
+    for tag in ["local_route", "remote_route"] {
+        let seq = &plugin(&cfg, tag)["args"];
+        assert_eq!(seq[0]["matches"], json!(["!qname $uncached_names"]));
+        assert!(!seq.to_string().contains("ttl "));
+    }
+    let model = serde_json::from_value(p).unwrap();
+    for (name, listed) in [("a.fresh.test", true), ("notfresh.test", false)] {
+        let r = crate::explain::predict(&model, name, "A").unwrap();
+        let plan = &r["lookup"];
+        assert_eq!(plan["cache_bypass_match"], listed);
+        assert_eq!(plan["cache_eligible"], !listed);
+        assert_eq!(plan["ddns_enabled"], false);
+        assert_eq!(plan["cache_log"], if listed { "bypass" } else { "lookup" });
+        assert!(!r.to_string().contains("fresh.test"));
+    }
+}
+
+#[test]
 fn response_ttl_bounds_and_forwarding_scope() {
     let mut p = policy();
     let baseline = compile(p.clone()).unwrap();

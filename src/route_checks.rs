@@ -50,7 +50,12 @@ fn cache_settings(lookup: &Value) -> Option<(&'static str, String, String)> {
         }
         _ => return None,
     };
-    let cache = match (enabled, eligible, ttl.is_null()) {
+    let listed = match lookup.get("cache_bypass_match") {
+        Some(v) if enabled => v.as_bool()?,
+        Some(_) => return None,
+        None => false,
+    };
+    let cache = match (enabled, eligible, ttl.is_null() && !listed) {
         (false, false, _) => "off",
         (true, true, true) => "eligible",
         (true, false, false) => "bypass",
@@ -345,6 +350,14 @@ mod tests {
             cache_settings(&valid),
             Some(("bypass", "20s".into(), "20s".into()))
         );
+        let mut listed = valid.clone();
+        listed["ddns_ttl"] = Value::Null;
+        listed["cache_bypass_match"] = json!(true);
+        assert_eq!(cache_settings(&listed).unwrap().0, "bypass");
+        for value in [json!(false), json!("true"), json!(null), json!(1)] {
+            listed["cache_bypass_match"] = value;
+            assert!(cache_settings(&listed).is_none());
+        }
         for key in [
             "cache_enabled",
             "cache_eligible",
@@ -436,6 +449,39 @@ mod tests {
             let policy = serde_json::from_value(input.clone()).unwrap();
             assert!(check(&policy, "dyn.example A remote ddns=off").is_err());
         }
+    }
+
+    #[test]
+    fn bypass_list_is_independent_of_ddns_and_routing() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        input["resolution"]["cache_bypass_domains"] =
+            json!(["Fresh.Test", "dyn.example", "gray.example", "home.arpa"]);
+        input["resolution"]["response_ttl_max"] = json!(40);
+        input["records"]["redirects"] = json!(["old.test live.fresh.test"]);
+        input["upstream_groups"] =
+            json!([{"name":"media","path":"remote","upstreams":[input["remote"]]}]);
+        input["ordered_rules"] = json!([
+            "group:media full:live.fresh.test",
+            "fallback full:slow.fresh.test"
+        ]);
+        let policy = serde_json::from_value(input.clone()).unwrap();
+        let cases = "old.test A group:media 1 cache=bypass ddns=unmatched ttl=40s
+                     slow.fresh.test A fallback 2 cache=bypass
+                     Fresh.Test. AAAA remote cache=bypass
+                     notfresh.test A remote cache=eligible
+                     x.dyn.example A remote cache=bypass ddns=20s ttl=20s
+                     gray.example AAAA gray cache=bypass
+                     nas.home.arpa A static cache=none
+                     missing.home.arpa A refused cache=none";
+        let report = check(&policy, cases).unwrap();
+        assert_eq!(report["passed"], 8, "{report}");
+        input["resolution"]["cache_entries"] = json!(0);
+        let policy = serde_json::from_value(input).unwrap();
+        assert_eq!(
+            check(&policy, "fresh.test A remote cache=off ddns=unmatched").unwrap()["passed"],
+            1
+        );
     }
 
     #[test]
