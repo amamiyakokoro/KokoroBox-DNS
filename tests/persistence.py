@@ -216,19 +216,27 @@ def exercise(root, core, openssl):
         server.ip = new
         with session(cold=True):
             assert check(saved,new) == 1
+            received = time.monotonic()
         report = json.loads(subprocess.check_output(inspect))
-        assert report["eligible"] == 1 and 0 < report["max_remaining_secs"] <= 4
+        assert report["eligible"] == 1 and 0 < report["max_remaining_secs"] <= 4, report
         server.ip = a
         before = len(server.questions)
-        time.sleep(1.2)
+        # Both cache-check and run hash the core. Include that work in the
+        # elapsed time, not in addition to a fixed sleep. MosDNS serializes
+        # the absolute expiry in whole seconds, so up to 1s is lost on dump.
+        time.sleep(max(0, received + 1.2 - time.monotonic()))
         with session():
-            assert check(saved,new,tcp=True) == 1
-        assert len(server.questions) == before
-        time.sleep(3.1)
+            warm_at = time.monotonic() - received
+            warm = answers(port,True,saved)
+            assert warm == [(1,1,ip_address(new).packed)] and len(server.questions) == before, (
+                warm_at, report, warm, server.questions[before:])
+        time.sleep(max(0, received + 4.2 - time.monotonic()))
         with session():
+            cold_at = time.monotonic() - received
             assert check(saved,a) == 1
         assert server.questions[before:] == [(saved,1)]
-        print("PASS cache TTL snapshot: 1s downstream, 4s stored, no extension across restart",flush=True)
+        print(f"PASS cache TTL snapshot: 1s downstream, 4s stored, hit at {warm_at:.3f}s, "
+              f"refresh at {cold_at:.3f}s after restart",flush=True)
 
         # v5.3.4 divides capacity over 64 shards. Count actual retained
         # entries without assuming uniform hashing or predicting eviction.
