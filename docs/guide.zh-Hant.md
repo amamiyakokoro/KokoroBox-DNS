@@ -646,6 +646,19 @@ CASES
 - 上例在 `examples/policy.json` 的預設分流下，可用 `x.dyn.example A remote cache=bypass ddns=20s ttl=10s` 和 `other.test AAAA remote cache=eligible ddns=unmatched ttl=10s` 試算。啟用一般上限後，`lookup.response_ttl_max` 是設定值，`lookup.effective_ttl_max` 是這次選中路徑的較低上限。實際 TTL 可能更短。
 - [Linux 隔離測試](../tests/trusted.py) 以本地 DoT 和經 SOCKS5 的 DoH 產生合成回答。30 秒的 A 記錄限制為 2 秒，等候 2.3 秒再用 TCP 重查，核心仍命中且未重查上游。DDNS 則重新查詢並取得新位址。測試也涵蓋灰名單、AAAA、固定解析及原始 0、1、2 秒的邊界。
 
+#### 與 AGH 前端快取並用
+
+[雙核心測試](../tests/agh.py) 在無外網的 Linux ARM64 環境使用 MosDNS v5.3.4 和 AGH v1.0.3。AGH 開啟 4 MiB 快取、最低 TTL 為 0、關閉過期回覆。後端將原始 30 秒的轉送回覆限制為 3 秒，首次查詢後即變更測試上游的 A 和 AAAA。以 UDP 計數辨識 AGH 是否送到後端，以 DoH 測試端的實收問題辨識是否回源。
+
+| 查詢 | 僅 AGH 快取 | AGH 和 MosDNS 都快取 |
+|---|---|---|
+| 立即以另一種傳輸重查 | AGH 命中舊位址 | AGH 命中舊位址 |
+| 約 3.4 秒後重查 A、AAAA | AGH 轉送，回源取得新位址 | AGH 轉送，MosDNS 仍命中舊位址，沒有回源 |
+| DDNS 另限 1 秒，約 1.3 秒後重查 | 回源更新 | 回源更新 |
+| 原始 TTL 為 0，立即重查 | 回源更新 | 回源更新 |
+
+所以調低回覆上限不能保證上游變動在同樣秒數內可見。AGH 設定不同或另有客戶端快取時，需要單獨驗證。
+
 ### 本地紀錄與私有網域
 
 [完整範例](../examples/advanced.json) 使用文件保留位址，僅供離線檢查。可執行 `./target/debug/kokorobox-dns check examples/advanced.json`。新增的 `records` 與 `resolution` 都是最外層的選填物件，字串陣列每項一行，不能填入路徑或 MosDNS 指令。

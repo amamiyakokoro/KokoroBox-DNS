@@ -15,7 +15,7 @@ from advanced import answers
 from loopback import CLI, HOST, ROOT, managed
 from socks_fixture import Relay
 from tls_upstream import Upstream, make_identity
-from trusted import check_connections, require_isolated, start, udp_counter, udp_sent
+from trusted import check_connections, loopback_only, require_isolated, start, udp_counter, udp_sent
 
 
 def listeners():
@@ -91,7 +91,7 @@ def frontend(root, binary, backend, *, cache=False, schema=35, bind=0):
 
 def rollback(root, core, agh, openssl, schema=35):
     """Exercise a disposable front end on a stable DNS port, with no real upstreams."""
-    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    assert loopback_only()
     lctx, lca = make_identity(root, openssl, "local.test")
     rctx, rca = make_identity(root, openssl)
     trusted = root / "bundle.pem"
@@ -211,6 +211,63 @@ def exercise(root, core, agh, openssl):
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 
 
+def response_cap_checks(root, core, agh, openssl, *, stacked):
+    """Separate AGH expiry from MosDNS storage and encrypted upstream refresh."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    warm = "cap.remote.example"
+    dynamic = "dyn.remote.example"
+    zero = "zero.remote.example"
+    opts = dict(cache_entries=128 if stacked else 0, response_ttl_max=3,
+                ddns_domains=[dynamic], ddns_ttl=1)
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test", opts) as backend, \
+            frontend(root, agh, backend, cache=True) as port:
+        def probe(owner, ip, cap, tcp, layer):
+            kind = 28 if ":" in ip else 1
+            before, sent = len(remote.questions), udp_sent()
+            row, = answers(port, tcp, owner, kind)
+            delta = udp_sent() - sent
+            assert row[0] == kind and row[2] == ip_address(ip).packed, (owner, row, layer)
+            assert (0 < row[1] <= cap if cap else row[1] == 0), (owner, row, cap)
+            assert delta == (0 if tcp else 2) + (0 if layer == "agh" else 2), (owner, layer, delta)
+            assert remote.questions[before:] == ([(owner, kind)] if layer == "upstream" else []), (owner, layer)
+            return row[1]
+
+        old, new = remote.ip, "198.51.100.30"
+        old6, new6 = "2001:db8::1", "2001:db8::2"
+        remote.records[warm, 28] = (0, 30, [old6])
+        assert probe(warm, old, 3, False, "upstream") == 3
+        assert probe(warm, old6, 3, True, "upstream") == 3
+        remote.records[warm, 1] = (0, 30, [new])
+        remote.records[warm, 28] = (0, 30, [new6])
+        probe(warm, old, 3, True, "agh")
+        probe(warm, old6, 3, False, "agh")
+        probe(dynamic, old, 1, False, "upstream")
+        remote.records[dynamic, 1] = (0, 30, [new])
+        probe(dynamic, old, 1, True, "agh")
+        for tcp, value in [(False, old), (True, new)]:
+            remote.records[zero, 1] = (0, 0, [value])
+            probe(zero, value, 0, tcp, "upstream")
+        time.sleep(1.3)
+        probe(dynamic, new, 1, True, "upstream")
+        probe(warm, old, 3, False, "agh")
+        time.sleep(2.1)
+        layer = "mosdns" if stacked else "upstream"
+        probe(warm, old if stacked else new, 3, True, layer)
+        probe(warm, old6 if stacked else new6, 3, False, layer)
+        probe(warm, old if stacked else new, 3, False, "agh")
+        assert not local.questions
+        # Exercise direct DoT separately so both SNI and relay checks are meaningful.
+        assert answers(port, True, "cap.local.example") == [(1, 3, ip_address(local.ip).packed)]
+        assert local.questions == [("cap.local.example", 1)]
+    check_connections(local, remote, relay, True)
+    print("PASS 3s response cap, 1s DDNS, zero TTL, A/AAAA after AGH expiry:", layer, flush=True)
+
+
 def cache_checks(root, core, agh, openssl, *, stacked, schema=35):
     """Distinguish AGH hits, MosDNS hits, and upstream refreshes."""
     local_ctx, lca = make_identity(root, openssl, "local.test")
@@ -311,5 +368,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         rollback(Path(tmp), args.core, args.agh, args.openssl)
     for stacked in (False, True):
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            response_cap_checks(Path(tmp), args.core, args.agh, args.openssl, stacked=stacked)
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
             cache_checks(Path(tmp), args.core, args.agh, args.openssl, stacked=stacked)
