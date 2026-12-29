@@ -1246,7 +1246,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1434,6 +1434,37 @@ def check_languages(tab, editor, tmp):
         assert "64" in tab.text("notice"),tab.text("notice")
         tab.click('[data-field="limit_answers"]')
         assert tab.js("!('answer_allow_ips' in settings().upstream_groups[0])")
+        assert "group_ips=allow" in tab.text("route_group_ips")
+        assert {"en":"Block selected answer IPs in this group","zh-Hant":"拒絕指定的群組回覆 IP",
+                "zh-Hans":"拒绝指定的组内响应 IP"}[lang] in tab.text("group_list")
+        assert tab.js("""(() => {
+            const box=el('group_list').querySelector('[data-field=deny_answers]');
+            box.focus();
+            return document.activeElement===box && box.labels.length===1 && !box.checked &&
+              box.getAttribute('role')==='switch' && box.getAttribute('aria-describedby')==='group_deny_hint';
+        })()""")
+        for phase in ("keyDown","keyUp"):
+            tab.call("Input.dispatchKeyEvent", type=phase, key=" ", code="Space", windowsVirtualKeyCode=32)
+        assert tab.js("""(() => {
+            const field=el('group_list').querySelector('[data-field=answer_deny_ips]');
+            field.focus();
+            return document.activeElement===field && field.labels.length===1 &&
+              field.getAttribute('aria-describedby')==='group_deny_hint';
+        })()""")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "64" in tab.text("notice"),tab.text("notice")
+        tab.click('[data-field="deny_answers"]')
+        assert tab.js("!('answer_deny_ips' in settings().upstream_groups[0])")
+        assert tab.js("""(() => {
+            const lookup={answer_deny_check:true,deny_ip_check:false,upstreams:[{}]};
+            const test=group_denied=>describeSample({route:'group',lookup,answer_sample:{count:1,decision:'eligible',group_denied}});
+            if (!test(0).includes('0 / 1')) return false;
+            for (const bad of [undefined,null,'0',-1,1,2]) {
+                try { test(bad); return false; } catch {}
+            }
+            return true;
+        })()""")
         assert tab.js("""(() => {
             const lookup={answer_allow_check:true,deny_ip_check:false,upstreams:[{}]};
             const test=outside=>describeSample({route:'group',lookup,answer_sample:{count:1,decision:'eligible',outside}});
@@ -2703,6 +2734,19 @@ def exercise(tab, tmp):
         assert "群組允許範圍外 1 / 2" in text and "群組允許範圍外 0 / 1" in text and "本批回覆遭拒" in text,text
         group_field("answer_allow_ips","192.0.2.0/24\n2001:db8::/32")
         assert not tab.text("test_result")
+        tab.click('[data-field="deny_answers"]')
+        group_field("answer_deny_ips","192.0.2.10\n2001:db8:1::/48")
+        tab.fill("outcomes","IP=192.0.2.10,192.0.2.12\nIP=192.0.2.11")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert "群組拒絕清單命中 1 / 2" in text and "群組拒絕清單命中 0 / 1" in text and "本批回覆遭拒" in text,text
+        tab.fill("route_cases","play.group.test A group:media group_ips=allow")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "群組 IP 清單預期 allow，設定為 both" in tab.text("batch_result")
+        group_field("answer_deny_ips","192.0.2.7")
+        assert not tab.text("test_result") and not tab.text("batch_result")
         tab.click('[data-field="NXDOMAIN"]')
         tab.fill("outcomes","")
         group_field("path", "direct")
@@ -2730,6 +2774,8 @@ def exercise(tab, tmp):
         assert native.policy["upstream_groups"][0]["retry_empty_address"] is True
         assert native.policy["upstream_groups"][0]["always_standby"] is True
         assert tab.js("settings().upstream_groups[0].always_standby===true")
+        assert native.policy["upstream_groups"][0]["answer_deny_ips"] == ["192.0.2.7"]
+        assert tab.js("settings().upstream_groups[0].answer_deny_ips.join()==='192.0.2.7'")
         assert native.policy["upstream_groups"][0]["answer_allow_ips"] == ["192.0.2.0/24","2001:db8::/32"]
         assert tab.js("settings().upstream_groups[0].answer_allow_ips.join()==='192.0.2.0/24,2001:db8::/32'")
         assert tab.js("settings().upstream_groups[0].retry_empty_address===true")

@@ -11,7 +11,6 @@ pub mod outcomes;
 
 struct Plugins<'a> {
     policy: &'a Policy,
-    restricted_groups: Vec<&'a str>,
     ordered: &'a [String],
     response_ttl_max: Option<u32>,
     check_cname: bool,
@@ -47,7 +46,6 @@ impl<'a> Plugins<'a> {
             policy,
             tags,
             regex,
-            restricted_groups: policy.restricted_groups().collect(),
             ordered: &policy.ordered_rules,
             response_ttl_max: policy.response_ttl_max(),
             check_cname: policy.checks_cname(),
@@ -489,24 +487,35 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     }
     if let Some(group) = route.strip_prefix("group_") {
         info["group"] = json!(group);
-        info["group_path"] = json!(group_plan?.path);
-        let restricted = p.restricted_groups.contains(&group);
-        let outside = format!("{route}_outside");
-        if restricted != p.tags.contains_key(outside.as_str()) {
-            return None;
+        let plan = group_plan?;
+        info["group_path"] = json!(plan.path);
+        let mut sets = Vec::new();
+        for (enabled, suffix, flag) in [
+            (plan.answer_allow, "outside", "answer_allow_check"),
+            (plan.answer_deny, "denied", "answer_deny_check"),
+        ] {
+            let tag = format!("{route}_{suffix}");
+            if enabled != p.tags.contains_key(tag.as_str()) {
+                return None;
+            }
+            if enabled {
+                if p.tags.get(tag.as_str())?["ips"].as_array()?.is_empty() {
+                    return None;
+                }
+                sets.push(format!("${tag}"));
+                info[flag] = json!(true);
+            }
         }
-        let guard = if restricted {
-            let blocks = p.tags.get(outside.as_str())?["ips"].as_array()?;
+        let guard = if !sets.is_empty() {
             let steps = p.tags.get(format!("{route}_lookup").as_str())?.as_array()?;
-            let expected = json!({"matches":[format!("resp_ip ${outside}")],"exec":"drop_resp"});
+            let expected =
+                json!({"matches":[format!("resp_ip {}", sets.join(" "))],"exec":"drop_resp"});
             let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
-            if blocks.is_empty()
-                || steps.last()? != &expected
+            if steps.last()? != &expected
                 || outer.get(1)? != &json!({"matches":["!has_resp"],"exec":"reject 2"})
             {
                 return None;
             }
-            info["answer_allow_check"] = json!(true);
             Some(expected)
         } else {
             None
@@ -890,16 +899,28 @@ fn assess_answer(
     } else {
         false
     };
-    let outside = if route == "group" && p.restricted_groups.contains(&lookup["group"].as_str()?) {
-        if lookup["answer_allow_check"] != true {
-            return None;
+    // Count each list independently: an address may hit more than one list.
+    let mut group_checked = false;
+    let mut group_rejected = false;
+    if route == "group" {
+        for (suffix, flag, field) in [
+            ("outside", "answer_allow_check", "outside"),
+            ("denied", "answer_deny_check", "group_denied"),
+        ] {
+            let tag = format!("{branch}_{suffix}");
+            if p.tags.contains_key(tag.as_str()) {
+                if lookup[flag] != true {
+                    return None;
+                }
+                let hits = count(&tag)?;
+                sample[field] = json!(hits);
+                group_checked = true;
+                group_rejected |= hits > 0;
+            } else if lookup.get(flag).is_some() {
+                return None;
+            }
         }
-        let hits = count(&format!("{branch}_outside"))?;
-        sample["outside"] = json!(hits);
-        Some(hits)
-    } else {
-        None
-    };
+    }
     let decision = if batch == 0 && matches!(route, "gray" | "fallback") {
         let strict = route == "gray"
             || match lookup["fallback"]["primary_match"].as_str()? {
@@ -941,13 +962,13 @@ fn assess_answer(
         } else {
             "eligible"
         }
-    } else if denied || outside.is_some_and(|hits| hits > 0) {
+    } else if denied || group_rejected {
         if route == "group" && lookup["upstreams"].as_array()?.len() > batch + 1 {
             "next_batch"
         } else {
             "drop"
         }
-    } else if deny_enabled || outside.is_some() {
+    } else if deny_enabled || group_checked {
         "eligible"
     } else {
         "unchecked"
@@ -1241,6 +1262,110 @@ mod tests {
                 plugins.tags.insert(slot, &replacement);
             }
             assert!(dispatch(&plugins, "x.fresh.test", 1).is_none());
+        }
+    }
+
+    #[test]
+    fn group_denials_are_scoped_validated_and_checked_in_all_batches() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        let third =
+            json!({"transport":"dot","server_name":"third.test","dial_ip":"192.0.2.77","port":853});
+        p["upstream_groups"] = json!([
+            {"name":"edge","path":"remote","upstreams":[p["local"],p["remote"],third]},
+            {"name":"plain","path":"direct","upstreams":[p["local"]]},
+            {"name":"allow","path":"direct","upstreams":[p["local"]],"answer_allow_ips":["192.0.2.0/24"]},
+            {"name":"both","path":"remote","upstreams":[p["remote"]],
+             "answer_allow_ips":["192.0.2.0/24"],"answer_deny_ips":["192.0.2.7"]}
+        ]);
+        p["ordered_rules"] = json!([
+            "group:edge domain:edge.test",
+            "group:plain domain:plain.test",
+            "group:allow domain:allow.test",
+            "group:both domain:both.test"
+        ]);
+        for bad in [
+            json!(null),
+            json!("192.0.2.1"),
+            json!([]),
+            json!([1]),
+            json!(["192.0.2.1/24"]),
+            json!(["::ffff:192.0.2.1"]),
+            json!(["2001:db8::/129"]),
+            json!(vec!["::1"; 65]),
+        ] {
+            p["upstream_groups"][0]["answer_deny_ips"] = bad;
+            assert!(
+                serde_json::from_value::<Policy>(p.clone()).map_or(true, |m| m.compile().is_err())
+            );
+        }
+        p["upstream_groups"][0]["answer_deny_ips"] = json!(vec!["::1"; 64]);
+        serde_json::from_value::<Policy>(p.clone())
+            .unwrap()
+            .compile()
+            .unwrap();
+        p["upstream_groups"][0]["answer_deny_ips"] =
+            json!(["192.0.2.0/31", "192.0.2.1", "2001:db8::/127"]);
+        let policy: Policy = serde_json::from_value(p).unwrap();
+        let cfg = policy.compile().unwrap();
+        for (q, kind, sample, decision, hits) in [
+            (
+                "edge.test",
+                "A",
+                "192.0.2.0 192.0.2.1 192.0.2.2",
+                "next_batch",
+                2,
+            ),
+            (
+                "edge.test",
+                "AAAA",
+                "2001:db8::1 2001:db8::2",
+                "next_batch",
+                1,
+            ),
+            ("edge.test", "AAAA", "2001:db8::2", "eligible", 0),
+            ("both.test", "A", "192.0.2.7", "drop", 1),
+            ("both.test", "A", "192.0.3.1", "drop", 0),
+            ("both.test", "A", "192.0.2.8", "eligible", 0),
+        ] {
+            let r = predict_sample(&policy, q, kind, Some(sample)).unwrap();
+            assert_eq!(r["answer_sample"]["decision"], decision);
+            assert_eq!(r["answer_sample"]["group_denied"], hits);
+            assert!(r["answer_sample"].get("denied").is_none());
+            assert!(!r.to_string().contains(sample));
+        }
+        let ordinary = predict_sample(&policy, "plain.test", "A", Some("192.0.2.1")).unwrap();
+        assert_eq!(ordinary["answer_sample"]["decision"], "unchecked");
+        assert!(ordinary["lookup"].get("answer_deny_check").is_none());
+        let check = |s: &str| checks::check(&policy, s);
+        let cases = "edge.test A group:edge group_ips=deny
+            both.test AAAA group:both group_ips=both
+            allow.test A group:allow group_ips=allow
+            plain.test A group:plain group_ips=off
+            localhost A loopback group_ips=none
+            example.test AAAA remote group_ips=none";
+        assert_eq!(check(cases).unwrap()["passed"], 6);
+        let bad = check("plain.test A group:plain group_ips=none").unwrap();
+        assert_eq!(bad["failures"][0]["group_ips"], "off");
+        for v in ["", "unknown", "deny group_ips=deny"] {
+            assert!(check(&format!("edge.test A group:edge group_ips={v}")).is_err());
+        }
+        for slot in [
+            "group_edge_denied",
+            "group_edge_lookup",
+            "group_edge_batch0",
+            "group_edge_batch1",
+        ] {
+            let mut plugins = Plugins::load(&cfg, &policy).unwrap();
+            let mut wrong = plugins.tags.remove(slot).unwrap().clone();
+            assert!(dispatch(&plugins, "edge.test", 1).is_none());
+            if slot.ends_with("denied") {
+                wrong["ips"] = json!([]);
+            } else {
+                wrong.as_array_mut().unwrap().last_mut().unwrap()["matches"] =
+                    json!(["resp_ip $group_both_denied"]);
+            }
+            plugins.tags.insert(slot, &wrong);
+            assert!(dispatch(&plugins, "edge.test", 1).is_none());
         }
     }
 

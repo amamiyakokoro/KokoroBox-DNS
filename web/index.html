@@ -363,6 +363,7 @@
       <p id="group_retry_hint">至少兩批才能自訂備援回覆碼。預設為 SERVFAIL 和 REFUSED。加入 NXDOMAIN 會將查詢送往其他上游，可能改變過濾結果。</p>
       <p id="empty_address_hint">至少兩批才能啟用。A 或 AAAA 回覆為 NOERROR 卻缺少所求類型時，改查下一批。這會向其他上游傳送查詢，可能繞過上游過濾。末批保留原回答。</p>
       <p id="group_ips_hint">每行一個 IPv4、IPv6 或 CIDR，最多 64 筆。任何 A 或 AAAA 超出範圍就捨棄整份回答，有備援時改查下一批。關閉並儲存會移除此限制與清單。</p>
+      <p id="group_deny_hint">本組拒絕清單每行一個 IPv4、IPv6 或 CIDR，最多 64 筆。即使在允許範圍內，命中也會捨棄整份回答。全域拒絕清單仍有效。關閉並儲存會移除本組拒絕清單。</p>
       <p id="group_cache_hint">群組快取留白沿用全域設定。0 停用，正數須為 64 的倍數，最多 1000000 筆。只影響 MosDNS，AGH 仍可快取。</p>
       <div id="group_list"></div>
       <p id="no_groups">尚無群組，可新增一組專用上游。</p>
@@ -574,9 +575,10 @@
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
       <p id="route_srv_options">用 srv=targets、unavailable 或 none 核對本地 SRV 有目標、明確不可用或沒有 SRV 回答。不測試連線。</p>
       <p id="route_rr_options">用 local_rr=60s 核對本地 TXT／MX／SRV 的 TTL。0s 有效，nodata 表示此名稱缺少所查類型，none 表示未使用本地 TXT／MX／SRV。</p>
+      <p id="route_group_ips">用 group_ips=allow、deny、both、off 或 none 核對群組的允許清單、拒絕清單、兩者、兩者皆停用或未選用群組。不含全域拒絕清單。</p>
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>

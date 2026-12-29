@@ -1109,6 +1109,8 @@ def group_rcode_checks(core, trusted, root, contexts):
         groups.append(dict(name="empty", path="remote", upstreams=nodes, threshold_ms=2500,
                            retry_rcodes=[], retry_empty_address=True))
         groups.append(dict(name="single", path="remote", upstreams=nodes[:1], answer_allow_ips=[second.ip]))
+        groups.append(dict(name="scoped", path="require_socks5", upstreams=nodes, threshold_ms=2500,
+                           retry_rcodes=[], answer_deny_ips=["192.0.2.8/30","2001:db8:1::/48"]))
         groups.append(dict(name="bounded", path="remote", upstreams=nodes, threshold_ms=2500,
                            retry_rcodes=[], answer_allow_ips=["198.51.100.0/24","2001:db8::/48","203.0.113.1"]))
         ordered = [f"group:{g['name']} domain:{g['name']}.test" for g in groups]
@@ -1187,6 +1189,34 @@ def group_rcode_checks(core, trusted, root, contexts):
             assert answers(port,True,*key)[0][2] == ip_address(second.ip).packed
             assert all(key in s.questions for s in (first,second))
             print("PASS group ranges: mixed A/AAAA and CNAME, SOCKS5 backup, global deny, final SERVFAIL and recovery",flush=True)
+            # Same synthetic address can be used in another group, but no
+            # rejected mixed answer may enter this group's cache.
+            for kind, bad, good in [(1, first.ip, second.ip), (28, "2001:db8:1::9", "2001:db8:2::9")]:
+                control = ("control.keep.test",kind)
+                first.records[control] = (0,30,[bad])
+                assert answers(port,False,*control)[0][2] == ip_address(bad).packed
+                assert control not in second.questions
+                key = ("mixed.scoped.test",kind)
+                first.records[key] = (0,30,[good,bad],["hop.test"])
+                second.records[key] = (0,30,[good])
+                for tcp in (True,False):
+                    row, = answers(port,tcp,*key)
+                    assert row[0] == kind and row[2] == ip_address(good).packed
+                assert all(s.questions.count(key)==1 for s in (first,second))
+                key = ("retry.scoped.test",kind)
+                first.records[key] = second.records[key] = (0,30,[bad])
+                assert not answers(port,False,*key,rcode=2)
+                first.records[key] = (0,30,[good])
+                assert answers(port,True,*key)[0][2] == ip_address(good).packed
+                assert first.questions.count(key)==2 and second.questions.count(key)==1
+            key = ("global.scoped.test",1)
+            first.records[key] = (0,30,["203.0.113.1"])
+            assert answers(port,True,*key)[0][2] == ip_address(second.ip).packed
+            assert all(key in s.questions for s in (first,second))
+            key = ("negative.scoped.test",1)
+            first.records[key] = (3,30,[])
+            assert not answers(port,False,*key,rcode=3) and key not in second.questions
+            print("PASS group deny: SOCKS5 A/AAAA mixed, scope, global, negative, cache and SERVFAIL recovery",flush=True)
             name = "last.nx.test"
             for s in (first, second):
                 s.records[name, 28] = (3, 30, [])
@@ -1236,7 +1266,7 @@ def group_checks(core, trusted, root, contexts):
             dict(name="tunnel", path="remote", upstreams=list(map(endpoint, (third, remote)))),
             dict(name="negative", path="direct", upstreams=list(map(endpoint, (second, third, first))),
                  concurrent=2, threshold_ms=2500, retry_rcodes=["NXDOMAIN"],retry_empty_address=True,
-                 answer_allow_ips=[first.ip])]
+                 answer_allow_ips=[first.ip,"192.0.2.129"],answer_deny_ips=["192.0.2.129"])]
         settings = dict(cache_entries=100, deny_ips=imported("ip_set", "203.0.113.9\n"),
                         ddns_domains=["dyn.group.test"], ddns_ttl=4, upstream_log=True)
         with start(Path(tmp), core, trusted, first, remote, relay, True,
@@ -1303,6 +1333,17 @@ def group_checks(core, trusted, root, contexts):
                 time.sleep(.01)
             assert all(s.questions.count(key)==1 for s in (first,second,third))
             print("PASS parallel direct DoH answers outside group range reach allowed backup",flush=True)
+            key = ("denied.negative.test",1)
+            for server in (second,third):
+                server.records[key] = (0,30,["192.0.2.129"])
+            for tcp in (False,True):
+                check(key[0],first,tcp)
+            for _ in range(50):
+                if all(key in s.questions for s in (second,third)):
+                    break
+                time.sleep(.01)
+            assert all(s.questions.count(key)==1 for s in (first,second,third))
+            print("PASS group deny: parallel direct DoH, deny inside allowed list, backup cached",flush=True)
             original = first.answer
 
             def slow(*args):

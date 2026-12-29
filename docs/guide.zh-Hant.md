@@ -433,6 +433,36 @@ printf 'IP=192.0.2.7,198.51.100.8 TIMEOUT\nIP=192.0.2.9\n' |
 
 啟用的群組顯示 `lookup.answer_allow_check=true`。首批混合回答有一筆超出範圍，`checks.outside=1`，判定 `next_batch`。假設備援回傳範例中的允許位址，則為 `eligible`。單筆 `--answer-ips` 也會顯示 `answer_sample.outside`。試算只提供筆數，不回顯輸入位址，不預測實際競速。
 
+#### 按群組拒絕回覆 IP
+
+**0.4.0 之後的開發版，預設關閉**。例如境外群組不應回覆內網位址，但辦公室群組需要解析相同網段，可只在境外群組設定 `answer_deny_ips`。在「分流與代理 → 上游群組」展開該組，開啟「拒絕指定的群組回覆 IP」，每行填一個 IP 或 CIDR。關閉後儲存會移除這份清單。儲存只產生草稿，不會改變運行中的服務。
+
+例如在前述 `media` 群組加入以下欄位，從允許的網段排除特定位址及子網。也可只填拒絕清單。
+
+```json
+"answer_allow_ips": ["192.0.2.0/24", "2001:db8::/32"],
+"answer_deny_ips": ["192.0.2.7", "2001:db8:1::/48"]
+```
+
+- 省略 `answer_deny_ips` 即停用。啟用時限 1–64 筆 IPv4、IPv6 或 CIDR，拒絕空陣列、`null`、主機位元非零及映射位址。僅拒絕 IPv4 不會一併拒絕 IPv6。若兩個位址族都填入整段拒絕，該組的位址回答都會被捨棄。
+- 全域 `resolution.deny_ips` 和本組拒絕清單任一命中，或超出本組允許範圍，均捨棄整份回答。只檢查選定回答的 Answer 區 A／AAAA，包括 CNAME 後的位址。無位址的回答仍依原回覆碼及空位址條件處理。未檢查 HTTPS／SVCB 提示、Authority、Additional 或 DNSSEC。
+- 非末批可啟動備援，並行時不等待同批其他答案覆核。末批若仍違規，回 SERVFAIL，拒絕的回答不寫入 MosDNS 快取。此限制不處理其他群組、本地紀錄或 AGH 既有快取及重寫。IP 清單無法證明答案真偽或代理出口。
+- 在「分流試算」輸入假設回覆 IP，或用 CLI 試算下面的兩批。第一批的混合回答有一筆命中本組拒絕清單，另一成員逾時，因而進入下一批。第二批符合 IP 條件。這些結果不代表實際回覆、延遲或競速順序。
+
+```sh
+printf 'IP=192.0.2.7,192.0.2.8 TIMEOUT\nIP=192.0.2.9\n' |
+  kokorobox-dns explain POLICY.json play.video.example A --outcomes
+```
+
+啟用時 `lookup.answer_deny_check=true`。樣本的 `group_denied` 是本組拒絕命中筆數，`denied` 是全域拒絕命中筆數，`outside` 是本組允許範圍外的筆數。各欄獨立計數，不能直接相加。同一清單內的重疊網段不會讓同一筆回答重複計數。停用時省略對應欄位。
+
+Web 批次試算與 `route-check` 可核對清單開關。下例假設使用上述兩份清單和前述優先規則。
+
+```text
+play.video.example A group:media 2 group_ips=both
+private.video.example AAAA remote 1 group_ips=none
+```
+
 #### 按回覆碼啟動群組備援
 
 **0.4.0 之後的開發版**。在 Web「分流與代理 → 上游群組」選擇至少有兩批的群組，開啟「自訂備援回覆碼」。試算草稿、檢查差異再儲存。這不會套用到運行中的服務。若調整並行數或刪除上游後只剩一批，請先關閉自訂開關，否則驗證會拒絕。
@@ -761,6 +791,7 @@ CASES
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
 - `local_rr=` 核對[本地 TXT／MX](#本地-txt-及-mx) 或 [SRV](#本地-srv-服務探索) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
+- `group_ips=` 核對[群組回覆 IP 清單](#按群組拒絕回覆-ip)的啟用狀態。只啟用允許或拒絕清單分別填 `allow` 或 `deny`，同時啟用填 `both`，選中群組但兩者都停用填 `off`，未選用群組填 `none`。不包含全域拒絕清單，也不核對網段內容。
 - `group_path=` 核對具名群組的 `direct`、`remote` 或 `require_socks5` 模式。未選用群組填 `none`，包含一般境外轉送。指定後，失敗項列出 `expected_group_path` 和 `group_path`。
 - 未填 `via=` 的舊樣本維持原本判定。若有指定且案例失敗，報告另列 `expected_via` 和 `via`。未知方式、缺少必要的上游設定或無法判讀的轉送資料都會拒絕整批。此處只核對配置，不建立連線，也不代表每個上游都曾收到查詢。
 - `transport=` 核對所有可能上游的完整加密協定集合。用 `+` 連接小寫 `doh`、`doh3`、`dot`、`doq`，順序不限。只在明確不轉送時使用 `none`。例如 `gray.example A gray transport=doh+dot` 同時要求兩種協定，僅有 DoH 或另含 DoQ 都不通過。相同協定的多個節點只計一次。涵蓋並行及後續備援，無法據此辨認節點、先後順序或驗證 TLS 握手。失敗時 `expected_transport` 與 `transport` 按字母排序。

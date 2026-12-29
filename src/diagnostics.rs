@@ -172,6 +172,10 @@ impl Language {
                 "群組允許的回覆 IP 須為 1 至 64 筆",
                 "组内允许的响应 IP 须为 1 至 64 条",
             ),
+            "answer_deny_ips requires 1..64 entries" => (
+                "群組拒絕的回覆 IP 須為 1 至 64 筆",
+                "组内拒绝的响应 IP 须为 1 至 64 条",
+            ),
             "answer_allow_ips cannot cover all addresses" => (
                 "群組允許的回覆 IP 不可涵蓋全部位址",
                 "组内允许的响应 IP 不可涵盖全部地址",

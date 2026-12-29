@@ -1401,6 +1401,48 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.api("explain-active",q)["lookup"]["cache_entries"],0)
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_group_denied_answers_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        def draft(rev, **fields):
+            g = dict(name="edge",path="direct",upstreams=[p["local"],p["remote"]],**fields)
+            return dict(revision=rev,settings=dict(default="group:edge",upstream_groups=[g]))
+        with f.running():
+            for bad in [None, [], ["192.0.2.9/24"], ["2001:db8::/129"], ["::1"]*65]:
+                body = draft(0,answer_deny_ips=bad)
+                for action in ("/api/preview","/api/save"):
+                    self.assertEqual(f.request(action,body)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action,body)
+            deny = dict(answer_deny_ips=["192.0.2.7","2001:db8:1::/48"])
+            allow = dict(answer_allow_ips=["192.0.2.0/24","2001:db8::/32"])
+            q = dict(name="other.test",qtype="A",answer_ips="192.0.2.7 192.0.2.8")
+            for rev,(mode,fields) in enumerate([("deny",deny),("both",{**allow,**deny}),("allow",allow),("off",{})]):
+                body = draft(rev,**fields)
+                plan = f.api("explain",dict(body,**q))
+                self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
+                sample = plan["answer_sample"]
+                self.assertEqual(sample.get("group_denied"),1 if rev < 2 else None)
+                self.assertEqual(sample["decision"],["next_batch","next_batch","eligible","unchecked"][rev])
+                cases = f"other.test A group:edge group_ips={mode}"
+                batch = f.api("route-check",dict(body,cases=cases))
+                self.assertEqual(batch["passed"],1)
+                self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
+                preview = f.api("preview",body)
+                self.assertEqual(preview,reference.request("/api/preview",body))
+                self.assertNotIn("192.0.2.7",json.dumps([preview["diff"],plan]))
+                a,b = f.api("save",body),reference.request("/api/save",body)
+                folder = f.workspace/a["folder"]
+                self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual(f.policy["upstream_groups"],body["settings"]["upstream_groups"])
+                cmd = [f.cli,"explain",folder/"policy.json",q["name"],"A","--answer-ips"]
+                self.assertEqual(json.loads(subprocess.check_output(cmd,input=q["answer_ips"].encode())),plan)
+                self.assertNotIn("answer_deny_check",f.api("explain-active",q)["lookup"])
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_group_answer_ranges_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

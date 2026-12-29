@@ -465,13 +465,6 @@ impl Policy {
         Some((self.resolution.cache_entries, false))
     }
 
-    pub fn restricted_groups(&self) -> impl Iterator<Item = &str> {
-        self.upstream_groups
-            .iter()
-            .filter(|g| g.answer_allow_ips.is_some())
-            .map(|g| g.name.as_str())
-    }
-
     pub fn checks_cname(&self) -> bool {
         self.filter
             .as_ref()

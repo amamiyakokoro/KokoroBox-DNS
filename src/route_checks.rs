@@ -267,6 +267,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         };
         let mut via = None;
         let mut group_path = None;
+        let mut group_ips = None;
         let mut local_rr = None;
         let mut srv = None;
         let mut standby = None;
@@ -291,6 +292,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                 }
                 Some(("via", v @ ("direct" | "socks5" | "mixed" | "none"))) if via.is_none() => {
                     via = Some(v)
+                }
+                Some(("group_ips", v @ ("allow" | "deny" | "both" | "off" | "none")))
+                    if group_ips.is_none() =>
+                {
+                    group_ips = Some(v)
                 }
                 Some(("group_path", v @ ("direct" | "remote" | "require_socks5" | "none")))
                     if group_path.is_none() =>
@@ -363,6 +369,19 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             (Some("group"), _, _) => return Err("unsupported compiled policy".into()),
             _ => "none",
         };
+        let scope = match (
+            mode,
+            result["lookup"].get("answer_allow_check"),
+            result["lookup"].get("answer_deny_check"),
+        ) {
+            ("none", None, None) => "none",
+            ("none", _, _) => return Err("unsupported compiled policy".into()),
+            (_, None, None) => "off",
+            (_, Some(Value::Bool(true)), None) => "allow",
+            (_, None, Some(Value::Bool(true))) => "deny",
+            (_, Some(Value::Bool(true)), Some(Value::Bool(true))) => "both",
+            _ => return Err("unsupported compiled policy".into()),
+        };
         let (cache_mode, ddns_cap, effective_cap, storage) = if path.via == "none" {
             ("none", "none".into(), "none".into(), "none".into())
         } else {
@@ -404,6 +423,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || local_rr.is_some_and(|v| v != local)
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
+            || group_ips.is_some_and(|v| v != scope)
             || group_path.is_some_and(|v| v != mode)
             || standby.is_some_and(|v| v != path.standby)
             || threshold.is_some_and(|v| v != path.threshold)
@@ -426,6 +446,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = local_rr {
                 failure["local_rr"] = json!(local);
                 failure["expected_local_rr"] = json!(v);
+            }
+            if let Some(v) = group_ips {
+                failure["group_ips"] = json!(scope);
+                failure["expected_group_ips"] = json!(v);
             }
             if let Some(v) = group_path {
                 failure["group_path"] = json!(mode);

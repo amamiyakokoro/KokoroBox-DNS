@@ -232,22 +232,24 @@ function retryFields(row, codes, emptyAddress, always) {
   empty.setAttribute("aria-describedby","empty_address_hint");
   if (emptyAddress === false) empty.dataset.explicit = "false";
 }
-function groupAnswerScope(row, ips) {
-  const enabled = groupControl(row,"limit_answers","限制群組回覆 IP");
+function groupAnswerScope(row, ips, deny = false) {
+  const hint = deny ? "group_deny_hint" : "group_ips_hint";
+  const enabled = groupControl(row,deny ? "deny_answers" : "limit_answers",
+    deny ? "拒絕指定的群組回覆 IP" : "限制群組回覆 IP");
   enabled.type = "checkbox";
   enabled.checked = ips !== undefined;
   enabled.setAttribute("role","switch");
-  enabled.setAttribute("aria-describedby","group_ips_hint");
+  enabled.setAttribute("aria-describedby",hint);
   enabled.parentElement.className = "switch";
   const label = document.createElement("label");
-  label.textContent = t("允許的回覆 IP 或網段");
+  label.textContent = t(deny ? "本組拒絕的回覆 IP 或網段" : "允許的回覆 IP 或網段");
   const field = document.createElement("textarea");
-  field.dataset.field = "answer_allow_ips";
-  field.setAttribute("aria-describedby","group_ips_hint");
+  field.dataset.field = deny ? "answer_deny_ips" : "answer_allow_ips";
+  field.setAttribute("aria-describedby",hint);
   field.autocomplete = "off";
   field.spellcheck = false;
   field.rows = 3;
-  field.placeholder = "192.0.2.0/24\n2001:db8::/32";
+  field.placeholder = deny ? "192.0.2.7\n2001:db8:1::/48" : "192.0.2.0/24\n2001:db8::/32";
   field.value = (ips ?? []).join("\n");
   label.append(field);
   row.append(label);
@@ -264,7 +266,8 @@ function describeGroup(row) {
     + " · " + t("{0} 個上游", items.length)
     + (standby.checked ? " · " + t("同步待命") : "")
     + (value("cache_entries") ? " · " + t("群組快取筆數") + " " + value("cache_entries") : "")
-    + (row.querySelector('[data-field="limit_answers"]').checked ? " · " + t("限制群組回覆 IP") : "");
+    + (row.querySelector('[data-field="limit_answers"]').checked ? " · " + t("限制群組回覆 IP") : "")
+    + (row.querySelector('[data-field="deny_answers"]').checked ? " · " + t("拒絕指定的群組回覆 IP") : "");
   const n = Number(value("concurrent") || 1);
   const batch = Number.isInteger(n) && n >= 1 && n <= 3;
   const custom = row.querySelector('[data-field="custom_retries"]');
@@ -373,6 +376,7 @@ function addGroup(group = {}) {
   row.append(fields);
   retryFields(row, group.retry_rcodes, group.retry_empty_address, group.always_standby);
   groupAnswerScope(row, group.answer_allow_ips);
+  groupAnswerScope(row, group.answer_deny_ips, true);
   row.append(list, actions);
   groupList.append(row);
   return name;
@@ -422,10 +426,14 @@ function readGroups() {
     if (standby.checked && group.upstreams.length <= (group.concurrent ?? 1))
       throw Error(t("同步待命需要至少兩批上游"));
     if (standby.checked || standby.dataset.explicit === "false") group.always_standby = standby.checked;
-    if (row.querySelector('[data-field="limit_answers"]').checked) {
-      const ips = read(row,"answer_allow_ips").split("\n").map(line => line.trim()).filter(Boolean);
-      if (!ips.length || ips.length > 64) throw Error(t("群組允許的回覆 IP 須為 1 至 64 筆"));
-      group.answer_allow_ips = ips;
+    for (const [control, key, message] of [
+      ["limit_answers","answer_allow_ips","群組允許的回覆 IP 須為 1 至 64 筆"],
+      ["deny_answers","answer_deny_ips","群組拒絕的回覆 IP 須為 1 至 64 筆"]
+    ]) {
+      if (!row.querySelector('[data-field="' + control + '"]').checked) continue;
+      const ips = read(row,key).split("\n").map(line => line.trim()).filter(Boolean);
+      if (!ips.length || ips.length > 64) throw Error(t(message));
+      group[key] = ips;
     }
     return group;
   });
@@ -1964,13 +1972,19 @@ function describeSample(result, member = false, more = false) {
   }
   if (!Number.isInteger(s?.count) || s.count < 1 || s.count > 32 || !decisions.has(s.decision)) invalid();
   const primary = ["gray","fallback"].includes(result.route);
-  const restricted = result.lookup?.answer_allow_check;
-  if (restricted !== undefined || s.outside !== undefined) {
-    if (restricted !== true || result.route !== "group" || !Number.isInteger(s.outside) ||
-        s.outside < 0 || s.outside > s.count || !Array.isArray(result.lookup.upstreams) ||
-        !result.lookup.upstreams.length || result.lookup.deny_ip_check !== (s.denied !== undefined)) invalid();
+  let restricted = false;
+  for (const [flag,key] of [["answer_allow_check","outside"],["answer_deny_check","group_denied"]]) {
+    const enabled = result.lookup?.[flag];
+    if (enabled === undefined && s[key] === undefined) continue;
+    if (enabled !== true || result.route !== "group" || !Number.isInteger(s[key]) ||
+        s[key] < 0 || s[key] > s.count) invalid();
+    restricted = true;
+  }
+  if (restricted) {
+    if (!Array.isArray(result.lookup.upstreams) || !result.lookup.upstreams.length ||
+        result.lookup.deny_ip_check !== (s.denied !== undefined)) invalid();
     const backup = member ? more : result.lookup.upstreams.length > 1;
-    if (s.decision !== (s.outside || s.denied ? (backup ? "next_batch" : "drop") : "eligible")) invalid();
+    if (s.decision !== (s.outside || s.group_denied || s.denied ? (backup ? "next_batch" : "drop") : "eligible")) invalid();
   }
   if ((primary && (!["any","all"].includes(s.require) || s.local === undefined)) ||
       (result.lookup?.deny_ip_check && s.denied === undefined) ||
@@ -1981,12 +1995,12 @@ function describeSample(result, member = false, more = false) {
         (!primary && [s.local,s.prefer_remote,s.require].some(v => v !== undefined))) invalid();
     const rejected = s.denied || s.prefer_remote || s.local === 0 || (s.require === "all" && s.local !== s.count);
     const expected = primary ? (rejected ? "remote_backup" : "eligible") :
-      s.denied || s.outside ? (more ? "next_batch" : "drop") : s.denied === 0 || restricted ? "eligible" : "unchecked";
+      s.denied || s.outside || s.group_denied ? (more ? "next_batch" : "drop") : s.denied === 0 || restricted ? "eligible" : "unchecked";
     if (s.decision !== expected) invalid();
   }
   const lines = [t("假設回覆 · {0} 筆 IP",s.count) + " · " + t(decisions.get(s.decision))];
   for (const [key,label] of [["local","本地清單命中 {0} / {1}"],["prefer_remote","偏好境外清單命中 {0} / {1}"],
-                             ["outside","群組允許範圍外 {0} / {1}"], ["denied","拒絕清單命中 {0} / {1}"]]) {
+                             ["outside","群組允許範圍外 {0} / {1}"], ["group_denied","群組拒絕清單命中 {0} / {1}"], ["denied","拒絕清單命中 {0} / {1}"]]) {
     if (s[key] === undefined) continue;
     if (!Number.isInteger(s[key]) || s[key] < 0 || s[key] > s.count) invalid();
     lines.push(t(label,s[key],s.count));
@@ -2155,6 +2169,8 @@ function describeRoute(result) {
     }
     if (lookup.answer_allow_check !== undefined) lines.push(result.route === "group" && lookup.answer_allow_check === true
       ? t("限制群組回覆 IP") : t("無法判定回覆 IP 條件"));
+    if (lookup.answer_deny_check !== undefined) lines.push(result.route === "group" && lookup.answer_deny_check === true
+      ? t("拒絕指定的群組回覆 IP") : t("無法判定回覆 IP 條件"));
     if (lookup.deny_ip_check) lines.push(t("檢查拒絕 IP"));
     if (lookup.cname_filter !== undefined) lines.push(validCnameFilter(lookup.cname_filter)
       ? t("選定回答後檢查 CNAME 目標，含快取命中") : t("情境資料缺漏或矛盾，無法判定。"));
@@ -2236,6 +2252,7 @@ async function explain(active, batch = false) {
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
           (r.expected_srv && r.expected_srv !== r.srv ? " · " + t("SRV 預期 {0}，設定為 {1}",r.expected_srv,r.srv) : "") +
           (r.expected_local_rr && r.expected_local_rr !== r.local_rr ? " · " + t("本地紀錄預期 {0}，設定為 {1}",r.expected_local_rr,r.local_rr) : "") +
+          (r.expected_group_ips && r.expected_group_ips !== r.group_ips ? " · " + t("群組 IP 清單預期 {0}，設定為 {1}",r.expected_group_ips,r.group_ips) : "") +
           (r.expected_group_path && r.expected_group_path !== r.group_path ? " · " + t("群組路徑預期 {0}，設定為 {1}",r.expected_group_path,r.group_path) : "") +
           (r.expected_standby && r.expected_standby !== r.standby ? " · " + t("待命模式預期 {0}，設定為 {1}",r.expected_standby,r.standby) : "") +
           (r.expected_threshold && r.expected_threshold !== r.threshold ? " · " + t("回退門檻預期 {0}，設定為 {1}",r.expected_threshold,r.threshold) : "") +

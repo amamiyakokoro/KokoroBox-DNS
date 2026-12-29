@@ -254,7 +254,7 @@ def typed_filter_checks(root, core, agh, openssl):
         nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
                  for s,n in [(primary,"local.test"),(backup,"spare.test")]]
         return dict(name="addr",path="direct",retry_empty_address=True,upstreams=nodes,threshold_ms=2500,
-                    answer_allow_ips=["192.0.2.0/24","2001:db8::/48"])
+                    answer_allow_ips=["192.0.2.0/24","2001:db8::/48"],answer_deny_ips=["192.0.2.55"])
 
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
             Upstream(sctx, "doh", "192.0.2.18") as spare, \
@@ -332,6 +332,23 @@ def typed_filter_checks(root, core, agh, openssl):
         assert not answers(port,False,*key,rcode=2)
         assert all(key in s.questions for s in (local,spare))
         print("PASS AGH + MosDNS: group IP restriction, cached backup and final out-of-range failure",flush=True)
+        key = ("denied.addr.test",1)
+        local.records[key] = (0,30,[local.ip,"192.0.2.55"])
+        for tcp, hit in [(True,False),(False,True),(True,True)]:
+            sent = udp_sent()
+            row, = answers(port,tcp,*key)
+            assert row[2] == ip_address(spare.ip).packed
+            assert udp_sent()-sent == (0 if tcp else 2) + (0 if hit else 2)
+        assert answers(backend,True,*key)[0][2] == ip_address(spare.ip).packed
+        assert all(s.questions.count(key)==1 for s in (local,spare))
+        key = ("all-denied.addr.test",1)
+        local.records[key] = spare.records[key] = (0,30,["192.0.2.55"])
+        assert not answers(port,True,*key,rcode=2)
+        local.records[key] = (0,30,[local.ip])
+        # Test backend recovery directly, independent of AGH negative caching.
+        assert answers(backend,False,*key)[0][2] == ip_address(local.ip).packed
+        assert local.questions.count(key)==2 and spare.questions.count(key)==1
+        print("PASS AGH group deny: mixed primary, backup at both caches, final SERVFAIL and backend recovery",flush=True)
         # A policy block after answer selection must never invoke another batch.
         key = ("blocked.addr.test",1)
         local.records[key] = (0,30,[local.ip],["tracker.test"])

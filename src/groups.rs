@@ -27,7 +27,9 @@ pub(super) struct Group {
     #[serde(default)]
     retry_empty_address: bool,
     #[serde(default, deserialize_with = "explicit")]
-    pub(super) answer_allow_ips: Option<Vec<String>>,
+    answer_allow_ips: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "explicit")]
+    answer_deny_ips: Option<Vec<String>>,
     pub upstreams: Vec<Upstream>,
 }
 
@@ -58,6 +60,8 @@ pub(crate) struct GroupPlan {
     pub widths: Vec<usize>,
     pub threshold: u16,
     pub standby: bool,
+    pub answer_allow: bool,
+    pub answer_deny: bool,
 }
 
 impl super::Policy {
@@ -77,6 +81,8 @@ impl super::Policy {
                 .collect(),
             threshold: group.threshold_ms.unwrap_or(500),
             standby: group.always_standby,
+            answer_allow: group.answer_allow_ips.is_some(),
+            answer_deny: group.answer_deny_ips.is_some(),
         })
     }
 }
@@ -142,7 +148,8 @@ impl Group {
         let base = format!("group_{}", self.name);
         // resp_ip matches ANY A/AAAA in Answer. Test the complement so a
         // mixed reply cannot pass on the strength of one allowed address.
-        let guard = if let Some(allowed) = &self.answer_allow_ips {
+        let mut sets = Vec::new();
+        if let Some(allowed) = &self.answer_allow_ips {
             if !(1..=64).contains(&allowed.len()) {
                 return Err("answer_allow_ips requires 1..64 entries".into());
             }
@@ -153,10 +160,22 @@ impl Group {
             }
             let tag = format!("{base}_outside");
             plugins.push(json!({"tag":tag,"type":"ip_set","args":{"ips":outside}}));
-            Some(json!({"matches":[format!("resp_ip ${tag}")],"exec":"drop_resp"}))
-        } else {
-            None
-        };
+            sets.push(format!("${tag}"));
+        }
+        if let Some(denied) = &self.answer_deny_ips {
+            if !(1..=64).contains(&denied.len()) {
+                return Err("answer_deny_ips requires 1..64 entries".into());
+            }
+            let blocks = crate::networks::cidrs(denied, false)
+                .map_err(|e| format!("answer_deny_ips: {e}"))?;
+            let tag = format!("{base}_denied");
+            plugins.push(json!({"tag":tag,"type":"ip_set","args":{"ips":blocks}}));
+            sets.push(format!("${tag}"));
+        }
+        // MosDNS combines multiple resp_ip sets with OR. Keep both exclusions
+        // in the same guard in every batch and before a final answer is cached.
+        let guard = (!sets.is_empty())
+            .then(|| json!({"matches":[format!("resp_ip {}", sets.join(" "))],"exec":"drop_resp"}));
         let mut sockets = HashSet::new();
         let mut endpoints = Vec::new();
         for (i, server) in self.upstreams.iter().enumerate() {

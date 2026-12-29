@@ -485,6 +485,38 @@ mod tests {
     }
 
     #[test]
+    fn group_deny_lists_handle_parallel_replies_overlap_and_last_batch() {
+        let mut p = policy();
+        let members:Vec<_>=(1..=3).map(|n| json!({"transport":"dot","server_name":"one.test","dial_ip":format!("192.0.2.{n}"),"port":853})).collect();
+        p["upstream_groups"] = json!([{"name":"edge","path":"remote","concurrent":2,
+            "answer_allow_ips":["192.0.2.0/24"],"answer_deny_ips":["192.0.2.40","192.0.2.8"],
+            "retry_rcodes":[],"upstreams":members}]);
+        p["default"] = json!("group:edge");
+        let s = run(
+            &p,
+            "a.test",
+            "A",
+            "IP=192.0.2.1 IP=192.0.2.8,192.0.2.1\nIP=192.0.2.40",
+        )
+        .unwrap();
+        let b = &s["batches"];
+        assert_eq!(b[0]["state"], "order_dependent");
+        assert_eq!(b[0]["possibilities"][0]["action"], "eligible");
+        assert_eq!(
+            b[0]["possibilities"][1]["checks"],
+            json!({"count":2,"denied":0,"outside":0,"group_denied":1,"decision":"next_batch"})
+        );
+        assert_eq!(
+            b[1]["possibilities"][0]["checks"],
+            json!({"count":1,"denied":1,"outside":0,"group_denied":1,"decision":"drop"})
+        );
+        assert_eq!(s["final"], "unknown");
+        let missing = run(&p, "a.test", "A", "TIMEOUT IP=192.0.2.8").unwrap();
+        assert_eq!(missing["batches"][1]["state"], "missing");
+        assert_eq!(missing["final"], "unknown");
+    }
+
+    #[test]
     fn group_answer_ranges_handle_parallel_replies_denials_and_missing_batches() {
         let mut p = policy();
         let members:Vec<_>=(1..=5).map(|n| json!({"transport":"dot","server_name":"one.test","dial_ip":format!("192.0.2.{n}"),"port":853})).collect();
