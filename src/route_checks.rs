@@ -268,6 +268,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut via = None;
         let mut group_path = None;
         let mut local_rr = None;
+        let mut srv = None;
         let mut standby = None;
         let mut threshold = None;
         let mut transport = None;
@@ -278,6 +279,9 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut cache_ttl = None;
         for field in fields {
             match field.split_once('=') {
+                Some(("srv", v @ ("targets" | "unavailable" | "none"))) if srv.is_none() => {
+                    srv = Some(v)
+                }
                 Some(("local_rr", v))
                     if local_rr.is_none()
                         && (matches!(v, "none" | "nodata" | "0s")
@@ -385,7 +389,18 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             }
             _ => return Err("unsupported compiled policy".into()),
         };
+        let srv_mode = match (kind, local.as_str(), result["local_rr"].get("srv")) {
+            (_, "none" | "nodata", None) => "none",
+            (33, _, Some(state)) => match state.as_str() {
+                Some("targets") => "targets",
+                Some("unavailable") if result["local_rr"]["count"] == 1 => "unavailable",
+                _ => return Err("unsupported compiled policy".into()),
+            },
+            (33, _, None) | (_, _, Some(_)) => return Err("unsupported compiled policy".into()),
+            _ => "none",
+        };
         if actual != expected
+            || srv.is_some_and(|v| v != srv_mode)
             || local_rr.is_some_and(|v| v != local)
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
@@ -403,6 +418,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = via {
                 failure["via"] = json!(path.via);
                 failure["expected_via"] = json!(v);
+            }
+            if let Some(v) = srv {
+                failure["srv"] = json!(srv_mode);
+                failure["expected_srv"] = json!(v);
             }
             if let Some(v) = local_rr {
                 failure["local_rr"] = json!(local);

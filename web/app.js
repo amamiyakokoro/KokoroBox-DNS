@@ -523,7 +523,7 @@ function updateField(field, value) {
 }
 function splitRule(line) {
   if (line === "nxdomain qtype:65") return {action:"nxdomain", kind:"qtype", value:"65"};
-  const match = /^(local|remote|gray|fallback|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
+  const match = /^(local|remote|gray|fallback|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT|SRV) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
   if (!match) return null;
   const [,action,qtype,kind,value] = match;
   return {action,qtype,kind,value};
@@ -1114,14 +1114,14 @@ async function cacheNext(mode) {
 }
 el("skip_snapshot").onclick = () => cacheNext("cold");
 el("keep_snapshot").onclick = () => cacheNext("save");
+const recordTypes = {1:"A", 5:"CNAME", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA", 33:"SRV", 64:"SVCB", 65:"HTTPS"};
 function describeAnswer(result) {
   const lines = [result.transport.toUpperCase() + " · 127.0.0.1:" + result.listen_port +
     " · " + result.status + " (" + result.rcode + ") · " + (result.elapsed_us / 1000).toFixed(2) + " ms"];
   if (result.truncated) lines.push(t("回覆遭截斷，請改用 TCP 重試。"));
   else {
-    const kinds = {1:"A", 5:"CNAME", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA"};
     for (const r of result.answers) {
-      lines.push([r.owner, kinds[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
+      lines.push([r.owner, recordTypes[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
     }
     if (result.answer_count > result.answers.length) lines.push(t("只顯示前 64 筆回答。"));
     if (result.soa_ttl != null) lines.push("SOA TTL ≤ " + result.soa_ttl + " s");
@@ -1517,7 +1517,8 @@ el("typed_filter").oninput = clearTypedStatus;
 el("typed_add").onclick = () => {
   if (!data || el("workspace").inert) return;
   const field = el("typed_domain"), status = el("typed_status");
-  const domain = logDomain(field.value.trim());
+  const raw = field.value.trim();
+  const domain = logDomain(raw) || serviceDomain(raw);
   const valid = domain.includes(".");
   status.classList.toggle("bad", !valid);
   if (!valid) {
@@ -2020,7 +2021,7 @@ function describeRoute(result) {
     refused:"REFUSED", nxdomain:"NXDOMAIN"};
   const reasons = {suppress_aaaa_domains:"命中 AAAA 停用清單", suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
-    hosts:"Hosts", local_rr:"本地 TXT／MX", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
+    hosts:"Hosts", local_rr:"本地 TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
   const title = result.route === "group"
     ? (result.lookup?.group ? "group:" + result.lookup.group : t("無法判定上游路徑"))
@@ -2043,9 +2044,14 @@ function describeRoute(result) {
     const rr = result.local_rr;
     if (rr?.count === 0 && rr.ttl === null) lines.push(t("本地未設定此類型，回覆 NODATA"));
     else if (Number.isInteger(rr?.count) && rr.count >= 1 && rr.count <= 4 &&
-             Number.isInteger(rr.ttl) && rr.ttl >= 0 && rr.ttl <= 86400)
+             Number.isInteger(rr.ttl) && rr.ttl >= 0 && rr.ttl <= 86400) {
       lines.push(t("本地紀錄 {0} 筆，TTL {1} 秒",rr.count,rr.ttl));
-    else lines.push(t("情境資料缺漏或矛盾，無法判定。"));
+      if (result.qtype === 33) {
+        if (rr.srv === "targets") lines.push(t("已配置 SRV 目標，尚未測試連線。"));
+        else if (rr.srv === "unavailable" && rr.count === 1) lines.push(t("SRV 明確標示服務不可用。"));
+        else lines.push(t("情境資料缺漏或矛盾，無法判定。"));
+      }
+    } else lines.push(t("情境資料缺漏或矛盾，無法判定。"));
   }
   if (result.route === "blocked" && result.rcode === 0) lines.push(t("NODATA · 空回答"));
   const lookup = result.lookup;
@@ -2228,6 +2234,7 @@ async function explain(active, batch = false) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
+          (r.expected_srv && r.expected_srv !== r.srv ? " · " + t("SRV 預期 {0}，設定為 {1}",r.expected_srv,r.srv) : "") +
           (r.expected_local_rr && r.expected_local_rr !== r.local_rr ? " · " + t("本地紀錄預期 {0}，設定為 {1}",r.expected_local_rr,r.local_rr) : "") +
           (r.expected_group_path && r.expected_group_path !== r.group_path ? " · " + t("群組路徑預期 {0}，設定為 {1}",r.expected_group_path,r.group_path) : "") +
           (r.expected_standby && r.expected_standby !== r.standby ? " · " + t("待命模式預期 {0}，設定為 {1}",r.expected_standby,r.standby) : "") +
@@ -2289,7 +2296,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 TXT／MX", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
@@ -2472,6 +2479,14 @@ const logResult = el("log_result"), logCache = el("log_cache"), logQuery = el("s
 let logRequest = 0;
 // Log text is untrusted. Only prefill complete ASCII hostnames, never a
 // pattern, rule fragment or the truncated tail of a long log entry.
+function serviceDomain(raw) {
+  const match = /^_([a-z0-9-]{1,62})\._(tcp|udp)\.(.+)$/i.exec(raw);
+  if (!match || match[1].startsWith("-") || match[1].endsWith("-")) return "";
+  const zone = logDomain(match[3]);
+  if (!zone.includes(".") || /(^|\.)(localhost|in-addr\.arpa|ip6\.arpa)$/.test(zone)) return "";
+  const name = "_" + match[1].toLowerCase() + "._" + match[2].toLowerCase() + "." + zone;
+  return name.length <= 253 ? name : "";
+}
 function logDomain(raw) {
   const name = raw.endsWith(".") ? raw.slice(0,-1) : raw;
   if (name.length > 253 || !/[a-zA-Z]/.test(name) || /[^a-zA-Z0-9.-]/.test(name)) return "";
@@ -2493,10 +2508,10 @@ function rows() {
     const status = ({0:"NOERROR",2:"SERVFAIL",3:"NXDOMAIN",5:"REFUSED"})[r.code] || t("其他或錯誤");
     const cache = {hit:"命中",miss:"未命中",bypass:"略過",unknown:"未記錄"};
     tr.dataset.tone = failed ? "failed" : r.blocked ? "blocked" : r.code === 0 ? "ok" : "other";
-    for (const value of [r.time,r.name,({1:"A",28:"AAAA",12:"PTR",65:"HTTPS"})[r.kind] || r.kind,
+    for (const value of [r.time,r.name,recordTypes[r.kind] || r.kind,
       r.blocked ? t("已封鎖") + " · " + status : status,t(cache[r.cache] || "未記錄")]) {
       const td = document.createElement("td");
-      const name = tr.children.length === 1 && logDomain(r.name);
+      const name = tr.children.length === 1 && (logDomain(r.name) || serviceDomain(r.name));
       if (name) {
         const add = document.createElement("button");
         add.type = "button";

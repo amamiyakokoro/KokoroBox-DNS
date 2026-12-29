@@ -94,7 +94,48 @@ pub(crate) fn valid_rr_owner(name: &str) -> bool {
         && hostname(&name.replace('_', "x")).is_ok()
 }
 
-const INVALID_RR: &str = "expected name TTL TXT text or name TTL MX preference host";
+// Only service names may use underscores in literal routing and filter rules.
+// Keep ordinary hostnames (in particular upstream identities) strict.
+pub(crate) fn service_owner(name: &str) -> bool {
+    let mut labels = name.splitn(3, '.');
+    let (Some(service), Some(proto), Some(zone)) = (labels.next(), labels.next(), labels.next())
+    else {
+        return false;
+    };
+    service.starts_with('_')
+        && (proto.eq_ignore_ascii_case("_tcp") || proto.eq_ignore_ascii_case("_udp"))
+        && zone.contains('.')
+        && valid_name(zone)
+        && valid_rr_owner(name)
+}
+
+const INVALID_RR: &str = "expected name TTL and TXT, MX or SRV data";
+const INVALID_SRV: &str =
+    "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 .";
+pub(crate) const UNAVAILABLE: &str = "0 0 0 .";
+
+fn srv_data(value: &str) -> Result<String, &'static str> {
+    let mut parts = value.split(' ');
+    let mut field = || {
+        parts
+            .next()
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<u16>().ok())
+            .ok_or(INVALID_SRV)
+    };
+    let (priority, weight, port) = (field()?, field()?, field()?);
+    let target = parts.next().ok_or(INVALID_SRV)?;
+    if parts.next().is_some() {
+        return Err(INVALID_SRV);
+    }
+    if value == UNAVAILABLE {
+        return Ok(value.to_string());
+    }
+    if port == 0 || !target.contains('.') {
+        return Err(INVALID_SRV);
+    }
+    Ok(format!("{priority} {weight} {port} {}.", hostname(target)?))
+}
 
 fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'static str> {
     if !line.bytes().all(|b| (32..=126).contains(&b)) {
@@ -121,6 +162,12 @@ fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'sta
         {
             Ok((owner, ttl, "TXT", format!("\"{value}\"")))
         }
+        "SRV" => {
+            if !service_owner(&owner) {
+                return Err(INVALID_SRV);
+            }
+            Ok((owner, ttl, "SRV", srv_data(value)?))
+        }
         "MX" if !owner.contains('_') => {
             let (priority, target) = value.split_once(' ').ok_or(INVALID_RR)?;
             if !priority.bytes().all(|b| b.is_ascii_digit()) || !target.contains('.') {
@@ -144,6 +191,12 @@ fn local_records(lines: &[String]) -> Result<(BTreeSet<String>, Vec<String>), St
         let (seconds, values) = sets
             .entry((owner.clone(), kind))
             .or_insert_with(|| (ttl, BTreeSet::new()));
+        if kind == "SRV"
+            && !values.is_empty()
+            && (value == UNAVAILABLE || values.contains(UNAVAILABLE))
+        {
+            return Err(error("unavailable SRV must be the only SRV for this name"));
+        }
         if ttl != *seconds || values.len() >= 4 || !values.insert(value.clone()) {
             return Err(error(
                 "expected up to four distinct records with one TTL per name and type",
@@ -358,7 +411,7 @@ impl Records {
             rules.push(json!({"matches":["qname $static_names"],"exec":"goto static_route"}));
         }
         if !records.is_empty() {
-            // TXT/MX-only names cannot fall through to wildcard IPs or forwarding.
+            // TXT/MX/SRV-only names cannot fall through to wildcard IPs or forwarding.
             rules.push(json!({"matches":["qname $rr_names"],"exec":"goto local_rr_route"}));
         }
         // An exact owner with no record of the requested type still terminates

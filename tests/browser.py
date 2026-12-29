@@ -851,8 +851,10 @@ def check_typed_rules(tab, lang):
         else:
             assert {"en":"Filter exception applied","zh-Hant":"已套用過濾例外","zh-Hans":"已应用过滤例外"}[lang] in tab.text("test_result")
     tab.click("[data-view=filters]")
-    tab.fill("typed_domain","more.test")
+    tab.fill("typed_domain","_sip._TCP.more.test.")
+    tab.fill("typed_kind","SRV")
     tab.click("#typed_add")
+    assert tab.js("el('rules').value.endsWith('||_sip._tcp.more.test^$dnstype=SRV')")
     assert not tab.text("test_result") and tab.js("el('comparison').hidden")
     tab.fill("test_qtype","A")
     tab.fill("response","nxdomain")
@@ -936,7 +938,7 @@ def check_typed_routes(tab, lang):
     assert tab.js("""(() => {
         const c=el('rule_qtype'); c.focus();
         return document.activeElement===c && c.labels.length===1 && !c.value &&
-            c.getAttribute('aria-describedby')==='rule_scope_hint' && c.options.length===8;
+            c.getAttribute('aria-describedby')==='rule_scope_hint' && c.options.length===9;
     })()""")
     assert tab.js("el('rule_qtype').labels[0].textContent") == {
         "en":"Record type constraint", "zh-Hans":"限定记录类型","zh-Hant":"限定記錄類型"}[lang]
@@ -979,15 +981,22 @@ def check_local_rr(tab,lang):
         const box = el('local_rr');
         box.focus();
         return document.activeElement===box && box.labels.length===1 &&
-            box.getAttribute('aria-describedby')==='local_rr_hint';
+            box.getAttribute('aria-describedby')==='local_rr_hint srv_hint';
     })()""")
-    label = {"en":"Local TXT / MX","zh-Hans":"本地 TXT／MX","zh-Hant":"本地 TXT／MX"}[lang]
+    label = {"en":"Local TXT / MX / SRV","zh-Hans":"本地 TXT／MX／SRV","zh-Hant":"本地 TXT／MX／SRV"}[lang]
+    assert "65535" in tab.text("srv_hint") and "srv=targets" in tab.text("route_srv_options")
+    assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_srv_options')")
+    tab.fill("local_rr","_sip._tcp.home.arpa 0 SRV 2 5 65536 private.test")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert "_tcp" in tab.text("notice") and "private.test" not in tab.text("notice"), tab.text("notice")
     assert "86400" in tab.text("local_rr_hint") and "local_rr=60s" in tab.text("route_rr_options")
     tab.fill("local_rr","mail.home.arpa 65536 MX 65536 private.test")
     tab.click("#preview")
     tab.wait("!el('workspace').inert")
     assert "records.local_rr[0]" in tab.text("notice") and "private.test" not in tab.text("notice")
-    tab.fill("local_rr","mail.home.arpa 0 TXT hidden-text\nmail.home.arpa 20 MX 10 mail.test")
+    tab.fill("local_rr","mail.home.arpa 0 TXT hidden-text\nmail.home.arpa 20 MX 10 mail.test\n"
+             "_sip._tcp.home.arpa 90 SRV 2 5 5060 private.test\n_sip._udp.home.arpa 0 SRV 0 0 0 .")
     tab.click("#preview")
     tab.wait("!el('workspace').inert")
     assert label in tab.text("notice") and "hidden-text" not in tab.text("notice"), tab.text("notice")
@@ -1000,6 +1009,19 @@ def check_local_rr(tab,lang):
         tab.wait("!el('workspace').inert")
         text = tab.text("test_result")
         assert label in text and phrase in text and "hidden-text" not in text, text
+    tab.fill("test_qtype","SRV")
+    for proto,phrase in [("tcp", {"en":"untested","zh-Hant":"尚未測試連線","zh-Hans":"尚未测试连接"}),
+                         ("udp", {"en":"unavailable","zh-Hant":"明確標示服務不可用","zh-Hans":"明确标明服务不可用"})]:
+        tab.fill("test_name",f"_sip._{proto}.home.arpa")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        result = tab.text("test_result")
+        assert phrase[lang] in result and "private.test" not in result,result
+    tab.fill("route_cases","_sip._udp.home.arpa SRV static srv=targets")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    assert all(v in tab.text("batch_result") for v in ("targets","unavailable")),tab.text("batch_result")
+    tab.fill("test_qtype","AAAA")
     tab.fill("route_cases","mail.home.arpa TXT static local_rr=20s")
     tab.click("#verify_routes")
     tab.wait("!el('workspace').inert")
@@ -1008,7 +1030,7 @@ def check_local_rr(tab,lang):
     tab.fill("local_rr","")
     tab.js("el('local_rr').dispatchEvent(new Event('input',{bubbles:true}))")
     assert not tab.text("test_result") and not tab.text("batch_result")
-    print("PASS local TXT/MX editor, TTL zero, NODATA and redacted preview",lang,flush=True)
+    print("PASS local TXT/MX/SRV editor, TTL zero, NODATA and redacted preview",lang,flush=True)
 
 
 def check_required_proxy(tab, lang, summary):
@@ -1224,7 +1246,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1234,7 +1256,7 @@ def check_languages(tab, editor, tmp):
         assert "AGH" in tab.text("bypass_hint")
         assert tab.js("""el('cache_bypass_types').getAttribute('aria-describedby') === 'bypass_type_hint'
             && el('cache_bypass_types').querySelector('legend').textContent.length > 0
-            && el('cache_bypass_types').elements.length === 7
+            && el('cache_bypass_types').elements.length === 8
             && Array.from(el('cache_bypass_types').elements).every(b =>
                b.labels.length === 1 && b.getAttribute('role') === 'switch' && !b.checked)""")
         assert "AGH" in tab.text("bypass_type_hint")
@@ -2136,7 +2158,8 @@ def live_lookup(tab, root):
             udp.sendto(reply(packet,"192.0.2.123"),peer)
             tab.wait("document.getElementById('live_result').textContent.includes('NOERROR')")
             assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
-            for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example.")]:
+            for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example."),
+                                            ("SRV",33,b"\x00\x01\x00\x02\x01\xbb\x03api\x04test\x00","1 2 443 api.test.")]:
                 tab.fill("live_kind",kind)
                 tab.click("#live_send")
                 packet, peer = udp.recvfrom(512)
@@ -2191,7 +2214,13 @@ def check_log_controls(tab):
     select("log_result","0")
     assert "NOERROR" in tab.text("rows") and tab.js("el('rows').children.length === 1")
     select("log_cache","bypass")
-    assert "略過" in tab.text("rows")
+    assert "略過" in tab.text("rows") and "SRV" in tab.text("rows")
+    tab.click("#rows .log-rule")
+    assert tab.text("rule_example") == "remote full:_sip._tcp.private.example"
+    tab.fill("rule_qtype","SRV")
+    tab.js("el('rule_qtype').dispatchEvent(new Event('change',{bubbles:true}))")
+    assert tab.text("rule_example") == "remote qtype:SRV full:_sip._tcp.private.example"
+    tab.click("#rule_cancel")
     select("log_cache","unknown")
     select("log_result","blocked")
     assert "已封鎖" in tab.text("rows")
@@ -2233,7 +2262,8 @@ def overview_cache(tab, root):
     f = Fixture(root)
     f.log.write_bytes(entry(1).replace(b"kbox_query", b"kbox_cache_hit") + entry(1)
                       + entry(2).replace(b"kbox_query", b"kbox_cache_miss") + entry(2, code=2)
-                      + entry(3).replace(b"kbox_query", b"kbox_cache_bypass") + entry(3)
+                      + entry(3,33).replace(b"kbox_query", b"kbox_cache_bypass")
+                      + entry(3,33).replace(b"private.example", b"_sip._tcp.private.example")
                       + entry(4, block=True) + entry(4))
     with f.running("--web-log", f.log):
         tab.go(f.origin + "/")

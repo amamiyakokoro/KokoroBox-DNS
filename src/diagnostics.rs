@@ -113,9 +113,9 @@ impl Language {
             crate::explain::INVALID_ANSWER => ("請輸入 1 至 32 個與 A 或 AAAA 相符的回覆 IP，限 2048 位元組","请输入 1 至 32 个与 A 或 AAAA 匹配的响应 IP，限 2048 字节"),
             "--answer-ips and --proxy on both require stdin" => ("--answer-ips 和 --proxy on 都需要標準輸入，無法併用","--answer-ips 和 --proxy on 都需要标准输入，无法同时使用"),
             "invalid query name" => ("查詢名稱無效", "查询名称无效"),
-            "expected A, AAAA, CNAME, PTR, MX, TXT, SVCB, HTTPS or 1..65535" => (
-                "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、SVCB、HTTPS 或 1..65535",
-                "查询类型须为 A、AAAA、CNAME、PTR、MX、TXT、SVCB、HTTPS 或 1..65535",
+            "expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS or 1..65535" => (
+                "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS 或 1..65535",
+                "查询类型须为 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS 或 1..65535",
             ),
             "missing plugins" => ("缺少外掛清單", "缺少插件清单"),
             "missing tag" => ("缺少外掛標籤", "缺少插件标签"),
@@ -196,9 +196,17 @@ impl Language {
                 "請檢查上游數量、並行數與回退門檻",
                 "请检查上游数量、并发数与回退阈值",
             ),
-            "expected name TTL TXT text or name TTL MX preference host" => (
-                "請填寫名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和主機名",
-                "请填写名称、TTL（0–86400 秒）、TXT 和文本，或 MX、优先级和主机名",
+            "expected name TTL and TXT, MX or SRV data" => (
+                "請填寫名稱、TTL（0–86400 秒）與 TXT、MX 或 SRV 資料",
+                "请填写名称、TTL（0–86400 秒）与 TXT、MX 或 SRV 数据",
+            ),
+            "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 ." => (
+                "SRV 名稱須以 _服務._tcp 或 _服務._udp 開頭，資料為優先值、權重、連接埠及主機名，或 0 0 0 .",
+                "SRV 名称须以 _服务._tcp 或 _服务._udp 开头，数据为优先级、权重、端口及主机名，或 0 0 0 .",
+            ),
+            "unavailable SRV must be the only SRV for this name" => (
+                "已標示服務不可用，不能再加同名 SRV",
+                "已标明服务不可用，不能再加同名 SRV",
             ),
             "expected up to four distinct records with one TTL per name and type" => (
                 "同名同類型最多四筆，內容不可重複，TTL 須一致",
@@ -276,9 +284,9 @@ impl Language {
             "choose global or scoped AAAA suppression" => ("請關閉全域 AAAA 開關或清空指定網域","请关闭全局 AAAA 开关或清空指定域名"),
             "AAAA exception outside suppression scope" => ("AAAA 例外須位於停用範圍內","AAAA 例外须位于停用范围内"),
             "AAAA exception masks a suppression suffix" => ("AAAA 例外不可涵蓋整個指定後綴","AAAA 例外不可覆盖整个指定后缀"),
-            "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SVCB or HTTPS names" => (
-                "略過快取的類型限 A、AAAA、CNAME、MX、TXT、SVCB 或 HTTPS，不可重複",
-                "跳过缓存的类型限 A、AAAA、CNAME、MX、TXT、SVCB 或 HTTPS，不可重复",
+            "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SRV, SVCB or HTTPS names" => (
+                "略過快取的類型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS，不可重複",
+                "跳过缓存的类型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS，不可重复",
             ),
             "cache_bypass_domains requires valid domain suffixes" => (
                 "略過快取清單須使用有效網域後綴",

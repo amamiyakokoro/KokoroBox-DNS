@@ -46,7 +46,7 @@ kokorobox-dns plan SESSION.json
 kokorobox-dns prepare SESSION.json REVISION
 kokorobox-dns metrics SESSION.json
 kokorobox-dns upstream-stats < LOG_WINDOW
-kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR|MX|TXT udp|tcp
+kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR|MX|TXT|SRV udp|tcp
 kokorobox-dns diagnose SESSION.json NAME
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns status SESSION.json NAME A|AAAA --answer-ips < IPS.txt
@@ -90,7 +90,8 @@ import-set checks a local text list from stdin and prints JSON. No policy is cha
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
 Use group_path=direct|remote|require_socks5|none to check the group policy. require_socks5 rejects --proxy off.
-Use local_rr=0s..86400s|nodata|none to check local TXT/MX record TTLs or missing types.
+Use local_rr=0s..86400s|nodata|none to check local TXT/MX/SRV record TTLs or missing types.
+Use srv=targets|unavailable|none to check local SRV data.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
 Use entries=0..1000000|none for the configured cache size, not current occupancy.
 Use standby=always|ondemand|none and threshold=1ms..5000ms|none for timed backups.
@@ -129,7 +130,8 @@ import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
 用 group_path=direct|remote|require_socks5|none 核對群組路徑。require_socks5 拒絕 --proxy off。
-用 local_rr=0s..86400s|nodata|none 核對本地 TXT／MX 的 TTL 或缺少的類型。
+用 local_rr=0s..86400s|nodata|none 核對本地 TXT／MX／SRV 的 TTL 或缺少的類型。
+用 srv=targets|unavailable|none 核對本地 SRV 資料。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
 用 entries=0..1000000|none 核對設定的快取筆數，無法推算當前用量。
 計時備援可核對 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。
@@ -167,7 +169,8 @@ import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
 用 group_path=direct|remote|require_socks5|none 核对组路径。require_socks5 拒绝 --proxy off。
-用 local_rr=0s..86400s|nodata|none 核对本地 TXT／MX 的 TTL 或缺少的类型。
+用 local_rr=0s..86400s|nodata|none 核对本地 TXT／MX／SRV 的 TTL 或缺少的类型。
+用 srv=targets|unavailable|none 核对本地 SRV 数据。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
 用 entries=0..1000000|none 核对设置的缓存条数，无法推算当前用量。
 计时备用可核对 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。

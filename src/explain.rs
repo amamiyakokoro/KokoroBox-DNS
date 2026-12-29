@@ -706,6 +706,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 let mut found = false;
                 let mut count = 0;
                 let mut ttl = None;
+                let mut srv = None;
                 let owner = format!("{name}.");
                 for rr in p.tags.get("local_rr")?["rules"].as_array()? {
                     let mut fields = rr.as_str()?.splitn(5, ' ');
@@ -720,12 +721,27 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                     let code = match fields.next()? {
                         "TXT" => 16,
                         "MX" => 15,
+                        "SRV" => 33,
                         _ => return None,
                     };
-                    if fields.next()?.is_empty() {
+                    let value = fields.next()?;
+                    if value.is_empty() {
                         return None;
                     }
                     if code == kind {
+                        if kind == 33 {
+                            let state = if value == crate::records::UNAVAILABLE {
+                                "unavailable"
+                            } else {
+                                "targets"
+                            };
+                            if srv
+                                .replace(state)
+                                .is_some_and(|prior| prior != state || state == "unavailable")
+                            {
+                                return None;
+                            }
+                        }
                         if ttl.replace(seconds).is_some_and(|prior| prior != seconds) {
                             return None;
                         }
@@ -736,6 +752,9 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                     return None;
                 }
                 report["local_rr"] = json!({"count":count,"ttl":ttl});
+                if let Some(state) = srv {
+                    report["local_rr"]["srv"] = json!(state);
+                }
                 report["rcode"] = json!(0);
                 ("static", "local_rr")
             }
@@ -797,7 +816,7 @@ fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
         return Err("invalid query name");
     }
     let kind =
-        qtype(kind).ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, SVCB, HTTPS or 1..65535")?;
+        qtype(kind).ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS or 1..65535")?;
     Ok((query, kind))
 }
 

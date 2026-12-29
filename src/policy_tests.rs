@@ -19,6 +19,104 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn srv_records_and_forwarding_preserve_service_semantics() {
+    let mut p = policy();
+    p["records"] = json!({"local_rr":[
+        "_SIP._TCP.home.arpa 0 SRV 65535 0 1 SIP.home.arpa",
+        "_sip._tcp.home.arpa 0 SRV 0 65535 65535 spare.home.arpa",
+        "_sip._tcp.home.arpa 25 TXT companion",
+        "_sip._udp.home.arpa 86400 SRV 0 0 0 .",
+        "_dns._udp.home.arpa 60 SRV 0 0 53 ns.home.arpa",
+        "_off._tcp.home.arpa 60 TXT hello"]});
+    p["filter"] = json!({"enabled":true,"rules":["||_dns._udp.home.arpa^$dnstype=SRV"]});
+    p["ordered_rules"] = json!([
+        "local qtype:SRV full:_sip._tcp.video.test",
+        "remote domain:video.test"
+    ]);
+    p["resolution"] = json!({"cache_entries":256,"cache_bypass_types":["SRV"]});
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "local_rr")["args"]["rules"][0],
+        "_sip._tcp.home.arpa. 0 IN SRV 65535 0 1 sip.home.arpa."
+    );
+    let model = serde_json::from_value(p).unwrap();
+    let plan = crate::explain::predict(&model, "_SIP._TCP.home.arpa.", "33").unwrap();
+    assert_eq!(plan["local_rr"], json!({"count":2,"ttl":0,"srv":"targets"}));
+    assert!(!plan.to_string().contains("spare.home.arpa"));
+    let cases = "_sip._tcp.home.arpa SRV static local_rr=0s srv=targets via=none
+        _sip._tcp.home.arpa TXT static local_rr=25s srv=none
+        _sip._udp.home.arpa SRV static local_rr=86400s srv=unavailable
+        _off._tcp.home.arpa SRV static local_rr=nodata srv=none
+        _dns._udp.home.arpa SRV blocked srv=none
+        _dns._udp.home.arpa A static local_rr=nodata
+        _other._tcp.home.arpa SRV refused srv=none
+        _sip._tcp.video.test 33 local 1 cache=bypass srv=none
+        _sip._tcp.video.test TXT remote 2 cache=eligible";
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let report = check(cases).unwrap();
+    assert_eq!(report["passed"], 9, "{report}");
+    let mismatch = check("_sip._udp.home.arpa SRV static srv=targets").unwrap();
+    assert_eq!(mismatch["failures"][0]["srv"], "unavailable");
+    for bad in ["srv=healthy", "srv=targets srv=none", "srv=", "srv=TARGETS"] {
+        assert!(check(&format!("_sip._tcp.home.arpa SRV static {bad}")).is_err());
+    }
+}
+
+#[test]
+fn srv_rejects_invalid_owners_targets_fields_and_mixed_availability() {
+    let mut p = policy();
+    for owner in [
+        "sip.test",
+        "sip._tcp.zone.test",
+        "_sip._tcp",
+        "_sip._sctp.zone.test",
+        "_sip._udp.192.0.2.1",
+        "_sip._udp._zone.test",
+        "_sip._tcp.test.localhost",
+    ] {
+        p["records"] = json!({"local_rr":[format!("{owner} 1 SRV 0 1 443 private.test")]});
+        assert!(compile(p.clone()).is_err(), "{owner}");
+    }
+    let row = |s: &str| format!("_api._tcp.zone.test 60 SRV {s}");
+    for data in [
+        "65536 0 1 x.test",
+        "0 65536 1 x.test",
+        "0 0 65536 x.test",
+        "0 -1 1 x.test",
+        "0 0 +1 x.test",
+        "1 0 0 .",
+        "0 0 0 x.test",
+        "0 0 1 .",
+        "1 1 1 192.0.2.8",
+        "1 1 2 private.test.",
+        "0 2 3 _alias.test",
+        "0 1 2 x.test extra",
+        "0 1 2",
+        "0 1  2 x.test",
+        "0 1 2 x.test\n$INCLUDE x",
+    ] {
+        p["records"] = json!({"local_rr":[row(data)]});
+        let err = compile(p.clone()).unwrap_err();
+        assert!(
+            err.contains("records.local_rr[0]") && !err.contains("private.test"),
+            "{err}"
+        );
+    }
+    let unavailable = row("0 0 0 .");
+    let a = row("1 0 80 x.test");
+    for rows in [
+        json!([a, unavailable]),
+        json!([unavailable, a]),
+        json!([a, row("01 00 080 X.TEST")]),
+    ] {
+        p["records"] = json!({"local_rr":rows});
+        assert!(compile(p.clone())
+            .unwrap_err()
+            .contains("records.local_rr[1]"));
+    }
+}
+
+#[test]
 fn local_rr_is_optional_typed_and_terminal() {
     let mut p = policy();
     let ordinary = compile(p.clone()).unwrap();
@@ -865,6 +963,7 @@ fn typed_routes_are_strict_and_keep_group_limits() {
         ("CNAME", 5),
         ("MX", 15),
         ("TXT", 16),
+        ("SRV", 33),
         ("SVCB", 64),
         ("HTTPS", 65),
     ];
@@ -2056,9 +2155,11 @@ fn cache_type_bypass_is_optional_validated_and_disjoint_in_logs() {
         assert!(compile(p.clone()).is_err());
     }
     p["resolution"]["cache_bypass_types"] =
-        json!(["TXT", "A", "AAAA", "MX", "SVCB", "HTTPS", "CNAME"]);
+        json!(["TXT", "A", "AAAA", "MX", "SVCB", "HTTPS", "CNAME", "SRV"]);
     let model: Policy = serde_json::from_value(p.clone()).unwrap();
-    for kind in ["A", "AAAA", "MX", "5", "txt", "SVCB", "HTTPS", "65535"] {
+    for kind in [
+        "A", "AAAA", "MX", "5", "txt", "SVCB", "HTTPS", "SRV", "65535",
+    ] {
         let plan = crate::explain::predict(&model, "x.test", kind).unwrap();
         assert_eq!(plan["lookup"]["cache_bypass_type_match"], kind != "65535");
         assert_eq!(plan["lookup"]["cache_eligible"], kind == "65535");

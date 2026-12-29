@@ -25,14 +25,15 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [本地 SRV 服務探索](docs/guide.zh-Hant.md#本地-srv-服務探索)（0.4.0 之後的開發版）支援多目標與明確不可用，分流、過濾、快取可指定 SRV。 | CLI、雙 Web 與批次試算以 `srv=` 區分設定。[回環測試](tests/trusted.py) 核對 UDP／TCP、私有區、同名 A 快取與 SOCKS5。[AGH 測試](tests/agh.py) 核對前端攔截及放行。不驗證服務連通性。 |
 | P1 | [本地 TXT 及 MX](docs/guide.zh-Hant.md#本地-txt-及-mx)（0.4.0 之後的開發版）支援明列 TTL、多筆回答及精確 Hosts 共存。 | CLI、雙 Web 草稿、試算與受管手動查詢。[MosDNS 回環](tests/trusted.py) 核對正向紀錄、轉址和缺少類型不轉送。[AGH 串接](tests/agh.py) 核對前端過濾。未涵蓋完整權威區域或動態更新。 |
 | P1 | [群組強制使用 SOCKS5](docs/guide.zh-Hant.md#群組強制使用-socks5)（0.4.0 之後的開發版）拒絕因停用代理而改用直連。 | CLI 和雙 Web 支援 `require_socks5`。批次可分別核對 `group_path=` 與 `via=`。[回環代理](tests/trusted.py) 核對並行與備援對端，[AGH](tests/agh.py) 核對代理中斷及本地對照。真實出口與長期穩定性另驗。 |
-| P1 | [按查詢類型略過後端快取](docs/guide.zh-Hant.md#按查詢類型略過後端快取)（0.4.0 之後的開發版）可讓同名 TXT 重新查詢、A 繼續快取。 | CLI、雙 Web、單筆及批次試算支援七種查詢類型。[MosDNS 測試](tests/trusted.py) 覆蓋群組、灰名單、備援和寫入上限。[雙核心測試](tests/agh.py) 覆蓋負面回答、重疊計數和 AGH 獨立快取。未驗證正式出口或長期負載。 |
+| P1 | [按查詢類型略過後端快取](docs/guide.zh-Hant.md#按查詢類型略過後端快取)（0.4.0 之後的開發版）可讓同名 TXT 重新查詢、A 繼續快取。 | CLI、雙 Web、單筆及批次試算支援八種查詢類型。[MosDNS 測試](tests/trusted.py) 覆蓋群組、灰名單、備援和寫入上限。[雙核心測試](tests/agh.py) 覆蓋負面回答、重疊計數和 AGH 獨立快取。未驗證正式出口或長期負載。 |
 | P1 | [群組同步待命](docs/guide.zh-Hant.md#群組同步待命)（0.4.0 之後的開發版）可選擇提前查詢所有備援批次，預設按需啟動。 | CLI 與雙 Web 支援情境試算和 `standby=`、`threshold=` 核對。[回環測試](tests/trusted.py) 區分提前查詢與採用答案，涵蓋三批、並行、SOCKS5 和中斷。[雙核心驗證](tests/agh.py) 核對快取與 AAAA 停止。未驗證正式延遲、額外流量與上游容量。 |
 | P1 | [限制後端快取 TTL](docs/guide.zh-Hant.md#限制後端快取-ttl)（0.4.0 之後的開發版）可對 NOERROR 設定寫入前的上限，與回覆上限分開管理。 | CLI、雙 Web 與批次試算支援 `cache_ttl=`。[回環測試](tests/trusted.py) 核對灰名單、備援、群組、略過和負面回答。[AGH](tests/agh.py) 與[快照](tests/persistence.py) 核對到期回源。NXDOMAIN 和 SERVFAIL 的固定期限仍由核心決定。未驗證正式負載及客戶端。 |
 | P1 | [群組快取筆數](docs/guide.zh-Hant.md#群組快取筆數)（0.4.0 之後的開發版）可繼承、獨立啟用或停用每組 MosDNS 快取，CLI 與雙 Web 支援 `entries=` 驗收。 | [回環測試](tests/trusted.py) 核對 DDNS、略過與計數。[雙層快取](tests/agh.py) 區分 AGH 到期與回源。[快照測試](tests/persistence.py) 核對群組重啟、容量變更與 64 分片邊界。未驗證實際記憶體與正式負載。 |
 | P1 | [限制群組回覆 IP](docs/guide.zh-Hant.md#限制群組回覆-ip)（0.4.0 之後的開發版）可指定每組允許的 IPv4／IPv6 網段，捨棄含範圍外位址的整份回答。 | CLI、兩套 Web 編輯器及故障試算共用策略。[核心驗證](tests/trusted.py) 涵蓋直連並行、SOCKS5、混合答案、全域拒絕、末批失敗與恢復。[AGH 串接](tests/agh.py) 核對備援快取。未驗證正式網段或出口，無法證明回覆真偽。 |
-| P1 | [按網域和記錄類型分流](docs/guide.zh-Hant.md#按網域和記錄類型分流)（0.4.0 之後的開發版）可在優先規則限定七種查詢類型，支援具名群組。 | CLI、雙 Web 編輯器、試算定位及批次驗收共用規則。[MosDNS 測試](tests/trusted.py) 核對 UDP／TCP、轉址、直連及 SOCKS5 實收查詢。[AGH 測試](tests/agh.py) 核對同名 A／AAAA 與快取隔離。未驗證正式清單與代理出口。 |
+| P1 | [按網域和記錄類型分流](docs/guide.zh-Hant.md#按網域和記錄類型分流)（0.4.0 之後的開發版）可在優先規則限定八種查詢類型，支援具名群組。 | CLI、雙 Web 編輯器、試算定位及批次驗收共用規則。[MosDNS 測試](tests/trusted.py) 核對 UDP／TCP、轉址、直連及 SOCKS5 實收查詢。[AGH 測試](tests/agh.py) 核對同名 A／AAAA 與快取隔離。未驗證正式清單與代理出口。 |
 | P1 | [按網域控制 AAAA](docs/guide.zh-Hant.md#按網域控制-aaaa)（0.4.0 之後的開發版）可選全域或指定後綴停用，保留雙棧例外。 | CLI、雙 Web 編輯器、草稿和批次試算共用編譯規則。[MosDNS 回環案例](tests/trusted.py) 核對轉址、過濾、快取、直連及 SOCKS5 實收查詢。[AGH 串接](tests/agh.py) 核對停用先於群組備援、例外維持正常分流。未驗證現場客戶端快取和 IPv6 網路。 |
 | P1 | [空位址備援](docs/guide.zh-Hant.md#空位址備援)（0.4.0 之後的開發版）可逐群組選擇在非末批缺少所求 A／AAAA 時重試，預設關閉。 | CLI、兩套 Web 編輯器與並行試算共用策略。[MosDNS 案例](tests/trusted.py) 涵蓋主批、並行、SOCKS5、別名、末批與拒絕 IP。[AGH 案例](tests/agh.py) 核對兩層快取和最終 CNAME 封鎖。未驗證正式上游過濾、出口與長期影響。 |
 | P1 | [過濾上游 CNAME 目標](docs/guide.zh-Hant.md#過濾上游-cname-目標)（0.4.0 之後的開發版）支援獨立後綴清單、CLI 與雙 Web 的假設目標試算。 | [MosDNS 回環案例](tests/trusted.py) 涵蓋多段別名、灰名單、計時回退、具名群組、DDNS、UDP／TCP 快取與三種回覆。[AGH 串接](tests/agh.py) 檢查 NODATA 和封鎖計數。僅檢查選定回答中的 CNAME 目標，未驗證別名鏈、正式清單與用戶端快取。 |

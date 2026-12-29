@@ -225,7 +225,7 @@ python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/o
 
 在 Web「分流與代理 → 優先規則」新增或編輯一行，選擇「限定記錄類型」並核對預覽。保留「所有類型」會沿用舊格式。上方較寬的規則仍可能先命中，請把例外排在通用規則之前。加入表單與儲存草稿都不會變更運行中的 DNS。
 
-- 格式為 `動作 qtype:類型 名稱條件`。每行只選一個大寫的 A、AAAA、CNAME、MX、TXT、SVCB 或 HTTPS。適用於 `local`、`remote`、`gray`、`fallback` 和具名群組，例如 `group:media qtype:AAAA wildcard:*.video.test`。群組須先定義。支援既有五種名稱條件，必須同時符合名稱和查詢類型。
+- 格式為 `動作 qtype:類型 名稱條件`。每行只選一個大寫的 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS。適用於 `local`、`remote`、`gray`、`fallback` 和具名群組，例如 `group:media qtype:AAAA wildcard:*.video.test`。群組須先定義。支援既有五種名稱條件，必須同時符合名稱和查詢類型。
 - 比對單筆 IN 問題，轉址後採用目標名稱。PTR、本地紀錄、私有區、廣告過濾及 AAAA 停用仍優先。`qtype:CNAME` 只選擇查詢類型，回覆別名另見 [CNAME 目標過濾](#過濾上游-cname-目標)。`HTTPS` 指記錄類型，傳輸方式仍由上游決定。
 - 不接受缺少名稱條件的轉送、數字類型、PTR 或多種類型的組合。原有 `nxdomain qtype:65` 是獨立的 HTTPS 封鎖特例。匯入 `domain_set` 仍會產生不限定類型的規則。敏感名稱要逐類型核對未命中時會走的路徑。
 
@@ -584,7 +584,7 @@ kokorobox-dns query runtime/policy.web/session.json localhost A udp
 kokorobox-dns query runtime/policy.web/session.json localhost AAAA tcp
 ```
 
-支援 A、AAAA、CNAME 和反向名稱 PTR。開發版另支援 TXT 和 MX。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
+支援 A、AAAA、CNAME 和反向名稱 PTR。開發版另支援 TXT、MX 及 SRV。SRV 顯示優先值、權重、連接埠及目標名稱。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
 
 不使用系統解析器或額外代理，無 EDNS，單次時限約兩秒。UDP 截斷時明示 TRUNCATED，請自行用 TCP 重查。傳輸失敗不改走其他路徑。查詢結果不能證明實際勝出的上游、代理出口、快取命中或 DNSSEC 驗證。
 
@@ -672,7 +672,7 @@ bin=./target/debug/kokorobox-dns
 "$bin" explain examples/advanced.json remote.example HTTPS --proxy off
 ```
 
-[explain](../src/explain.rs) 先編譯策略，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用策略的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、SVCB、HTTPS 或 1–65535 的十進位編號。
+[explain](../src/explain.rs) 先編譯策略，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用策略的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、SRV、SVCB、HTTPS 或 1–65535 的十進位編號。
 
 - JSON 固定標示 `mode: offline`。`route` 和 `reason` 分別指出處理路徑及原因，另列 `redirected`、`filter_exception` 和明確拒絕時的 `rcode`。靜態路徑不保證該記錄類型有答案。
 - CLI 和 Web 的試算在進入優先規則後才產生 `ordered_trace`。如果有匹配或標記提示，`matches` 依順序列出符合條件的規則編號與類型，只有第一條決定結果。`rule` 是從 1 起算的 `ordered_rules` 項次，包含 `nxdomain qtype:65`。轉址後以目標比對。提早命中過濾或本地答案時不掃描後續優先規則。
@@ -759,7 +759,7 @@ CASES
 
 - 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
-- `local_rr=` 核對[本地 TXT／MX](#本地-txt-及-mx) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
+- `local_rr=` 核對[本地 TXT／MX](#本地-txt-及-mx) 或 [SRV](#本地-srv-服務探索) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
 - `group_path=` 核對具名群組的 `direct`、`remote` 或 `require_socks5` 模式。未選用群組填 `none`，包含一般境外轉送。指定後，失敗項列出 `expected_group_path` 和 `group_path`。
 - 未填 `via=` 的舊樣本維持原本判定。若有指定且案例失敗，報告另列 `expected_via` 和 `via`。未知方式、缺少必要的上游設定或無法判讀的轉送資料都會拒絕整批。此處只核對配置，不建立連線，也不代表每個上游都曾收到查詢。
@@ -883,7 +883,7 @@ localhost A loopback cache=none cache_ttl=none ttl=none
 }
 ```
 
-- 可選 `A`、`AAAA`、`CNAME`、`MX`、`TXT`、`SVCB`、`HTTPS`，須使用大寫且不可重複。省略或空陣列保留原行為。比對問題的 QTYPE，例如 A 回覆中含 CNAME 仍按 A 判斷。PTR 另走本地處理。
+- 可選 `A`、`AAAA`、`CNAME`、`MX`、`TXT`、`SRV`、`SVCB`、`HTTPS`，須使用大寫且不可重複。省略或空陣列保留原行為。比對問題的 QTYPE，例如 A 回覆中含 CNAME 仍按 A 判斷。PTR 另走本地處理。
 - 套用於所有網域及已啟用快取的路徑，包含具名群組、灰名單和備援。只要命中類型、網域或 DDNS 其中一項，便跳過 MosDNS 的快取讀寫和 `cache_ttl_max`，含負面回答。重疊只計一次略過。DDNS 和一般回覆 TTL 上限仍有效。本地紀錄、攔截、分流及上游選擇的優先順序不變。
 - `explain` 在有類型清單且該路徑啟用快取時回傳 `lookup.cache_bypass_type_match`。該路徑停用快取時仍為 `cache=off`，沒有上游查找時為 `cache=none`。以 `examples/policy.json` 合併上例，可作以下離線批次試算。
 
@@ -928,7 +928,7 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 | `records` 欄位 | 語法與處理 |
 |---|---|
 | `hosts` | `nas.home.arpa 192.0.2.5 2001:db8::5`。精確匹配，僅接受一筆主機名配一個或多個位址。未設定的記錄類型回空答案，不轉發。 |
-| `local_rr` | 開發版的[本地 TXT 及 MX](#本地-txt-及-mx)，可與同名的精確 Hosts 並存。 |
+| `local_rr` | 開發版的[本地 TXT 及 MX](#本地-txt-及-mx)，可與同名的精確 Hosts 並存。另支援[本地 SRV 服務探索](#本地-srv-服務探索)。 |
 | `wildcard_hosts` | `*.lab.home.arpa 192.0.2.7 2001:db8::7`。僅限最左側一個完整標籤，固定後綴至少兩段，不能重複，最多 256 筆。 |
 | `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。找不到本地記錄時預設回 REFUSED。 |
 | `ptr_nxdomain` | 開發版選填反向區後綴陣列，例如 `["127.in-addr.arpa","ip6.arpa"]`。靜態 PTR 優先，命中此區的其餘 PTR 回 NXDOMAIN。未命中仍拒絕，不向上游轉發。 |
@@ -937,9 +937,40 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 | `redirects` | `files.home.arpa nas.home.arpa`。單次精確改寫，回覆含 CNAME。來源不可與精確 Hosts 或本地 TXT／MX 同名。禁止串接與循環。來源或目標涉及私有區時，目標須有啟用的精確紀錄。 |
 | `private_domains` | 額外保護的後綴，如 `office.example`。內建 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa`。區內未指定的名稱回 REFUSED。 |
 
+#### 本地 SRV 服務探索
+
+**0.4.0 之後的開發版**。服務探索可以讓用戶端從 DNS 取得一組主機和連接埠。在「本地紀錄 → 固定解析 → 本地 TXT／MX／SRV」每行填入一筆，或合併以下策略。儲存草稿不會套用到執行中的服務。
+
+```json
+{
+  "records": {
+    "hosts": ["one.home.arpa 192.0.2.10", "two.home.arpa 192.0.2.11"],
+    "local_rr": [
+      "_sip._tcp.home.arpa 60 SRV 10 5 5060 one.home.arpa",
+      "_sip._tcp.home.arpa 60 SRV 20 0 5061 two.home.arpa",
+      "_sip._udp.home.arpa 0 SRV 0 0 0 ."
+    ]
+  }
+}
+```
+
+- 名稱採 `_服務._tcp.網域` 或 `_服務._udp.網域`，網域至少兩段。名稱及一般目標省略尾點。各欄用一個空格分隔，TTL 為 0–86400 秒。同名最多四筆不同的 SRV，TTL 須一致。可另設同名 TXT。
+- `SRV` 後依序為優先值、權重、連接埠及目標。前兩者為 0–65535，埠為 1–65535。用戶端優先考慮較小的優先值，同優先值才依權重選擇。不要依賴回覆順序。目標應有自己的 A 或 AAAA，請另行配置並核對。編譯器只檢查格式，不會查詢或連線驗證目標。
+- 單獨使用 `0 0 0 .` 明確標示服務不可用。這是一筆 SRV 回答，不能和同名服務目標混用。精確名稱上缺少所查類型時回空答案，不送往上游。私有區未列出的名稱仍受原有防護。AGH 若先行過濾或快取，可能看不到最新的本地答案。
+- 對轉送的查詢可用 `remote qtype:SRV full:_sip._tcp.video.test`、`||_sip._tcp.video.test^$dnstype=SRV` 及 `"cache_bypass_types": ["SRV"]` 分別做分流、過濾和略過快取。過濾仍先於本地紀錄及分流。SRV 指向的主機名稱不繼承原查詢的分流或快取選項。
+- Web 試算及 CLI `explain` 只顯示筆數、TTL 和目標設定狀態，不列出目標。批次的 `srv=targets` 要求配置目標，`srv=unavailable` 要求明確停用，`srv=none` 表示無本地 SRV 資料，請同時核對路徑。以下案例使用上方策略。
+
+```text
+_sip._tcp.home.arpa SRV static local_rr=60s srv=targets via=none
+_sip._udp.home.arpa 33 static local_rr=0s srv=unavailable
+_sip._tcp.home.arpa AAAA static local_rr=nodata srv=none
+```
+
+若已啟動此策略，可在「運行狀態」手動查詢 SRV，或執行 `kokorobox-dns query runtime/policy.web/session.json _sip._tcp.home.arpa SRV tcp`。查詢會顯示實際目標。此功能不做連線探測、自動故障切換、mDNS 廣播或完整 DNS-SD 瀏覽。
+
 #### 本地 TXT 及 MX
 
-**0.4.0 之後的開發版**。在「本地紀錄 → 固定解析 → 本地 TXT／MX」每行輸入一筆，或將下例合併至策略。Web 儲存只產生草稿，必須另外啟用新設定才會改變查詢結果。省略或清空清單可保留原本的解析行為。
+**0.4.0 之後的開發版**。在「本地紀錄 → 固定解析 → 本地 TXT／MX／SRV」每行輸入一筆，或將下例合併至策略。Web 儲存只產生草稿，必須另外啟用新設定才會改變查詢結果。省略或清空清單可保留原本的解析行為。
 
 ```json
 {
@@ -1183,7 +1214,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 }
 ```
 
-- `$dnstype=` 限用於以上兩種後綴格式，包含名稱本身與子網域。接受大寫 A、AAAA、CNAME、MX、TXT、SVCB、HTTPS，以 `|` 分隔。空值、重複、數字、反選、其他修飾符或套在純網域與 Hosts 行都會被拒絕。關閉過濾時仍驗證語法。PTR 依原本的反查策略處理。
+- `$dnstype=` 限用於以上兩種後綴格式，包含名稱本身與子網域。接受大寫 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS，以 `|` 分隔。空值、重複、數字、反選、其他修飾符或套在純網域與 Hosts 行都會被拒絕。關閉過濾時仍驗證語法。PTR 依原本的反查策略處理。
 - 同一名稱與類型只要有符合的例外，即可略過當次過濾，包括沒有指定類型的封鎖。未指定類型的例外也適用於指定類型的封鎖。例外不會跳過其他分流規則，轉址目標會再次過濾。`$dnstype=CNAME` 只看問題中的查詢類型。要檢查其他類型回覆中的 CNAME，請使用下一節的目標清單。預覽分列通用及限定類型的編譯項目數。多類型規則每類各計一次，同一類型的重複項目只計一次。
 - `filter.response` 適用於**所有封鎖**。建議選 `nodata`，由 MosDNS 回 NOERROR（RCODE 0）且不提供所求記錄，轉址可能保留 CNAME。預設 `nxdomain` 代表整個名稱不存在，下游快取可能影響其他類型。`refused` 代表拒絕查詢。請另行核對實際用戶端的快取及重試行為。
 - 可將範例的 `filter` 加入 [範例策略](../examples/policy.json)，在 Web 或 `kokorobox-dns route-check POLICY.json` 的標準輸入使用以下案例。另用 `kokorobox-dns explain POLICY.json media.example HTTPS` 檢查 `blocked` 與 `rcode: 0`。試算僅檢查後端設定，不發 DNS 查詢。AGH 的前端封鎖或快取可能先行回答。

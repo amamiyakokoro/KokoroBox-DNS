@@ -567,6 +567,56 @@ def scoped_aaaa_check(core, trusted, root, contexts):
     print("PASS scoped/global AAAA, suffix exceptions, redirects, filter order, cache, direct and SOCKS5 UDP/TCP",flush=True)
 
 
+def srv_check(core, trusted, root, contexts):
+    """SRV answers are DNS data. Never connect to the advertised targets."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "dot", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        service = "_sip._tcp.home.arpa"
+        routed = "_sip._tcp.video.test"
+        records = dict(hosts=["one.home.arpa 192.0.2.66"],
+                       local_rr=[f"{service} 0 SRV 10 0 1 one.home.arpa",
+                                 f"{service} 0 SRV 65535 65535 65535 two.home.arpa",
+                                 f"{service} 30 TXT companion",
+                                 "_sip._udp.home.arpa 86400 SRV 0 0 0 .",
+                                 "_blank._udp.home.arpa 60 TXT only",
+                                 "_hidden._tcp.home.arpa 60 SRV 0 0 443 hidden.test"])
+        options = dict(cache_entries=128, cache_bypass_types=["SRV"], response_ttl_max=12)
+        rules = [f"remote qtype:SRV full:{routed}", "local domain:video.test", "remote domain:home.arpa"]
+        filtering = dict(enabled=True, rules=["||_hidden._tcp.home.arpa^$dnstype=SRV"])
+        with start(Path(tmp), core, trusted, local, remote, relay, True, "resolver.test",
+                   options, records=records, filtering=filtering, ordered=rules) as port:
+            session = Path(tmp)/"policy.web"/"session.json"
+            def srv(name, tcp):
+                report = json.loads(subprocess.check_output(
+                    [CLI, "query", session, name, "SRV", "tcp" if tcp else "udp"], timeout=10))
+                assert report["rcode"] == 0 and not report["truncated"], report
+                return sorted((r["type"], r["ttl"], r["value"]) for r in report["answers"])
+
+            for tcp in (False, True):
+                assert srv(service.upper()+".", tcp) == [
+                    (33, 0, "10 0 1 one.home.arpa."), (33, 0, "65535 65535 65535 two.home.arpa.")]
+                assert srv("_sip._udp.home.arpa", tcp) == [(33, 86400, "0 0 0 .")]
+                assert not srv("_blank._udp.home.arpa", tcp)
+                txt = answers(port, tcp, service, 16)
+                assert txt == [(16, 30, b"\x09companion")], txt
+                assert not answers(port, tcp, service, 1)
+                assert not answers(port, tcp, "_hidden._tcp.home.arpa", 33, 3)
+                assert not answers(port, tcp, "_absent._tcp.home.arpa", 33, 5)
+                assert answers(port, tcp, "one.home.arpa")[0][2] == ip_address("192.0.2.66").packed
+            assert not local.peers and not remote.peers and not relay.targets
+            for tcp in (False, True):
+                for number in (5060, 5061):
+                    remote.records[routed, 33] = (0, 60, [(10, 5, number, "proxy.test")])
+                    assert srv(routed, tcp) == [(33, 12, f"10 5 {number} proxy.test.")]
+                assert answers(port, tcp, routed)[0][2] == ip_address(local.ip).packed
+            assert remote.questions == [(routed, 33)] * 4, remote.questions
+            assert local.questions == [(routed, 1)], local.questions
+        check_connections(local, remote, relay, True)
+    print("PASS SRV local multi-target, unavailable, empty, blocked, direct A cache, SOCKS5 DoT SRV bypass UDP/TCP", flush=True)
+
+
 def local_rr_check(core, trusted, root, contexts):
     """Observe real replies and ensure absent types do not reach any resolver."""
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
@@ -1467,6 +1517,7 @@ def run(core, openssl, root, expiry):
     aaaa_policy_check(core, trusted, root, (local, remote))
     scoped_aaaa_check(core, trusted, root, (local, remote))
     local_rr_check(core, trusted, root, (local, remote))
+    srv_check(core, trusted, root, (local, remote))
     wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))
     typed_route_check(core, trusted, root, (local, remote))

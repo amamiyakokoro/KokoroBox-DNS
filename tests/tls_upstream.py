@@ -120,6 +120,13 @@ def _response(question, kind, rcode, ttl, addresses, cnames=()):
         if kind == 16:  # One ASCII character-string per synthetic TXT record.
             text = value.encode("ascii")
             data = bytes([len(text)]) + text
+        elif kind == 33:
+            priority, weight, port, target = value
+            labels = target.split(".")
+            if len(target) > 253 or not all(1 <= len(label) <= 63 for label in labels):
+                raise ValueError("invalid test SRV target")
+            data = struct.pack("!HHH", priority, weight, port)
+            data += b"".join(bytes([len(label)]) + label.encode("ascii") for label in labels) + b"\0"
         else:
             addr = ip_address(value)
             if kind != (1 if addr.version == 4 else 28):
@@ -142,7 +149,7 @@ class Upstream(ThreadingTCPServer):
             raise ValueError("expected dot or doh")
         self.context, self.transport, self.ip = context, transport, ip
         self.peers, self.snis, self.requests, self.errors = [], [], [], []
-        # (lowercase name, qtype) -> (rcode, ttl, addresses or TXT strings[, ordered CNAME targets])
+        # (lowercase name, qtype) -> (rcode, ttl, addresses, TXT strings or SRV tuples[, ordered CNAME targets])
         self.doh_path = "/dns-query"
         self.records = {}
         self.questions = []

@@ -1281,13 +1281,17 @@ class Native(unittest.TestCase):
         reference = Editor(f.source, f.cli, f.root/"python", None)
         with f.running():
             for bad in (None, "test", [False], ["home.test 60 TXT a\nb.test 0 MX 0 c.test"],
-                        ["home.test 0 TXT yes","home.test 10 TXT no"]):
+                        ["home.test 0 TXT yes","home.test 10 TXT no"],
+                        ["_sip._udp.home.arpa 90 SRV 1 2 65536 invalid.test"],
+                        ["_sip._udp.home.arpa 90 SRV 0 0 0 .", "_sip._udp.home.arpa 90 SRV 1 2 53 x.test"]):
                 invalid = dict(revision=0,settings=dict(records=dict(local_rr=bad)))
                 for action in ("/api/preview","/api/save"):
                     self.assertEqual(f.request(action,invalid)[0],400)
                     with self.assertRaises(ValueError):
                         reference.request(action,invalid)
-            rows=["check.home.arpa 0 TXT hidden-data","check.home.arpa 300 MX 5 mail.home.arpa"]
+            rows=["check.home.arpa 0 TXT hidden-data","check.home.arpa 300 MX 5 mail.home.arpa",
+                  "_sip._tcp.home.arpa 90 SRV 1 2 5060 private-target.test",
+                  "_sip._udp.home.arpa 0 SRV 0 0 0 ."]
             q = dict(name="check.home.arpa",qtype="TXT")
             for rev, items in enumerate((rows, [])):
                 body = dict(revision=rev,settings=dict(records=dict(local_rr=items)))
@@ -1295,15 +1299,22 @@ class Native(unittest.TestCase):
                 self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
                 if items:
                     self.assertEqual(plan["local_rr"],dict(count=1,ttl=0))
-                    cases = "check.home.arpa MX static local_rr=300s\ncheck.home.arpa A static local_rr=nodata"
+                    cases = ("check.home.arpa MX static local_rr=300s\ncheck.home.arpa A static local_rr=nodata\n"
+                             "_sip._tcp.home.arpa SRV static srv=targets local_rr=90s\n"
+                             "_sip._udp.home.arpa 33 static srv=unavailable local_rr=0s")
+                    service = dict(body, name="_sip._tcp.home.arpa", qtype="SRV")
+                    report = f.api("explain",service)
+                    self.assertEqual(report,reference.request("/api/explain",service))
+                    self.assertEqual(report["local_rr"],dict(count=1,ttl=90,srv="targets"))
+                    self.assertNotIn("private-target",json.dumps(report))
                     batch=f.api("route-check",dict(body,cases=cases))
-                    self.assertEqual(batch["passed"],2)
+                    self.assertEqual(batch["passed"],4)
                     self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
                 else:
                     self.assertEqual(plan["route"],"refused")
                 preview = f.api("preview",body)
                 self.assertEqual(preview,reference.request("/api/preview",body))
-                self.assertIn(dict(field="records.local_rr",added=len(items),removed=2-len(items)),preview["diff"]["changes"])
+                self.assertIn(dict(field="records.local_rr",added=len(items),removed=len(rows)-len(items)),preview["diff"]["changes"])
                 self.assertNotIn("hidden-data",json.dumps([plan,preview["diff"]]))
                 a,b = f.api("save",body),reference.request("/api/save",body)
                 left = f.workspace/a["folder"]

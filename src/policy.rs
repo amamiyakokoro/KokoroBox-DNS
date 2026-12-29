@@ -288,7 +288,7 @@ fn literal_domain(value: &str) -> bool {
     let mut fields = value.split(":@");
     let name = fields.next().unwrap_or_default();
     value.len() <= 253
-        && valid_name(name)
+        && (valid_name(name) || crate::records::service_owner(name))
         && fields.all(|tag| {
             !tag.is_empty()
                 && tag
@@ -371,6 +371,7 @@ pub(crate) fn record_type(token: &str) -> Option<u16> {
         "MX" => Some(15),
         "TXT" => Some(16),
         "AAAA" => Some(28),
+        "SRV" => Some(33),
         "SVCB" => Some(64),
         "HTTPS" => Some(65),
         _ => None,

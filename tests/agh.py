@@ -159,6 +159,8 @@ def exercise(root, core, agh, openssl):
                    front_test=True, groups=[group], ordered=["group:secure domain:secure.test"],
                    records=dict(hosts=["private.home.arpa 192.0.2.82"],
                                 local_rr=["info.test 40 TXT local", "info.test 90 MX 10 mx.test",
+                                          "_sip._tcp.info.test 60 SRV 2 4 443 sip.test", "_sip._udp.info.test 90 SRV 0 0 0 .",
+                                          "_sip._tcp.ads.remote.example 60 SRV 0 0 443 hidden.test",
                                           "ads.remote.example 60 TXT hidden", "ads.remote.example 60 MX 10 mx.test"])) as backend:
             port = clients.enter_context(frontend(root, agh, backend))
 
@@ -167,7 +169,7 @@ def exercise(root, core, agh, openssl):
                 rows = answers(port, tcp, name, kind, rcode)
                 # The client UDP round trip contributes two packets. A frontend
                 # decision stops there. Otherwise AGH uses UDP to the backend.
-                front_only = name in ("ads.remote.example", "rewrite.example")
+                front_only = name in ("ads.remote.example", "rewrite.example", "_sip._tcp.ads.remote.example")
                 want = (0 if tcp else 2) + (0 if front_only else 2)
                 assert udp_sent() - sent == want, (name, tcp, "unexpected UDP traffic")
                 # dnsproxy v0.87.1 retries once on connection refused. Both
@@ -191,6 +193,10 @@ def exercise(root, core, agh, openssl):
                 mx = answers(port, tcp, "info.test", 15)
                 assert len(mx) == 1 and mx[0][:2] == (15, 90) and mx[0][2].startswith(b"\x00\x0a\x02mx"), mx
                 expect(tcp, "info.test",kind=28)
+                expect(tcp, "_sip._tcp.ads.remote.example", kind=33, rcode=0)
+                assert answers(port, tcp, "_sip._tcp.info.test", 33) == [
+                    (33, 60, b"\x00\x02\x00\x04\x01\xbb\x03sip\x04test\x00")]
+                assert answers(port, tcp, "_sip._udp.info.test", 33) == [(33, 90, bytes(7))]
                 expect(tcp, "private.home.arpa", "192.0.2.82")
                 expect(tcp, "ok.local.example", local.ip)
                 expect(tcp, "allow.ads.remote.example", remote.ip)
@@ -222,10 +228,11 @@ def exercise(root, core, agh, openssl):
         if len(parts) == 5 and parts[3] == b"kbox_query":
             seen[json.loads(parts[4])["qname"].rstrip(".")] += 1
     assert seen == Counter({"localhost": 1, "blocked.remote.example": 2, "private.home.arpa": 2, "info.test": 6,
+                            "_sip._tcp.info.test": 2, "_sip._udp.info.test": 2,
                             "ok.local.example": 2, "allow.ads.remote.example": 4,
                             "fresh.remote.example": 2, "healthy.local.example": 2,
                             "ok.secure.test": 2, "down.secure.test": 2}), seen
-    print("PASS AGH local TXT/MX, frontend priority and empty AAAA via UDP/TCP",flush=True)
+    print("PASS AGH local TXT/MX/SRV, frontend priority and empty AAAA via UDP/TCP",flush=True)
     print("PASS AGH required SOCKS5: UDP/TCP via pinned relay, fresh queries fail closed on proxy loss",flush=True)
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 

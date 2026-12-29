@@ -106,7 +106,7 @@ fn parse(line: &str) -> Result<Option<(bool, String)>, &'static str> {
         }
         (false, "full", name)
     };
-    if !valid_name(name) || !name.contains('.') {
+    if !(valid_name(name) && name.contains('.') || crate::records::service_owner(name)) {
         return Err("unsupported DNS filter syntax or invalid domain");
     }
     Ok(Some((

@@ -169,7 +169,7 @@
         <input id="live_name" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
         <div class="fields">
           <div><label for="live_kind">記錄類型</label>
-            <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option><option>TXT</option><option>MX</option></select></div>
+            <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option><option>TXT</option><option>MX</option><option>SRV</option></select></div>
           <div><label for="live_transport">傳輸協定</label>
             <select id="live_transport" autocomplete="off"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
         </div>
@@ -223,7 +223,7 @@
         <div class="typed-fields">
           <label>網域（含子網域）<input id="typed_domain" autocomplete="off" spellcheck="false" placeholder="ads.example" aria-describedby="typed_hint typed_status"></label>
           <label>記錄類型<select id="typed_kind" autocomplete="off">
-            <option>HTTPS</option><option>SVCB</option><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option>
+            <option>HTTPS</option><option>SVCB</option><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>SRV</option><option>TXT</option>
           </select></label>
           <label>過濾動作<select id="typed_mode" autocomplete="off">
             <option value="block">封鎖查詢</option><option value="allow">加入例外</option>
@@ -247,7 +247,7 @@
         <summary>規則格式</summary>
         <code>||ads.example^</code><p>封鎖網域和子網域</p>
         <code>@@||ok.ads.example^</code><p>例外優先，仍依原策略分流</p>
-        <code>||ads.example^$dnstype=HTTPS|SVCB</code><p>只封鎖 HTTPS 和 SVCB 查詢。可使用 A、AAAA、CNAME、MX、TXT、SVCB、HTTPS。</p>
+        <code>||ads.example^$dnstype=HTTPS|SVCB</code><p>只封鎖 HTTPS 和 SVCB 查詢。可使用 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS。</p>
         <code>@@||ok.ads.example^$dnstype=HTTPS</code><p>只允許這個網域及子網域的 HTTPS 查詢略過過濾</p>
         <code>0.0.0.0 tracker.example</code><p>只封鎖完整名稱，亦可直接填網域</p>
       </details>
@@ -549,7 +549,7 @@
           <label for="test_qtype">記錄類型</label>
           <select id="test_qtype" autocomplete="off">
             <option>A</option><option>AAAA</option><option>HTTPS</option><option>SVCB</option><option>PTR</option>
-            <option>CNAME</option><option>MX</option><option>TXT</option>
+            <option>CNAME</option><option>MX</option><option>SRV</option><option>TXT</option>
           </select>
         </div>
       </div>
@@ -572,10 +572,11 @@
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
-      <p id="route_rr_options">用 local_rr=60s 核對本地 TXT／MX 的 TTL。0s 有效，nodata 表示此名稱缺少所查類型，none 表示未使用本地 TXT／MX。</p>
+      <p id="route_srv_options">用 srv=targets、unavailable 或 none 核對本地 SRV 有目標、明確不可用或沒有 SRV 回答。不測試連線。</p>
+      <p id="route_rr_options">用 local_rr=60s 核對本地 TXT／MX／SRV 的 TTL。0s 有效，nodata 表示此名稱缺少所查類型，none 表示未使用本地 TXT／MX／SRV。</p>
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
@@ -608,9 +609,10 @@
           <textarea autocomplete="off" id="wildcard_hosts" rows="5" spellcheck="false" placeholder="*.lab.home.arpa 192.0.2.7 2001:db8::7"></textarea>
         </div>
       </div>
-      <label for="local_rr">本地 TXT／MX</label>
+      <label for="local_rr">本地 TXT／MX／SRV</label>
       <p id="local_rr_hint">每行填名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和郵件主機。精確名稱未設定的類型回空答案。停用 Hosts 後這些紀錄仍有效。</p>
-      <textarea autocomplete="off" id="local_rr" aria-describedby="local_rr_hint" rows="4" spellcheck="false" placeholder="office.home.arpa 60 TXT v=spf1 -all&#10;office.home.arpa 300 MX 10 mail.home.arpa"></textarea>
+      <p id="srv_hint">SRV 格式為 _服務._tcp.網域 或 _服務._udp.網域、TTL、SRV、優先值、權重、連接埠（1–65535）和主機名。用 0 0 0 . 明確標示服務不可用。</p>
+      <textarea autocomplete="off" id="local_rr" aria-describedby="local_rr_hint srv_hint" rows="5" spellcheck="false" placeholder="office.home.arpa 60 TXT v=spf1 -all&#10;office.home.arpa 300 MX 10 mail.home.arpa&#10;_sip._tcp.office.home.arpa 60 SRV 10 5 5060 sip.home.arpa"></textarea>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="reverse" aria-labelledby="show_reverse" hidden>
       <div class="fields">
@@ -707,6 +709,7 @@
               <label class="switch">CNAME<input id="bypass_CNAME" autocomplete="off" type="checkbox" role="switch" value="CNAME"></label>
               <label class="switch">MX<input id="bypass_MX" autocomplete="off" type="checkbox" role="switch" value="MX"></label>
               <label class="switch">TXT<input id="bypass_TXT" autocomplete="off" type="checkbox" role="switch" value="TXT"></label>
+              <label class="switch">SRV<input id="bypass_SRV" autocomplete="off" type="checkbox" role="switch" value="SRV"></label>
               <label class="switch">SVCB<input id="bypass_SVCB" autocomplete="off" type="checkbox" role="switch" value="SVCB"></label>
               <label class="switch">HTTPS<input id="bypass_HTTPS" autocomplete="off" type="checkbox" role="switch" value="HTTPS"></label>
             </div>
@@ -819,7 +822,7 @@
         <select id="rule_qtype" autocomplete="off" aria-describedby="rule_scope_hint">
           <option value="">所有類型</option>
           <option>A</option><option>AAAA</option><option>HTTPS</option><option>SVCB</option>
-          <option>CNAME</option><option>MX</option><option>TXT</option>
+          <option>CNAME</option><option>MX</option><option>SRV</option><option>TXT</option>
         </select>
         <small id="rule_scope_hint">網域與記錄類型都要符合。其他類型會繼續比對後面的規則。</small>
       </div>

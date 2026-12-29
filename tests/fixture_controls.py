@@ -53,6 +53,15 @@ def send(tls, method, packet):
 
 
 class Controls(unittest.TestCase):
+    def test_srv_wire(self):
+        from tls_upstream import _response
+        req = question("_sip._tcp.example.test", 33)
+        resp = _response(req, 33, 0, 60, [(10, 5, 5060, "proxy.test")])
+        data = b"\x00\x0a\x00\x05\x13\xc4\x05proxy\x04test\x00"
+        self.assertEqual(resp[len(req):], b"\xc0\x0c" + struct.pack("!HHIH",33,1,60,len(data)) + data)
+        with self.assertRaises(ValueError):
+            _response(req, 33, 0, 60, [(10, 5, 5060, "broken..test")])
+
     def test_cname_chain_owners_and_terminal_address(self):
         from tls_upstream import _response
         req = question("one.test")

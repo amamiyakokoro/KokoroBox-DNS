@@ -34,12 +34,16 @@ fn number(data: &[u8], at: usize) -> Option<u16> {
 
 // Only follow backwards pointers. Bound both output length and pointer depth.
 fn name(data: &[u8], pos: &mut usize) -> Option<String> {
+    read_name(data, pos, true)
+}
+
+fn read_name(data: &[u8], pos: &mut usize, compressed: bool) -> Option<String> {
     let mut cursor = *pos;
     let mut jumped = false;
     let mut value = String::new();
     for _ in 0..160 {
         let len = *data.get(cursor)? as usize;
-        if len >= 192 {
+        if compressed && len >= 192 {
             let target = (number(data, cursor)? & 0x3fff) as usize;
             if target < 12 || target >= cursor {
                 return None;
@@ -147,6 +151,18 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
                     1 => Some(Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?).to_string()),
                     28 => Some(Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?).to_string()),
                     16 => Some(txt(bytes)?),
+                    33 => {
+                        let priority = number(bytes, 0)?;
+                        let weight = number(bytes, 2)?;
+                        let port = number(bytes, 4)?;
+                        // SRV Target is an uncompressed domain wholly inside RDATA.
+                        let mut end = 6;
+                        let target = read_name(bytes, &mut end, false)?;
+                        if end != bytes.len() {
+                            return None;
+                        }
+                        Some(format!("{priority} {weight} {port} {target}"))
+                    }
                     15 => {
                         let preference = number(bytes, 0)?;
                         cursor += 2;
@@ -201,6 +217,7 @@ pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
         "PTR" => 12,
         "MX" => 15,
         "TXT" => 16,
+        "SRV" => 33,
         _ => return Err("invalid DNS query"),
     };
     let tcp = match query.transport.as_str() {
@@ -374,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn mx_and_txt_preserve_boundaries_and_reject_malformed_data() {
+    fn local_record_types_preserve_boundaries_and_reject_malformed_data() {
         let record = |kind: u16, value: &[u8]| {
             let q = question("office.test", kind);
             let mut p = q.clone();
@@ -393,6 +410,23 @@ mod tests {
             record(16, b"\x00\x04a\n\"\\\x01\xff").unwrap()["answers"][0]["value"],
             r#""" "a\010\"\\" "\255""#
         );
+        assert_eq!(
+            record(33, b"\x00\x01\x00\x02\x01\xbb\x02mx\x04test\0").unwrap()["answers"][0]["value"],
+            "1 2 443 mx.test."
+        );
+        assert_eq!(
+            record(33, &[0; 7]).unwrap()["answers"][0]["value"],
+            "0 0 0 ."
+        );
+        for bad in [
+            &[0; 5][..],
+            &[0; 6],
+            &[0; 8],
+            &[0, 1, 0, 1, 0, 1, 192, 12],
+            &[0, 1, 0, 1, 0, 1, 3, 65],
+        ] {
+            assert!(record(33, bad).is_none());
+        }
         for bad in [&[][..], &[0, 1], &[0, 1, 192, 0], &[0, 0, 0, 1]] {
             assert!(record(15, bad).is_none());
         }
