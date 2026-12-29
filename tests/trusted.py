@@ -1371,6 +1371,56 @@ def group_checks(core, trusted, root, contexts):
         print(f"PASS groups: priority, batches, delayed {elapsed:.3f}s, SOCKS5 isolation, cache, DDNS, RCODE and outages", flush=True)
 
 
+def group_ttl_checks(core, trusted, root, contexts):
+    """Observe the same DoH upstream through routes with different TTL limits."""
+    opts = dict(cache_entries=128, cache_ttl_max=20, response_ttl_max=12,
+                ddns_domains=["dyn.short.test"], ddns_ttl=3,
+                cache_bypass_domains=["skip.short.test"], cache_bypass_types=["TXT"])
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "dot", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        node = dict(server_name="resolver.test",transport="doh",dial_ip=HOST,port=remote.addr[1])
+        def group(name, **caps):
+            return dict(name=name,path="require_socks5",upstreams=[node],**caps)
+        groups = [group("short",cache_ttl_max=2,response_ttl_max=8),
+                  group("long",cache_ttl_max=15,response_ttl_max=1),
+                  group("off",cache_entries=0,response_ttl_max=4),
+                  group("loose",cache_ttl_max=60,response_ttl_max=60)]
+        ordered = ["group:{name} domain:{name}.test".format(**g) for g in groups]
+        with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",opts,
+                   groups=groups,ordered=ordered) as port:
+            assert answers(port,False,"control.local.example")==[(1,12,ip_address(local.ip).packed)]
+            old,new = remote.ip,"198.51.100.30"
+            for name,source,cap in [("off.test",30,4),("skip.short.test",30,8),
+                                    ("dyn.short.test",30,3),("zero.short.test",0,0)]:
+                for tcp,value in [(False,old),(True,new)]:
+                    remote.records[name,1]=(0,source,[value])
+                    assert answers(port,tcp,name)==[(1,cap,ip_address(value).packed)],name
+                assert remote.questions.count((name,1))==2,name
+            for tcp,text in [(True,"old"),(False,"new")]:
+                remote.records["short.test",16]=(0,30,[text])
+                rows = answers(port,tcp,"short.test",16)
+                assert rows == [(16,8,bytes([len(text)]) + text.encode())], rows
+            assert remote.questions.count(("short.test",16))==2
+            for name,ttl in [("loose.test",12),("short.test",2),("long.test",1)]:
+                for kind,a,b in [(1,old,new),(28,"2001:db8::1","2001:db8::2")]:
+                    remote.records[name,kind]=(0,30,[a])
+                    assert answers(port,False,name,kind)==[(kind,ttl,ip_address(a).packed)]
+                    remote.records[name,kind]=(0,30,[b])
+                    row, = answers(port,True,name,kind)
+                    assert row[2]==ip_address(a).packed and 0 < row[1] <= ttl,(name,row)
+                    assert remote.questions.count((name,kind))==1
+            time.sleep(2.3)
+            for name,ttl,refresh in [("short.test",2,True),("long.test",1,False),("loose.test",12,False)]:
+                for kind,a,b in [(1,old,new),(28,"2001:db8::1","2001:db8::2")]:
+                    row, = answers(port,True,name,kind)
+                    assert row==(kind,ttl,ip_address(b if refresh else a).packed),(name,row)
+                    assert remote.questions.count((name,kind))==(2 if refresh else 1)
+            assert local.questions == [("control.local.example",1)]
+        check_connections(local,remote,relay,True)
+    print("PASS group TTL A/AAAA storage expiry vs response cap, global ceiling, zero, DDNS, TXT and name bypass via SOCKS5",flush=True)
+
+
 def group_cache_checks(core, trusted, root, contexts):
     """Only the named remote group caches. Cold global routes stay unmarked."""
     opts = dict(cache_entries=0, cache_log=True, cache_bypass_domains=["fresh.media.test"],
@@ -1570,6 +1620,7 @@ def run(core, openssl, root, expiry):
     required_proxy_checks(core, trusted, root, (local, remote))
     group_standby_checks(core, trusted, root, (local, remote))
     group_rcode_checks(core, trusted, root, (local, remote))
+    group_ttl_checks(core, trusted, root, (local, remote))
     group_cache_checks(core, trusted, root, (local, remote))
     cache_ttl_checks(core, trusted, root, (local, remote))
     response_ttl_checks(core, trusted, root, (local, remote))

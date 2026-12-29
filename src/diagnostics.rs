@@ -300,6 +300,10 @@ impl Language {
                 "快取 TTL 上限須為 1 至 86400 秒",
                 "缓存 TTL 上限须为 1 至 86400 秒",
             ),
+            "group cache_ttl_max requires an enabled group cache" => (
+                "設定群組快取 TTL 上限前，請先啟用該群組的快取",
+                "设置组缓存 TTL 上限前，请先启用该组的缓存",
+            ),
             "cache_ttl_max requires an enabled cache" => (
                 "設定快取 TTL 上限前，請先啟用全域或群組快取",
                 "设置缓存 TTL 上限前，请先启用全局或组缓存",

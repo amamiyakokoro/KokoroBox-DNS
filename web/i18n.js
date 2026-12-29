@@ -2,6 +2,10 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["群組寫入 TTL 上限（秒）",["Group cache write TTL limit (seconds)","组写入 TTL 上限（秒）"]],
+  ["群組回覆 TTL 上限（秒）",["Group response TTL limit (seconds)","组响应 TTL 上限（秒）"]],
+  ["設定群組快取 TTL 上限前，請先啟用該群組的快取",["Enable caching for this group before setting its cache TTL limit.","设置组缓存 TTL 上限前，请先启用该组的缓存"]],
+  ["群組 TTL 留白沿用全域設定。各填 1 至 86400 秒，與全域上限取較小值。寫入上限需要快取，回覆上限也適用於略過快取的查詢。",["Leave blank to inherit global TTLs. Each limit takes 1 to 86400 seconds. The lower of the group and global limits applies at each stage. Write limits require caching. Response limits also apply when queries bypass the cache.","组 TTL 留空沿用全局设置。各填 1 至 86400 秒，与全局上限取较小值。写入上限需要缓存，响应上限也适用于跳过缓存的查询。"]],
   ["群組快取筆數",["Group cache entries","组缓存条数"]],
   ["全域快取筆數",["Global cache entries","全局缓存条数"]],
   ["沿用全域設定",["Use global setting","沿用全局设置"]],

@@ -12,7 +12,6 @@ pub mod outcomes;
 struct Plugins<'a> {
     policy: &'a Policy,
     ordered: &'a [String],
-    response_ttl_max: Option<u32>,
     check_cname: bool,
     tags: BTreeMap<&'a str, &'a Value>,
     regex: BTreeMap<&'a str, regex::bytes::Regex>,
@@ -47,7 +46,6 @@ impl<'a> Plugins<'a> {
             tags,
             regex,
             ordered: &policy.ordered_rules,
-            response_ttl_max: policy.response_ttl_max(),
             check_cname: policy.checks_cname(),
         })
     }
@@ -159,8 +157,7 @@ fn upstream(p: &Plugins, route: &str, when: &str, mode: &str) -> Option<Value> {
 }
 
 struct CachePlan {
-    entries: u32,
-    overridden: bool,
+    settings: crate::policy::RouteCache,
     ddns_enabled: bool,
     listed: bool,
     type_match: Option<bool>,
@@ -169,7 +166,8 @@ struct CachePlan {
 
 fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePlan> {
     let ddns_enabled = p.tags.contains_key("dynamic_names");
-    let (entries, overridden) = p.policy.route_cache(route)?;
+    let settings = p.policy.route_cache(route)?;
+    let entries = settings.entries;
     let has_list = entries > 0 && p.tags.contains_key("uncached_names");
     if entries > 0 && p.policy.has_cache_bypass_list() != has_list {
         return None;
@@ -183,7 +181,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         .collect();
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
     let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
-    let outer = if let Some(max) = p.response_ttl_max {
+    let outer = if let Some(max) = settings.response {
         let (cap, rest) = outer.split_last()?;
         if cap != &json!({"exec":format!("ttl 0-{max}")}) {
             return None;
@@ -220,13 +218,13 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         Some(inner) if outer.first()?["exec"] == format!("${lookup_tag}") => {
             inner.as_array()?.as_slice()
         }
-        None if !ddns_enabled && p.response_ttl_max.is_none() => outer,
+        None if !ddns_enabled && settings.response.is_none() => outer,
         _ => return None,
     };
     let first_step = chain.first()?;
     // Only count TTL rules inside the cache continuation. Both possible
     // gray answers must be covered, including the early local accept.
-    let max = p.policy.cache_ttl_max().filter(|_| entries > 0);
+    let max = settings.storage;
     let mut caps = chain
         .iter()
         .enumerate()
@@ -274,8 +272,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         }
     }
     Some(CachePlan {
-        entries,
-        overridden,
+        settings,
         ddns_enabled,
         listed,
         type_match,
@@ -360,13 +357,13 @@ fn block_rcode(p: &Plugins) -> Option<u8> {
 
 fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let CachePlan {
-        entries,
-        overridden,
+        settings,
         ddns_enabled,
         listed,
         type_match,
         ttl,
     } = cache_plan(p, route, name, kind)?;
+    let entries = settings.entries;
     let cache_enabled = entries > 0;
     let bypass = ttl.is_some() || listed || type_match == Some(true);
     let cache = !bypass && cache_enabled;
@@ -457,9 +454,19 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         }
         info["cname_filter"] = json!({"suffixes":targets.len(),"block_rcode":block_rcode(p)?});
     }
-    info["cache_ttl_max"] = json!(p.policy.cache_ttl_max().filter(|_| cache));
+    if let Some(max) = settings.group_storage {
+        info["group_cache_ttl_max"] = json!(max);
+    }
+    if let Some(max) = settings.group_response {
+        info["group_response_ttl_max"] = json!(max);
+    }
+    info["cache_ttl_max"] = json!(settings.storage.filter(|_| cache));
     info["cache_entries"] = json!(entries);
-    info["cache_source"] = json!(if overridden { "group" } else { "resolution" });
+    info["cache_source"] = json!(if settings.overridden {
+        "group"
+    } else {
+        "resolution"
+    });
     if (1..64).contains(&entries) {
         info["cache_size_warning"] = json!("below_shard_count");
     }
@@ -469,7 +476,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     if cache_enabled && p.tags.contains_key("uncached_names") {
         info["cache_bypass_match"] = json!(listed);
     }
-    if let Some(max) = p.response_ttl_max {
+    if let Some(max) = settings.response {
         info["response_ttl_max"] = json!(max);
         info["effective_ttl_max"] = json!(ttl.unwrap_or(max).min(max));
     }
@@ -1236,6 +1243,107 @@ mod tests {
             let mut plugins = Plugins::load(&config, &policy).unwrap();
             plugins.tags.insert("remote_lookup", &chain);
             assert!(dispatch(&plugins, "x.test", 16).is_none());
+        }
+    }
+
+    #[test]
+    fn group_ttl_ceilings_are_independent_and_never_extend_global_caps() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["resolution"] = json!({"cache_entries":128,"cache_ttl_max":20,"response_ttl_max":12,
+            "cache_bypass_types":["TXT"],"cache_bypass_domains":["fresh.edge.test"],
+            "ddns_domains":["dyn.edge.test"],"ddns_ttl":3});
+        p["upstream_groups"] = json!([
+            {"name":"edge","path":"remote","upstreams":[p["local"],p["remote"]],
+             "cache_ttl_max":2,"response_ttl_max":8},
+            {"name":"off","path":"direct","upstreams":[p["local"]],"cache_entries":0,"response_ttl_max":1},
+            {"name":"slow","path":"direct","upstreams":[p["local"]]}
+        ]);
+        p["ordered_rules"] = json!([
+            "group:edge domain:edge.test",
+            "group:off domain:off.test",
+            "group:slow domain:slow.test"
+        ]);
+        let unchanged = serde_json::from_value::<Policy>(p.clone())
+            .unwrap()
+            .compile()
+            .unwrap();
+        p["upstream_groups"][2]["cache_ttl_max"] = json!(86400);
+        p["upstream_groups"][2]["response_ttl_max"] = json!(86400);
+        let policy: Policy = serde_json::from_value(p).unwrap();
+        let cfg = policy.compile().unwrap();
+        assert_eq!(cfg, unchanged);
+        let cases = "edge.test AAAA group:edge entries=128 cache_ttl=2s ttl=8s
+            edge.test TXT group:edge cache=bypass cache_ttl=off ttl=8s
+            fresh.edge.test A group:edge cache=bypass cache_ttl=off ttl=8s
+            dyn.edge.test AAAA group:edge cache=bypass cache_ttl=off ddns=3s ttl=3s
+            off.test A group:off cache=off cache_ttl=off ttl=1s
+            slow.test A group:slow cache_ttl=20s ttl=12s
+            other.test A remote cache_ttl=20s ttl=12s";
+        assert_eq!(checks::check(&policy, cases).unwrap()["passed"], 7);
+        let info = &predict(&policy, "slow.test", "A").unwrap()["lookup"];
+        assert_eq!(info["group_response_ttl_max"], 86400);
+        assert_eq!(info["group_cache_ttl_max"], 86400);
+        assert_eq!(info["cache_source"], "resolution");
+        for (tag, exec) in [
+            ("group_edge_lookup", "ttl 0-2"),
+            ("group_edge_route", "ttl 0-8"),
+        ] {
+            let mut plugins = Plugins::load(&cfg, &policy).unwrap();
+            let mut wrong = plugins.tags.remove(tag).unwrap().clone();
+            let rule = wrong
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r["exec"] == exec)
+                .unwrap();
+            rule["exec"] = json!("ttl 0-9");
+            plugins.tags.insert(tag, &wrong);
+            assert!(dispatch(&plugins, "edge.test", 1).is_none());
+        }
+    }
+
+    #[test]
+    fn group_ttl_rejects_invalid_limits_and_storage_without_a_cache() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["default"] = json!("group:edge");
+        p["upstream_groups"] = json!([{"name":"edge","path":"direct","upstreams":[p["local"]],
+            "cache_entries":64,"cache_ttl_max":1,"response_ttl_max":86400}]);
+        let policy: Policy = serde_json::from_value(p.clone()).unwrap();
+        assert_eq!(
+            checks::check(&policy, "edge.test A group:edge cache_ttl=1s ttl=86400s").unwrap()
+                ["passed"],
+            1
+        );
+        for field in ["cache_ttl_max", "response_ttl_max"] {
+            for bad in [
+                json!(0),
+                json!(-1),
+                json!(86401),
+                json!(1.5),
+                json!("1"),
+                json!(true),
+                Value::Null,
+            ] {
+                let mut invalid = p.clone();
+                invalid["upstream_groups"][0][field] = bad;
+                assert!(serde_json::from_value::<Policy>(invalid)
+                    .map_or(true, |m| m.compile().is_err()));
+            }
+        }
+        p["upstream_groups"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("cache_entries");
+        for inherited in [true, false] {
+            if !inherited {
+                p["resolution"] = json!({"cache_entries":128});
+                p["upstream_groups"][0]["cache_entries"] = json!(0);
+            }
+            let err = serde_json::from_value::<Policy>(p.clone())
+                .unwrap()
+                .compile()
+                .unwrap_err();
+            assert!(err.contains("group cache_ttl_max requires"), "{err}");
         }
     }
 

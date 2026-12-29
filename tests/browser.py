@@ -1414,6 +1414,33 @@ def check_languages(tab, editor, tmp):
         tab.wait("!el('workspace').inert")
         assert "64" in tab.text("notice") and "1000000" in tab.text("notice")
         tab.js("el('group_list').querySelector('[data-field=cache_entries]').value=''")
+        assert {"en":"Group response TTL limit","zh-Hant":"群組回覆 TTL 上限","zh-Hans":"组响应 TTL 上限"}[lang] in tab.text("group_list")
+        assert "86400" in tab.text("group_ttl_hint")
+        assert tab.js("""(() => {
+            const field = key => el('group_list').querySelector('[data-field='+key+']');
+            field('cache_entries').value='64';
+            for(const key of ['cache_ttl_max','response_ttl_max']) {
+                const c=field(key);
+                c.focus();
+                if(document.activeElement!==c || c.labels.length!==1 || c.inputMode!=='numeric' ||
+                   c.getAttribute('aria-describedby')!=='group_ttl_hint') return false;
+                for(const value of ['1','86400','']) {
+                    c.value=value;
+                    if(settings().upstream_groups[0][key] !== (value==='' ? undefined : Number(value))) return false;
+                }
+                for(const value of ['0','86401','1.5','-1']) {
+                    c.value=value;
+                    try { settings(); return false; } catch (err) { if(!err.message) return false; }
+                }
+                c.value='';
+            }
+            field('cache_entries').value='0';
+            field('cache_ttl_max').value='1';
+            try { settings(); return false; } catch (err) { if(!err.message) return false; }
+            field('cache_ttl_max').value='';
+            field('cache_entries').value='';
+            return true;
+        })()""")
         assert {"en":"Restrict group answer IPs","zh-Hant":"限制群組回覆 IP","zh-Hans":"限制组内响应 IP"}[lang] in tab.text("group_list")
         assert tab.js("""(() => {
             const box = el('group_list').querySelector('[data-field=limit_answers]');
@@ -2683,6 +2710,9 @@ def exercise(tab, tmp):
         assert "快取筆數預期 128，設定為 0" in tab.text("batch_result"),tab.text("batch_result")
         group_field("cache_entries","128")
         assert not tab.text("batch_result")
+        group_field("cache_ttl_max","5")
+        group_field("response_ttl_max","2")
+        tab.fill("route_cases","play.group.test A group:media entries=128 cache_ttl=5s ttl=2s")
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert "通過 1 / 1" in tab.text("batch_result")
@@ -2690,6 +2720,14 @@ def exercise(tab, tmp):
         tab.click("#explain")
         tab.wait("!el('workspace').inert")
         assert "群組快取筆數 · 128" in tab.text("test_result")
+        assert "群組寫入 TTL 上限（秒） · 5" in tab.text("test_result")
+        assert "NOERROR 快取寫入上限 ≤ 5 s" in tab.text("test_result")
+        assert "適用的回覆 TTL 上限 ≤ 2 s" in tab.text("test_result")
+        group_field("response_ttl_max","3")
+        assert not tab.text("test_result") and not tab.text("batch_result")
+        group_field("response_ttl_max","2")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
         assert "NXDOMAIN → 轉往下一批" in tab.text("test_result"), tab.text("test_result")
         tab.click('[data-field="NXDOMAIN"]')
         assert not tab.text("test_result")
@@ -2771,6 +2809,9 @@ def exercise(tab, tmp):
         assert native.policy["upstream_groups"][0]["retry_rcodes"] == ["NXDOMAIN"]
         assert native.policy["upstream_groups"][0]["cache_entries"] == 128
         assert tab.js("settings().upstream_groups[0].cache_entries===128")
+        assert native.policy["upstream_groups"][0]["cache_ttl_max"] == 5
+        assert native.policy["upstream_groups"][0]["response_ttl_max"] == 2
+        assert tab.js("settings().upstream_groups[0].cache_ttl_max===5 && settings().upstream_groups[0].response_ttl_max===2")
         assert native.policy["upstream_groups"][0]["retry_empty_address"] is True
         assert native.policy["upstream_groups"][0]["always_standby"] is True
         assert tab.js("settings().upstream_groups[0].always_standby===true")

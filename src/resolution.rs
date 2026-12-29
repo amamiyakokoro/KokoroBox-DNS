@@ -263,8 +263,9 @@ impl Resolution {
         plugins: &mut Vec<Value>,
         check_cname: bool,
         group_guard: Option<Value>,
-        cache_entries: u32,
+        cache: crate::policy::RouteCache,
     ) {
+        let cache_entries = cache.entries;
         let mut steps = Vec::new();
         let bypass = bypass_matchers(
             self.ddns_ttl.is_some(),
@@ -302,7 +303,7 @@ impl Resolution {
         // MosDNS saves the reply when the cache continuation returns.
         // Cap fresh NOERROR records here, before gray can accept a local
         // answer. Bypassed names must retain their own downstream policy.
-        let storage_cap = self.cache_ttl_max.filter(|_| cache_entries > 0).map(|max| {
+        let storage_cap = cache.storage.map(|max| {
             let mut conditions = vec!["rcode 0".to_string()];
             conditions.extend(guards);
             json!({"matches":conditions, "exec":format!("ttl 0-{max}")})
@@ -344,7 +345,7 @@ impl Resolution {
             || capped
             || restricted
             || self.ddns_ttl.is_some()
-            || self.response_ttl_max.is_some()
+            || cache.response.is_some()
             || !self.deny_ips.is_empty()
         {
             let lookup = format!("{name}_lookup");
@@ -365,7 +366,7 @@ impl Resolution {
             }
             // Keep the client cap outside the cache continuation. Both cache
             // hits and misses are clamped, without shortening stored entries.
-            if let Some(max) = self.response_ttl_max {
+            if let Some(max) = cache.response {
                 steps.push(json!({"exec":format!("ttl 0-{max}")}));
             }
         }

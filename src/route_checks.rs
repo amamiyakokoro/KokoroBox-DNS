@@ -71,6 +71,20 @@ fn cache_settings(lookup: &Value) -> Option<(&'static str, String, String, Strin
         (true, false, false) => "bypass",
         _ => return None,
     };
+    for (field, actual, applies) in [
+        ("group_cache_ttl_max", "cache_ttl_max", eligible),
+        ("group_response_ttl_max", "response_ttl_max", true),
+    ] {
+        if let Some(value) = lookup.get(field) {
+            let limit = value.as_u64().filter(|n| (1..=86_400).contains(n))?;
+            if lookup["group"].as_str()?.is_empty()
+                || (field == "group_cache_ttl_max" && !enabled)
+                || (applies && lookup[actual].as_u64()? > limit)
+            {
+                return None;
+            }
+        }
+    }
     let storage = match lookup.get("cache_ttl_max")? {
         Value::Null => "off".into(),
         value if eligible => {
@@ -781,6 +795,26 @@ mod tests {
         for bad in [json!(null), json!(false), json!(1), json!("true")] {
             info["cache_bypass_type_match"] = bad;
             assert!(cache_settings(&info).is_none());
+        }
+    }
+
+    #[test]
+    fn group_ttl_requires_consistent_evidence() {
+        let info = json!({"group":"edge","cache_enabled":true,"cache_entries":128,"cache_eligible":true,
+            "ddns_enabled":false,"ddns_ttl":null,"cache_ttl_max":5,"group_cache_ttl_max":10,
+            "response_ttl_max":3,"effective_ttl_max":3,"group_response_ttl_max":3});
+        assert!(cache_settings(&info).is_some());
+        for (field, value) in [
+            ("group", Value::Null),
+            ("group_cache_ttl_max", json!(4)),
+            ("group_response_ttl_max", json!(2)),
+            ("group_cache_ttl_max", json!(86401)),
+            ("group_response_ttl_max", Value::Null),
+            ("cache_ttl_max", Value::Null),
+        ] {
+            let mut invalid = info.clone();
+            invalid[field] = value;
+            assert!(cache_settings(&invalid).is_none(), "{field}");
         }
     }
 

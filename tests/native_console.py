@@ -1401,6 +1401,45 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.api("explain-active",q)["lookup"]["cache_entries"],0)
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_group_ttl_cli_and_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        def draft(rev, **opts):
+            group = dict(name="edge",path="direct",upstreams=[json.loads(original[0])["local"]],**opts)
+            return dict(revision=rev,settings=dict(default="group:edge",upstream_groups=[group],
+                        resolution=dict(cache_entries=128,cache_ttl_max=15,response_ttl_max=30)))
+        with f.running():
+            for invalid in [dict(cache_entries=0,cache_ttl_max=1),dict(response_ttl_max=None),
+                            dict(cache_ttl_max=0),dict(response_ttl_max=86401)]:
+                body = draft(0,**invalid)
+                self.assertEqual(f.request("/api/save",body)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/save",body)
+            for rev,(opts,storage,response) in enumerate([
+                    (dict(cache_ttl_max=4,response_ttl_max=2),4,2),
+                    (dict(cache_ttl_max=20,response_ttl_max=86400),15,30),
+                    ({},15,30)]):
+                body = draft(rev,**opts)
+                query = dict(body,name="other.test",qtype="AAAA")
+                plan = f.api("explain",query)
+                self.assertEqual(plan,reference.request("/api/explain",query))
+                for key,cap in (("cache_ttl_max",storage),("response_ttl_max",response)):
+                    self.assertEqual(plan["lookup"][key],cap)
+                    self.assertEqual(plan["lookup"].get("group_"+key),opts.get(key))
+                cases = f"other.test AAAA group:edge cache_ttl={storage}s ttl={response}s"
+                batch = f.api("route-check",dict(body,cases=cases))
+                self.assertEqual(batch["passed"],1)
+                self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
+                self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+                a,b = f.api("save",body),reference.request("/api/save",body)
+                folder = f.workspace/a["folder"]
+                self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual(f.policy["upstream_groups"],body["settings"]["upstream_groups"])
+                self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",folder/"policy.json"],input=cases.encode())),batch)
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_group_denied_answers_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

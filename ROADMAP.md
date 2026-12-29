@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [群組 TTL 上限](docs/guide.zh-Hant.md#群組-ttl-上限)（0.4.0 之後的開發版）按組縮短 NOERROR 快取寫入或轉送回覆期限。 | CLI 與雙 Web 支援 `cache_ttl=`、`ttl=`。[回環](tests/trusted.py) 驗證 DDNS、略過與到期。[雙核心](tests/agh.py) 分辨 AGH 和 MosDNS 命中。[快照](tests/persistence.py) 驗證收緊上限後拒絕舊快照。 |
 | P1 | [按群組拒絕回覆 IP](docs/guide.zh-Hant.md#按群組拒絕回覆-ip)（0.4.0 之後的開發版）可拒絕個別 IP 或網段，與全域拒絕及群組允許清單併用。 | 雙 Web、CLI、假設回覆與批次 `group_ips=` 核對。[核心測試](tests/trusted.py) 涵蓋混合 A／AAAA、並行、代理、備援和末批失敗。[AGH 測試](tests/agh.py) 分別核對前後端快取。 |
 | P1 | [本地 SRV 服務探索](docs/guide.zh-Hant.md#本地-srv-服務探索)（0.4.0 之後的開發版）支援多目標與明確不可用，分流、過濾、快取可指定 SRV。 | CLI、雙 Web 與批次試算以 `srv=` 區分設定。[回環測試](tests/trusted.py) 核對 UDP／TCP、私有區、同名 A 快取與 SOCKS5。[AGH 測試](tests/agh.py) 核對前端攔截及放行。不驗證服務連通性。 |
 | P1 | [本地 TXT 及 MX](docs/guide.zh-Hant.md#本地-txt-及-mx)（0.4.0 之後的開發版）支援明列 TTL、多筆回答及精確 Hosts 共存。 | CLI、雙 Web 草稿、試算與受管手動查詢。[MosDNS 回環](tests/trusted.py) 核對正向紀錄、轉址和缺少類型不轉送。[AGH 串接](tests/agh.py) 核對前端過濾。未涵蓋完整權威區域或動態更新。 |

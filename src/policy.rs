@@ -446,6 +446,18 @@ pub(crate) fn group_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+// Shared by the compiler and the compiled-route verifier. Capacity is
+// replaceable, while a group may only tighten either global TTL ceiling.
+#[derive(Clone, Copy)]
+pub(crate) struct RouteCache {
+    pub entries: u32,
+    pub overridden: bool,
+    pub storage: Option<u32>,
+    pub response: Option<u32>,
+    pub group_storage: Option<u32>,
+    pub group_response: Option<u32>,
+}
+
 impl Policy {
     pub fn cache_bypass_types(&self) -> Option<Vec<u16>> {
         self.resolution.bypass_types()
@@ -455,28 +467,40 @@ impl Policy {
         !self.resolution.cache_bypass_domains.is_empty()
     }
 
-    pub fn route_cache(&self, route: &str) -> Option<(u32, bool)> {
-        if let Some(name) = route.strip_prefix("group_") {
-            let group = self.upstream_groups.iter().find(|g| g.name == name)?;
-            if let Some(size) = group.cache_entries {
-                return Some((size, true));
-            }
+    fn cache_for(&self, group: Option<&groups::Group>) -> RouteCache {
+        let size = group.and_then(|g| g.cache_entries);
+        let entries = size.unwrap_or(self.resolution.cache_entries);
+        let group_storage = group.and_then(|g| g.cache_ttl_max);
+        let group_response = group.and_then(|g| g.response_ttl_max);
+        RouteCache {
+            entries,
+            overridden: size.is_some(),
+            storage: group_storage
+                .into_iter()
+                .chain(self.resolution.cache_ttl_max)
+                .min()
+                .filter(|_| entries > 0),
+            response: group_response
+                .into_iter()
+                .chain(self.resolution.response_ttl_max)
+                .min(),
+            group_storage,
+            group_response,
         }
-        Some((self.resolution.cache_entries, false))
+    }
+
+    pub fn route_cache(&self, route: &str) -> Option<RouteCache> {
+        let group = match route.strip_prefix("group_") {
+            Some(name) => Some(self.upstream_groups.iter().find(|g| g.name == name)?),
+            None => None,
+        };
+        Some(self.cache_for(group))
     }
 
     pub fn checks_cname(&self) -> bool {
         self.filter
             .as_ref()
             .is_some_and(crate::filter::Filter::checks_cname)
-    }
-
-    pub fn cache_ttl_max(&self) -> Option<u32> {
-        self.resolution.cache_ttl_max
-    }
-
-    pub fn response_ttl_max(&self) -> Option<u32> {
-        self.resolution.response_ttl_max
     }
 
     pub fn compile(&self) -> Result<Value, String> {
@@ -581,7 +605,7 @@ impl Policy {
         let gray =
             self.default == "gray" || targeted("gray ") || !self.resolution.gray_domains.is_empty();
         let fallback = self.default == "fallback" || targeted("fallback ");
-        let base_cache = self.resolution.cache_entries;
+        let base_cache = self.cache_for(None);
         let group_cache = self
             .upstream_groups
             .iter()
@@ -628,12 +652,18 @@ impl Policy {
                     observe.then_some(i + 1),
                 )
                 .map_err(|e| format!("upstream_groups[{i}]: {e}"))?;
+            let cache = self.cache_for(Some(group));
+            if cache.group_storage.is_some() && cache.entries == 0 {
+                return Err(format!(
+                    "upstream_groups[{i}]: group cache_ttl_max requires an enabled group cache"
+                ));
+            }
             self.resolution.route(
                 &format!("group_{}", group.name),
                 &mut plugins,
                 self.checks_cname(),
                 guard,
-                group.cache_entries.unwrap_or(base_cache),
+                cache,
             );
         }
         ordered(&self.ordered_rules, &names, &mut plugins, &mut rules)?;

@@ -257,6 +257,10 @@ function groupAnswerScope(row, ips, deny = false) {
   enabled.onchange();
 }
 const groupPaths = new Map([["remote","沿用境外路徑"],["require_socks5","必須使用 SOCKS5"],["direct","直連"]]);
+const groupCaps = [
+  ["cache_ttl_max", "群組寫入 TTL 上限（秒）"],
+  ["response_ttl_max", "群組回覆 TTL 上限（秒）"]
+];
 function describeGroup(row) {
   const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
   const items = row.querySelectorAll(".endpoint");
@@ -266,6 +270,7 @@ function describeGroup(row) {
     + " · " + t("{0} 個上游", items.length)
     + (standby.checked ? " · " + t("同步待命") : "")
     + (value("cache_entries") ? " · " + t("群組快取筆數") + " " + value("cache_entries") : "")
+    + groupCaps.map(([key,label]) => value(key) ? " · " + t(label) + " " + value(key) : "").join("")
     + (row.querySelector('[data-field="limit_answers"]').checked ? " · " + t("限制群組回覆 IP") : "")
     + (row.querySelector('[data-field="deny_answers"]').checked ? " · " + t("拒絕指定的群組回覆 IP") : "");
   const n = Number(value("concurrent") || 1);
@@ -367,6 +372,12 @@ function addGroup(group = {}) {
   cache.inputMode = "numeric";
   cache.placeholder = t("沿用全域設定");
   cache.setAttribute("aria-describedby","group_cache_hint");
+  for (const [key,label] of groupCaps) {
+    const field = groupControl(fields, key, label, group[key]);
+    field.inputMode = "numeric";
+    field.placeholder = t("沿用全域設定");
+    field.setAttribute("aria-describedby","group_ttl_hint");
+  }
   const list = document.createElement("div");
   for (const server of group.upstreams || [{}]) addEndpoint(list, server);
   const actions = document.createElement("div");
@@ -403,6 +414,17 @@ function readGroups() {
       const entries = number(capacity);
       if (entries > 1000000 || entries % 64 !== 0) throw Error(t("群組快取筆數須為 0 或 64 的倍數，最多 1000000"));
       group.cache_entries = entries;
+    }
+    for (const [key] of groupCaps) {
+      const text = read(row, key);
+      if (!text) continue;
+      const cap = number(text);
+      if (cap < 1 || cap > 86400) throw Error(t(key === "cache_ttl_max" ?
+        "快取 TTL 上限須為 1 至 86400 秒" : "轉送回覆的 TTL 上限須為 1 至 86400 秒"));
+      if (key === "cache_ttl_max" && !(group.cache_entries ?? Number(el("cache_entries").value))) {
+        throw Error(t("設定群組快取 TTL 上限前，請先啟用該群組的快取"));
+      }
+      group[key] = cap;
     }
     group.upstreams = [...row.querySelectorAll(".endpoint")].map(item => {
       const server = {port:number(read(item, "port"))};
@@ -2082,7 +2104,12 @@ function describeRoute(result) {
     const storage = lookup.cache_ttl_max;
     const size = lookup.cache_entries;
     const custom = lookup.cache_source === "group";
+    const groupStorage = lookup.group_cache_ttl_max, groupResponse = lookup.group_response_ttl_max;
+    const validGroupCap = n => result.route === "group" && Number.isInteger(n) && n >= 1 && n <= 86400;
     if (!Number.isInteger(size) || size < 0 || size > 1000000 || lookup.cache_enabled !== (size > 0) ||
+        (groupStorage !== undefined && (!validGroupCap(groupStorage) || !lookup.cache_enabled ||
+          (lookup.cache_eligible && (storage === null || storage > groupStorage)))) ||
+        (groupResponse !== undefined && (!validGroupCap(groupResponse) || !hasMax || max > groupResponse)) ||
         (custom ? result.route !== "group" || size % 64 !== 0 : lookup.cache_source !== "resolution") ||
         [listed,typed].some(hit => hit !== undefined && (!lookup.cache_enabled || typeof hit !== "boolean")) ||
         (storage !== null && (!lookup.cache_eligible || !Number.isInteger(storage) || storage < 1 || storage > 86400)) ||
@@ -2104,6 +2131,10 @@ function describeRoute(result) {
       if (size > 0 && size < 64) lines.push(t("此設定無法限制快取筆數，請改用 64 或更大值。"));
       lines.push(capped ? t("動態 DNS TTL") + " ≤ " + cap + " s" :
         t(lookup.ddns_enabled ? "DDNS 規則未命中" : "DDNS 未啟用"));
+      for (const [key,label] of groupCaps) {
+        const configured = lookup["group_" + key];
+        if (configured !== undefined) lines.push(t(label) + " · " + configured);
+      }
       if (storage !== null) lines.push(t("NOERROR 快取寫入上限") + " ≤ " + storage + " s");
       if (hasMax) lines.push(t("適用的回覆 TTL 上限") + " ≤ " + lookup.effective_ttl_max + " s");
     }

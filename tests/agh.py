@@ -464,6 +464,7 @@ def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
     # Reverse the global choice on one group. Probe both legs before and
     # after the AGH TTL expires, without changing the frontend cache.
     scoped = "scoped.remote.example"
+    short = "short.remote.example"
     def scoped_group(server):
         node = dict(server_name="resolver.test",transport="doh",dial_ip=HOST,port=server.addr[1])
         return dict(name="media",path="remote",upstreams=[node],cache_entries=0 if stacked else 128)
@@ -475,7 +476,9 @@ def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
             Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
             start(root, core, trusted, local, remote, relay, True, "resolver.test", opts,
-                  groups=[scoped_group(remote)], ordered=["group:media full:" + scoped]) as backend, \
+                  groups=[scoped_group(remote),dict(scoped_group(remote),name="short",cache_entries=128,
+                          cache_ttl_max=2 if stacked else 15,response_ttl_max=1)],
+                  ordered=["group:media full:" + scoped,"group:short full:" + short]) as backend, \
             frontend(root, agh, backend, cache=True) as port:
         def probe(owner, ip, cap, tcp, layer):
             kind = 28 if ":" in ip else 1
@@ -491,6 +494,13 @@ def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
         old, new = remote.ip, "198.51.100.30"
         old6, new6 = "2001:db8::1", "2001:db8::2"
         remote.records[warm, 28] = (0, 30, [old6])
+        # AGH can expire a 1s answer at the next wall-clock second.
+        # Start the immediate hit pairs early in a second. Keep exact
+        # datagram and upstream counts for both hits and post-expiry probes.
+        time.sleep((0.1 - time.time()) % 1)
+        assert probe(short, old, 1, True, "upstream") == 1
+        remote.records[short, 1] = (0, 30, [new])
+        probe(short, old, 1, False, "agh")
         assert probe(scoped, old, 3, True, "upstream") == 3
         remote.records[scoped, 1] = (0, 30, [new])
         probe(scoped, old, 3, False, "agh")
@@ -511,6 +521,12 @@ def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
         probe(warm, old, 3, False, "agh")
         time.sleep(2.1)
         scoped_layer = "upstream" if stacked else "mosdns"
+        # AGH's 1s entry is gone in either case. Only the 2s backend
+        # group must refresh. The 15s group still has the prior answer.
+        time.sleep((0.1 - time.time()) % 1)
+        probe(short, new if stacked else old, 1, True, scoped_layer)
+        probe(short, new if stacked else old, 1, False, "agh")
+        print("PASS group TTL after AGH expiry:", scoped_layer, flush=True)
         probe(scoped, new if stacked else old, 3, False, scoped_layer)
         probe(scoped, new if stacked else old, 3, True, "agh")
         print("PASS AGH expiry with opposite group cache override:", scoped_layer, flush=True)

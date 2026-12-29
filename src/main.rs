@@ -97,6 +97,7 @@ Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none ch
 Use entries=0..1000000|none for the configured cache size, not current occupancy.
 Use standby=always|ondemand|none and threshold=1ms..5000ms|none for timed backups.
 Use cache_ttl=1s..86400s|off|none for the NOERROR cache write cap.
+Group and global TTL caps use the lower value for each stage.
 Use ttl=1s..86400s|off|none for the effective forwarded response cap.
 --cname-targets tests 1..16 whitespace-separated CNAME targets in a hypothetical selected answer. No lookups or chain validation.
 --outcomes simulates a cache miss. One line per batch, one IP=..., NXDOMAIN, NODATA, SERVFAIL, REFUSED or TIMEOUT per member. No live results.
@@ -138,6 +139,7 @@ transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + �
 用 entries=0..1000000|none 核對設定的快取筆數，無法推算當前用量。
 計時備援可核對 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。
 可用 cache_ttl=1s..86400s|off|none 核對 NOERROR 快取寫入上限。
+寫入與回覆各取群組和全域 TTL 上限的較小值。
 可用 ttl=1s..86400s|off|none 核對轉送回覆適用的上限。
 --cname-targets 以空白分隔的 1 至 16 個 CNAME 目標試算選定回覆。不查 DNS 或驗證別名鏈。
 --outcomes 假設快取未命中。每批一行，每個成員填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。僅供試算。
@@ -178,6 +180,7 @@ transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + �
 用 entries=0..1000000|none 核对设置的缓存条数，无法推算当前用量。
 计时备用可核对 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。
 可用 cache_ttl=1s..86400s|off|none 核对 NOERROR 缓存写入上限。
+写入与响应各取组和全局 TTL 上限的较小值。
 可用 ttl=1s..86400s|off|none 核对转发响应适用的上限。
 --cname-targets 用空白分隔的 1 至 16 个 CNAME 目标试算选定响应。不查 DNS 或验证别名链。
 --outcomes 假设缓存未命中。每批一行，每个成员填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。仅供试算。

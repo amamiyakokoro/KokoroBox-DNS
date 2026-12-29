@@ -337,7 +337,7 @@ kokorobox-dns source-restore "$session" "$FROM" "$TO" "$REVISION"
 - 最多 16 組，名稱為 1–32 個小寫 ASCII 英數或連字號，第一字須為字母。每組 1–6 個加密端點，沿用原有的 TLS、固定 IP、DoH 路徑及埠檢查。同組不可重複 IP 與埠的組合。
 - `path` 必填。`remote` 沿用策略的 `remote_path` 及 `--proxy` 覆寫，可能為直連或 SOCKS5。`direct` 一律直連。開發版的 `require_socks5` 僅接受有效的 SOCKS5 設定。同組的所有批次使用相同路徑，不會因代理故障改走直連。
 - `concurrent` 預設 1，最多 3 且不可超過端點數。上例同時向前兩個端點查詢，失敗或超過 250 毫秒才啟動第三個。[MosDNS forward](https://github.com/IrineSistiana/mosdns/blob/v5.3.4/plugin/executable/forward/forward.go#L232-L299) 在每批內選擇結果，同批端點無先後保證，競速不能驗證答案。`threshold_ms` 預設 500，範圍 1–5000，每批分別計時。開啟下一批後，前一批仍可能先回覆，整體仍受核心查詢期限限制。
-- 預設在非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。預設保留 NXDOMAIN、NODATA。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過與 TTL 限制，並按全域設定或[群組快取筆數](#群組快取筆數)各自分配快取，設定多組時請留意記憶體。
+- 預設在非末批傳輸失敗、批次回傳 SERVFAIL、REFUSED 或命中 `deny_ips` 時可提前觸發下一批。預設保留 NXDOMAIN、NODATA。最終回覆仍受拒絕 IP 檢查。每組沿用 DDNS 繞過，可設[群組 TTL 上限](#群組-ttl-上限)，並按全域設定或[群組快取筆數](#群組快取筆數)各自分配快取，設定多組時請留意記憶體。
 - Web「分流與代理 → 上游群組」可新增、移除與調整端點順序。更名或刪除請同步修改優先規則及未分類網域的選擇。未定義的引用會阻止儲存。試算和 CLI `explain` 的 `route` 為 `group`，`lookup.group` 顯示代號，`lookup.upstreams` 按批次列出可能路徑，不顯示端點地址。
 
 #### 群組強制使用 SOCKS5
@@ -386,6 +386,26 @@ private.video.example AAAA remote 1 group_path=none via=socks5
 play.video.example A group:media 2 standby=always threshold=250ms via=socks5
 private.video.example AAAA remote 1 standby=none threshold=none
 ```
+
+#### 群組 TTL 上限
+
+**0.4.0 之後的開發版。** 若服務位址常變，可以只縮短該群組的快取時間。若只希望用戶端更早向後端查詢，可單設回覆上限。在 Web「分流與代理 → 上游群組」展開群組，編輯寫入與回覆上限。留白沿用全域值。儲存只產生草稿，不會清除既有快取或重啟服務。0.4.0 不接受新欄位。
+
+| `upstream_groups[]` 選填欄位 | 適用位置 |
+|---|---|
+| `cache_ttl_max` | 只限制[符合快取條件的 NOERROR 記錄](#限制後端快取-ttl)。群組須已啟用快取，可沿用全域筆數。DDNS、略過網域和略過類型不套用。 |
+| `response_ttl_max` | 限制轉送回覆，包含命中、停用與略過快取。與 DDNS 取較短期限，不會改寫已存記錄的期限。 |
+
+兩者各接受 1 至 86400 整數秒，拒絕 0、`null`、小數和字串。每一欄分別與 `resolution` 的同名上限取較小值，兩邊都省略時該步驟不設限。群組的所有批次共用設定。較短與零 TTL 不會延長。寫入上限會先縮短記錄本身，所以實際回覆也可能更短。NXDOMAIN、SERVFAIL 仍有核心的獨立快取規則。AGH 和用戶端各有自己的快取。
+
+例如在上述 `media` 群組加入 `"cache_entries": 128, "cache_ttl_max": 15, "response_ttl_max": 2`。若全域寫入上限為 10 秒、回覆為 5 秒，且未命中 DDNS 或略過規則，可在 Web 或 CLI `route-check` 驗收。第二行的高優先規則仍走境外路徑，假設全域快取已啟用。
+
+```text
+play.video.example A group:media 2 cache=eligible cache_ttl=10s ttl=2s
+private.video.example AAAA remote 1 cache_ttl=10s ttl=5s
+```
+
+`explain` 在 `lookup` 內以 `group_cache_ttl_max` 和 `group_response_ttl_max` 顯示群組明訂值。`cache_ttl_max` 是適用的寫入上限，不適用時為 `null`，批次用 `cache_ttl=off`。`response_ttl_max` 是合併後的一般回覆上限，`ttl=` 另計 DDNS。試算只核對配置，無法證明命中或預測剩餘時間。[雙核心測試](../tests/agh.py) 在 AGH 到期後改查舊值或新值，並核對後端和上游請求次數。[快照測試](../tests/persistence.py) 確認收緊寫入上限後拒絕舊快照。
 
 #### 群組快取筆數
 
@@ -884,7 +904,7 @@ localhost A loopback cache=none cache_ttl=none ttl=none
 - `response_ttl_max` 接受 1 至 86400 的整數秒。這是一日以內的管理限制。MosDNS v5.3.4 的 `ttl 0-0` 不會強制清零，因此本專案拒絕 0。上游原有的零值與較短 TTL 都會保留。
 - 本地與境外上游、灰名單、計時回退及具名群組的回覆在快取查找和拒絕 IP 檢查後套用上限。快取命中也適用。未改變核心內部保存時間、負面快取規則或 DDNS 略過快取的行為。需要經常回源時可指定 DDNS，或單獨略過後端快取。
 - 依鎖定核心的 `pkg/dnsutils` 和 `plugin/executable/ttl`，限制轉送回覆中各區段的記錄 TTL，跳過 OPT，未改寫 SOA 內的 MINIMUM。固定解析、PTR、封鎖及轉送步驟以外新增的記錄不適用。AGH 和客戶端另有快取策略。
-- 上例在 `examples/policy.json` 的預設分流下，可用 `x.dyn.example A remote cache=bypass ddns=20s ttl=10s` 和 `other.test AAAA remote cache=eligible ddns=unmatched ttl=10s` 試算。啟用一般上限後，`lookup.response_ttl_max` 是設定值，`lookup.effective_ttl_max` 是這次選中路徑的較低上限。實際 TTL 可能更短。
+- 上例在 `examples/policy.json` 的預設分流下，可用 `x.dyn.example A remote cache=bypass ddns=20s ttl=10s` 和 `other.test AAAA remote cache=eligible ddns=unmatched ttl=10s` 試算。啟用一般上限後，`lookup.response_ttl_max` 是合併群組與全域後的上限，`lookup.effective_ttl_max` 是這次選中路徑的較低上限。實際 TTL 可能更短。
 - [Linux 隔離測試](../tests/trusted.py) 以本地 DoT 和經 SOCKS5 的 DoH 產生合成回答。30 秒的 A 記錄限制為 2 秒，等候 2.3 秒再用 TCP 重查，核心仍命中且未重查上游。DDNS 則重新查詢並取得新位址。測試也涵蓋灰名單、AAAA、固定解析及原始 0、1、2 秒的邊界。
 
 #### 與 AGH 前端快取並用

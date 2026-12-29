@@ -23,6 +23,10 @@ pub(super) struct Group {
     #[serde(default, deserialize_with = "explicit")]
     pub(super) cache_entries: Option<u32>,
     #[serde(default, deserialize_with = "explicit")]
+    pub(super) cache_ttl_max: Option<u32>,
+    #[serde(default, deserialize_with = "explicit")]
+    pub(super) response_ttl_max: Option<u32>,
+    #[serde(default, deserialize_with = "explicit")]
     retry_rcodes: Option<Vec<String>>,
     #[serde(default)]
     retry_empty_address: bool,
@@ -112,6 +116,14 @@ impl Group {
             .is_some_and(|n| n > 1_000_000 || n % 64 != 0)
         {
             return Err("group cache_entries must be 0 or a multiple of 64 up to 1000000".into());
+        }
+        for (key, cap) in [
+            ("cache_ttl_max", self.cache_ttl_max),
+            ("response_ttl_max", self.response_ttl_max),
+        ] {
+            if cap.is_some_and(|n| !(1..=86_400).contains(&n)) {
+                return Err(format!("{key} must be in 1..86400 seconds"));
+            }
         }
         if self.always_standby && self.upstreams.len() <= width {
             return Err("always_standby requires a backup batch".into());

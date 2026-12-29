@@ -211,6 +211,13 @@ def exercise(root, core, openssl):
         assert server.questions.count((saved,1)) == 2
         print("PASS group-only restart, disabled peer re-queries, resize invalidates snapshot",flush=True)
 
+        # A newly tightened group limit must not reuse the old snapshot.
+        data["upstream_groups"][0]["cache_ttl_max"] = 2
+        render()
+        incompatible = subprocess.run(inspect, capture_output=True, timeout=10)
+        assert incompatible.returncode == 1 and json.loads(incompatible.stdout)["state"] == "invalid", incompatible
+        print("PASS group TTL change invalidates prior snapshot",flush=True)
+        del data["upstream_groups"][0]["cache_ttl_max"]
         data["resolution"].update(cache_ttl_max=4, response_ttl_max=1)
         render()
         server.ip = new
