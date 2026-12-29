@@ -196,6 +196,14 @@ impl Language {
                 "請檢查上游數量、並行數與回退門檻",
                 "请检查上游数量、并发数与回退阈值",
             ),
+            "expected name TTL TXT text or name TTL MX preference host" => (
+                "請填寫名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和主機名",
+                "请填写名称、TTL（0–86400 秒）、TXT 和文本，或 MX、优先级和主机名",
+            ),
+            "expected up to four distinct records with one TTL per name and type" => (
+                "同名同類型最多四筆，內容不可重複，TTL 須一致",
+                "同名同类型最多四条，内容不可重复，TTL 须一致",
+            ),
             "expanded hosts exceed 3000000 bytes" => ("展開後的 Hosts 超過 3000000 位元組","展开后的 Hosts 超过 3000000 字节"),
             "expected domain_set, ip_set or hosts" => ("請指定 domain_set、ip_set 或 hosts","请指定 domain_set、ip_set 或 hosts"),
             "unsupported set lines" => ("不支援的清單行號", "不支持的列表行号"),

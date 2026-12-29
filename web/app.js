@@ -134,7 +134,7 @@ function updateCount() {
 }
 const recordFlags = ["ptr_from_hosts", "disable_hosts"];
 const lists = {
-  records: ["hosts", "wildcard_hosts", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
+  records: ["hosts", "wildcard_hosts", "local_rr", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
   resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "cache_bypass_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const bypassTypes = Array.from(el("cache_bypass_types").elements);
@@ -867,7 +867,9 @@ function settings() {
     const values = {...data.settings[group]};
     for (const key of keys) {
       // Preserve original spacing in unchanged records and omit unused defaults.
-      if (el(key).value !== (values[key] || []).join("\n")) values[key] = names(key);
+      if (el(key).value !== (values[key] || []).join("\n")) {
+        values[key] = key === "local_rr" ? el(key).value.split("\n").filter(line => line.trim()) : names(key);
+      }
     }
     if (group === "records") {
       for (const flag of recordFlags) {
@@ -1117,7 +1119,7 @@ function describeAnswer(result) {
     " · " + result.status + " (" + result.rcode + ") · " + (result.elapsed_us / 1000).toFixed(2) + " ms"];
   if (result.truncated) lines.push(t("回覆遭截斷，請改用 TCP 重試。"));
   else {
-    const kinds = {1:"A", 5:"CNAME", 12:"PTR", 28:"AAAA"};
+    const kinds = {1:"A", 5:"CNAME", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA"};
     for (const r of result.answers) {
       lines.push([r.owner, kinds[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
     }
@@ -2018,7 +2020,7 @@ function describeRoute(result) {
     refused:"REFUSED", nxdomain:"NXDOMAIN"};
   const reasons = {suppress_aaaa_domains:"命中 AAAA 停用清單", suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
-    hosts:"Hosts", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
+    hosts:"Hosts", local_rr:"本地 TXT／MX", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
   const title = result.route === "group"
     ? (result.lookup?.group ? "group:" + result.lookup.group : t("無法判定上游路徑"))
@@ -2037,6 +2039,14 @@ function describeRoute(result) {
   if (result.filter_exception) lines.push(t("已套用過濾例外"));
   if (result.aaaa_exception) lines.push(t("命中 AAAA 例外，沿用正常分流"));
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
+  if (result.reason === "local_rr") {
+    const rr = result.local_rr;
+    if (rr?.count === 0 && rr.ttl === null) lines.push(t("本地未設定此類型，回覆 NODATA"));
+    else if (Number.isInteger(rr?.count) && rr.count >= 1 && rr.count <= 4 &&
+             Number.isInteger(rr.ttl) && rr.ttl >= 0 && rr.ttl <= 86400)
+      lines.push(t("本地紀錄 {0} 筆，TTL {1} 秒",rr.count,rr.ttl));
+    else lines.push(t("情境資料缺漏或矛盾，無法判定。"));
+  }
   if (result.route === "blocked" && result.rcode === 0) lines.push(t("NODATA · 空回答"));
   const lookup = result.lookup;
   if (!lookup && ["local","remote","group","gray","fallback"].includes(result.route)) {
@@ -2218,6 +2228,7 @@ async function explain(active, batch = false) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
+          (r.expected_local_rr && r.expected_local_rr !== r.local_rr ? " · " + t("本地紀錄預期 {0}，設定為 {1}",r.expected_local_rr,r.local_rr) : "") +
           (r.expected_group_path && r.expected_group_path !== r.group_path ? " · " + t("群組路徑預期 {0}，設定為 {1}",r.expected_group_path,r.group_path) : "") +
           (r.expected_standby && r.expected_standby !== r.standby ? " · " + t("待命模式預期 {0}，設定為 {1}",r.expected_standby,r.standby) : "") +
           (r.expected_threshold && r.expected_threshold !== r.threshold ? " · " + t("回退門檻預期 {0}，設定為 {1}",r.expected_threshold,r.threshold) : "") +
@@ -2278,7 +2289,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 TXT／MX", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"

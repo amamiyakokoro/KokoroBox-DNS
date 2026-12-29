@@ -73,6 +73,33 @@ fn name(data: &[u8], pos: &mut usize) -> Option<String> {
     None
 }
 
+// TXT is a list of opaque character-strings. Keep segment boundaries
+// and never insert control bytes or lossy UTF-8 into a terminal or browser.
+fn txt(mut data: &[u8]) -> Option<String> {
+    use std::fmt::Write;
+    let mut out = String::new();
+    while let Some((&len, rest)) = data.split_first() {
+        let (part, tail) = rest.split_at_checked(len as usize)?;
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push('"');
+        for &byte in part {
+            match byte {
+                b'"' | b'\\' => {
+                    out.push('\\');
+                    out.push(byte as char);
+                }
+                32..=126 => out.push(byte as char),
+                _ => write!(out, "\\{byte:03}").ok()?,
+            }
+        }
+        out.push('"');
+        data = tail;
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
     if data.len() < q.len()
         || q[..2] != data[..2]
@@ -119,6 +146,16 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
                 let answer = match kind {
                     1 => Some(Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?).to_string()),
                     28 => Some(Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?).to_string()),
+                    16 => Some(txt(bytes)?),
+                    15 => {
+                        let preference = number(bytes, 0)?;
+                        cursor += 2;
+                        let target = name(data, &mut cursor)?;
+                        if cursor != at {
+                            return None;
+                        }
+                        Some(format!("{preference} {target}"))
+                    }
                     5 | 12 => {
                         let target = name(data, &mut cursor)?;
                         if cursor != at {
@@ -162,6 +199,8 @@ pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
         "AAAA" => 28,
         "CNAME" => 5,
         "PTR" => 12,
+        "MX" => 15,
+        "TXT" => 16,
         _ => return Err("invalid DNS query"),
     };
     let tcp = match query.transport.as_str() {
@@ -174,7 +213,7 @@ pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
 
 fn normalize(name: &str) -> Result<String, &'static str> {
     let domain = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
-    if !crate::policy::valid_name(&domain) {
+    if !crate::policy::valid_name(&domain) && !crate::records::valid_rr_owner(&domain) {
         return Err("invalid query name");
     }
     Ok(domain)
@@ -332,6 +371,34 @@ mod tests {
             compare(&a, &json!({"status":"INVALID"}), 28),
             "inconclusive"
         );
+    }
+
+    #[test]
+    fn mx_and_txt_preserve_boundaries_and_reject_malformed_data() {
+        let record = |kind: u16, value: &[u8]| {
+            let q = question("office.test", kind);
+            let mut p = q.clone();
+            p[2] = 0x81;
+            p[7] = 1;
+            p.extend_from_slice(&[192, 12, 0, kind as u8, 0, 1, 0, 0, 0, 0]);
+            p.extend_from_slice(&(value.len() as u16).to_be_bytes());
+            p.extend_from_slice(value);
+            parse(&q, &p)
+        };
+        assert_eq!(
+            record(15, &[0, 10, 2, b'm', b'x', 192, 12]).unwrap()["answers"][0]["value"],
+            "10 mx.office.test."
+        );
+        assert_eq!(
+            record(16, b"\x00\x04a\n\"\\\x01\xff").unwrap()["answers"][0]["value"],
+            r#""" "a\010\"\\" "\255""#
+        );
+        for bad in [&[][..], &[0, 1], &[0, 1, 192, 0], &[0, 0, 0, 1]] {
+            assert!(record(15, bad).is_none());
+        }
+        for bad in [&[][..], &[1], &[0, 2, 65]] {
+            assert!(record(16, bad).is_none());
+        }
     }
 
     #[test]

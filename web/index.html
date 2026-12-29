@@ -169,7 +169,7 @@
         <input id="live_name" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
         <div class="fields">
           <div><label for="live_kind">記錄類型</label>
-            <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option></select></div>
+            <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option><option>TXT</option><option>MX</option></select></div>
           <div><label for="live_transport">傳輸協定</label>
             <select id="live_transport" autocomplete="off"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
         </div>
@@ -572,9 +572,10 @@
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
+      <p id="route_rr_options">用 local_rr=60s 核對本地 TXT／MX 的 TTL。0s 有效，nodata 表示此名稱缺少所查類型，none 表示未使用本地 TXT／MX。</p>
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
@@ -607,6 +608,9 @@
           <textarea autocomplete="off" id="wildcard_hosts" rows="5" spellcheck="false" placeholder="*.lab.home.arpa 192.0.2.7 2001:db8::7"></textarea>
         </div>
       </div>
+      <label for="local_rr">本地 TXT／MX</label>
+      <p id="local_rr_hint">每行填名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和郵件主機。精確名稱未設定的類型回空答案。停用 Hosts 後這些紀錄仍有效。</p>
+      <textarea autocomplete="off" id="local_rr" aria-describedby="local_rr_hint" rows="4" spellcheck="false" placeholder="office.home.arpa 60 TXT v=spf1 -all&#10;office.home.arpa 300 MX 10 mail.home.arpa"></textarea>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="reverse" aria-labelledby="show_reverse" hidden>
       <div class="fields">

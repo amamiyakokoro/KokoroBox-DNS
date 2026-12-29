@@ -19,6 +19,122 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn local_rr_is_optional_typed_and_terminal() {
+    let mut p = policy();
+    let ordinary = compile(p.clone()).unwrap();
+    p["records"] = json!({"local_rr":[]});
+    assert_eq!(compile(p.clone()).unwrap(), ordinary);
+    p["records"] = json!({"hosts":["mail.home.arpa 192.0.2.1"],
+        "wildcard_hosts":["*.home.arpa 192.0.2.2"],
+        "local_rr":["Mail.home.arpa 0 TXT check  value", "mail.home.arpa 0 TXT SECOND",
+            "mail.home.arpa 86400 MX 65535 Relay.Home.Arpa",
+            "_dmarc.home.arpa 60 TXT v=DMARC1; p=reject",
+            "only.home.arpa 30 MX 0 relay.home.arpa","hidden.test 30 TXT hidden-content"],
+        "redirects":["alias.home.arpa only.home.arpa"]});
+    p["filter"] = json!({"enabled":true,"rules":["hidden.test"]});
+    p["resolution"] = json!({"cache_entries":128,"response_ttl_max":1});
+    p["ordered_rules"] = json!(["remote domain:home.arpa"]);
+    let cfg = compile(p.clone()).unwrap();
+    let items = &plugin(&cfg, "local_rr")["args"]["rules"];
+    assert_eq!(items[0], "mail.home.arpa. 0 IN TXT \"check  value\"");
+    assert_eq!(
+        items[2],
+        "mail.home.arpa. 86400 IN MX 65535 relay.home.arpa."
+    );
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    let plan = crate::explain::predict(&model, "Mail.home.arpa.", "TXT").unwrap();
+    assert_eq!(plan["local_rr"], json!({"count":2,"ttl":0}));
+    assert!(!plan.to_string().contains("check  value"));
+    let cases = "mail.home.arpa TXT static local_rr=0s via=none cache=none ttl=none
+        mail.home.arpa MX static local_rr=86400s
+        mail.home.arpa A static local_rr=none
+        _dmarc.home.arpa TXT static local_rr=60s
+        alias.home.arpa MX static local_rr=30s
+        only.home.arpa AAAA static local_rr=nodata
+        only.home.arpa TXT static local_rr=nodata
+        hidden.test TXT blocked local_rr=none
+        normal.test TXT remote local_rr=none";
+    assert_eq!(
+        crate::explain::checks::check(&model, cases).unwrap()["passed"],
+        9
+    );
+    for bad in ["00s", "86401s", "-1s", "off", "5", "0s local_rr=0s"] {
+        assert!(crate::explain::checks::check(
+            &model,
+            &format!("mail.home.arpa TXT static local_rr={bad}")
+        )
+        .is_err());
+    }
+    p["records"]["disable_hosts"] = json!(true);
+    let model = serde_json::from_value(p.clone()).unwrap();
+    assert_eq!(
+        crate::explain::checks::check(
+            &model,
+            "mail.home.arpa A static local_rr=nodata\nmail.home.arpa TXT static local_rr=0s"
+        )
+        .unwrap()["passed"],
+        2
+    );
+    p["records"]["redirects"] = json!(["mail.home.arpa only.home.arpa"]);
+    assert!(compile(p).is_err());
+}
+
+#[test]
+fn local_rr_rejects_zone_syntax_duplicates_and_out_of_bounds() {
+    let mut p = policy();
+    for row in [
+        "bad",
+        "example 1 TXT name",
+        "x.localhost 0 TXT x",
+        "x.in-addr.arpa 30 TXT v",
+        "a.test 86401 TXT x",
+        "a.test -1 MX 0 mx.test",
+        "a.test 60 TXT ",
+        "a.test 60 TXT  value",
+        "a.test 60 TXT foo\n$INCLUDE /tmp/file",
+        "a.test 60 TXT foo\\123",
+        "a.test 60 TXT \"value\"",
+        "a.test 60 TXT ☃",
+        "a.test 0 MX 65536 mx.test",
+        "a.test 1 MX 1 192.0.2.3",
+        "a.test 1 MX 1 mx.test.",
+        "a.test 1 MX +1 mx.test",
+        "a.test 1 MX 1 mail.test extra",
+        "a.test 1 NS mail.test",
+        "*._test.home 60 TXT wildcard",
+        "_mail.test 1 MX 10 mx.test",
+        "a_b.test 1 TXT bad",
+    ] {
+        p["records"] = json!({"local_rr":[row]});
+        let error = compile(p.clone()).unwrap_err();
+        assert!(
+            error.contains("records.local_rr[0]") && !error.contains(row),
+            "{error}"
+        );
+    }
+    let good = format!("a.test 1 TXT {}", "A".repeat(255));
+    p["records"] = json!({"local_rr":[good,"a.test 1 TXT b","a.test 1 TXT c","a.test 1 TXT d"]});
+    compile(p.clone()).unwrap();
+    for bad in [
+        json!(null),
+        json!([false]),
+        json!([format!("{good}A")]),
+        json!(["X.test 1 TXT data", "x.test 2 TXT more"]),
+        json!(["x.test 3 MX 0 mx.test", "X.test 3 MX 00 MX.test"]),
+        json!([
+            "x.test 1 TXT a",
+            "x.test 1 TXT b",
+            "x.test 1 TXT c",
+            "x.test 1 TXT d",
+            "x.test 1 TXT e"
+        ]),
+    ] {
+        p["records"]["local_rr"] = bad;
+        assert!(compile(p.clone()).is_err());
+    }
+}
+
+#[test]
 fn hosts_switch_preserves_private_guards_and_manual_ptr() {
     let mut p = policy();
     p["records"] = json!({"hosts":["nas.home.arpa 192.0.2.5","site.cn 192.0.2.6"],

@@ -156,7 +156,10 @@ def exercise(root, core, agh, openssl):
         node = dict(transport="doh",server_name="resolver.test",dial_ip=HOST,port=remote.addr[1])
         group = dict(name="secure",path="require_socks5",upstreams=[node])
         with start(root, core, trusted, local, remote, relay, True, "resolver.test",
-                   front_test=True, groups=[group], ordered=["group:secure domain:secure.test"]) as backend:
+                   front_test=True, groups=[group], ordered=["group:secure domain:secure.test"],
+                   records=dict(hosts=["private.home.arpa 192.0.2.82"],
+                                local_rr=["info.test 40 TXT local", "info.test 90 MX 10 mx.test",
+                                          "ads.remote.example 60 TXT hidden", "ads.remote.example 60 MX 10 mx.test"])) as backend:
             port = clients.enter_context(frontend(root, agh, backend))
 
             def expect(tcp, name, ip=None, kind=1, rcode=0, *, offline=False):
@@ -180,6 +183,14 @@ def exercise(root, core, agh, openssl):
                 expect(tcp, "ads.remote.example", rcode=3)
                 expect(tcp, "rewrite.example", "192.0.2.81")
                 expect(tcp, "blocked.remote.example", rcode=3)
+                # AGH v1.0.3 genDNSFilterMessage answers filtered TXT/MX with
+                # NODATA even in NXDOMAIN mode. Neither may contact the backend.
+                for kind in (16, 15):
+                    expect(tcp, "ads.remote.example", kind=kind, rcode=0)
+                assert answers(port,tcp,"info.test",16)==[(16,40,b"\x05local")]
+                mx = answers(port, tcp, "info.test", 15)
+                assert len(mx) == 1 and mx[0][:2] == (15, 90) and mx[0][2].startswith(b"\x00\x0a\x02mx"), mx
+                expect(tcp, "info.test",kind=28)
                 expect(tcp, "private.home.arpa", "192.0.2.82")
                 expect(tcp, "ok.local.example", local.ip)
                 expect(tcp, "allow.ads.remote.example", remote.ip)
@@ -210,10 +221,11 @@ def exercise(root, core, agh, openssl):
         parts = line.split(b"\t", 4)
         if len(parts) == 5 and parts[3] == b"kbox_query":
             seen[json.loads(parts[4])["qname"].rstrip(".")] += 1
-    assert seen == Counter({"localhost": 1, "blocked.remote.example": 2, "private.home.arpa": 2,
+    assert seen == Counter({"localhost": 1, "blocked.remote.example": 2, "private.home.arpa": 2, "info.test": 6,
                             "ok.local.example": 2, "allow.ads.remote.example": 4,
                             "fresh.remote.example": 2, "healthy.local.example": 2,
                             "ok.secure.test": 2, "down.secure.test": 2}), seen
+    print("PASS AGH local TXT/MX, frontend priority and empty AAAA via UDP/TCP",flush=True)
     print("PASS AGH required SOCKS5: UDP/TCP via pinned relay, fresh queries fail closed on proxy loss",flush=True)
     print("PASS AGH UDP/TCP: filter, exception, rewrite, backend block + hosts, A/AAAA, proxy and backend outages")
 

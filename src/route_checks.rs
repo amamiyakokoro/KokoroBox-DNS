@@ -267,6 +267,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         };
         let mut via = None;
         let mut group_path = None;
+        let mut local_rr = None;
         let mut standby = None;
         let mut threshold = None;
         let mut transport = None;
@@ -277,6 +278,13 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut cache_ttl = None;
         for field in fields {
             match field.split_once('=') {
+                Some(("local_rr", v))
+                    if local_rr.is_none()
+                        && (matches!(v, "none" | "nodata" | "0s")
+                            || (v != "off" && valid_cap(v, 86400))) =>
+                {
+                    local_rr = Some(v)
+                }
                 Some(("via", v @ ("direct" | "socks5" | "mixed" | "none"))) if via.is_none() => {
                     via = Some(v)
                 }
@@ -361,7 +369,24 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         } else {
             result["lookup"]["cache_entries"].to_string()
         };
+        let local = match result.get("local_rr") {
+            None if result["reason"] != "local_rr" => "none".to_string(),
+            Some(rr) if actual == "static" && result["reason"] == "local_rr" => {
+                match (rr["count"].as_u64(), rr.get("ttl")) {
+                    (Some(0), Some(Value::Null)) => "nodata".into(),
+                    (Some(1..=4), Some(ttl)) => format!(
+                        "{}s",
+                        ttl.as_u64()
+                            .filter(|v| *v <= 86400)
+                            .ok_or("unsupported compiled policy")?
+                    ),
+                    _ => return Err("unsupported compiled policy".into()),
+                }
+            }
+            _ => return Err("unsupported compiled policy".into()),
+        };
         if actual != expected
+            || local_rr.is_some_and(|v| v != local)
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
             || group_path.is_some_and(|v| v != mode)
@@ -378,6 +403,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = via {
                 failure["via"] = json!(path.via);
                 failure["expected_via"] = json!(v);
+            }
+            if let Some(v) = local_rr {
+                failure["local_rr"] = json!(local);
+                failure["expected_local_rr"] = json!(v);
             }
             if let Some(v) = group_path {
                 failure["group_path"] = json!(mode);

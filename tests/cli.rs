@@ -370,6 +370,8 @@ fn localized_help_keeps_the_same_syntax() {
             "ddns=1s..3600s",
             "standby=always|ondemand|none",
             "group_path=direct|remote|require_socks5|none",
+            "local_rr=0s..86400s|nodata|none",
+            "A|AAAA|CNAME|PTR|MX|TXT",
             "threshold=1ms..5000ms|none",
             "cache_ttl=1s..86400s",
             "ttl=1s..86400s",

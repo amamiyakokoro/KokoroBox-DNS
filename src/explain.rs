@@ -696,6 +696,49 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 ("refused", reason)
             }
             "goto loopback_route" => ("loopback", "localhost"),
+            "goto local_rr_route" => {
+                let chain = p.tags.get("local_rr_route")?;
+                if **chain
+                    != json!([{"exec":"$local_rr"},{"matches":["!has_resp"],"exec":"reject 0"}])
+                {
+                    return None;
+                }
+                let mut found = false;
+                let mut count = 0;
+                let mut ttl = None;
+                let owner = format!("{name}.");
+                for rr in p.tags.get("local_rr")?["rules"].as_array()? {
+                    let mut fields = rr.as_str()?.splitn(5, ' ');
+                    if fields.next()? != owner {
+                        continue;
+                    }
+                    found = true;
+                    let seconds = fields.next()?.parse::<u32>().ok()?;
+                    if seconds > 86400 || fields.next()? != "IN" {
+                        return None;
+                    }
+                    let code = match fields.next()? {
+                        "TXT" => 16,
+                        "MX" => 15,
+                        _ => return None,
+                    };
+                    if fields.next()?.is_empty() {
+                        return None;
+                    }
+                    if code == kind {
+                        if ttl.replace(seconds).is_some_and(|prior| prior != seconds) {
+                            return None;
+                        }
+                        count += 1;
+                    }
+                }
+                if !found || count > 4 {
+                    return None;
+                }
+                report["local_rr"] = json!({"count":count,"ttl":ttl});
+                report["rcode"] = json!(0);
+                ("static", "local_rr")
+            }
             "goto static_route" => ("static", "hosts"),
             "goto wildcard_route" => ("static", "wildcard_hosts"),
             "goto blocked" => {
@@ -750,7 +793,7 @@ fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
         .strip_suffix('.')
         .unwrap_or(query)
         .to_ascii_lowercase();
-    if !valid_name(&query) {
+    if !valid_name(&query) && !crate::records::valid_rr_owner(&query) {
         return Err("invalid query name");
     }
     let kind =

@@ -567,6 +567,53 @@ def scoped_aaaa_check(core, trusted, root, contexts):
     print("PASS scoped/global AAAA, suffix exceptions, redirects, filter order, cache, direct and SOCKS5 UDP/TCP",flush=True)
 
 
+def local_rr_check(core, trusted, root, contexts):
+    """Observe real replies and ensure absent types do not reach any resolver."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp, \
+            Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+            Upstream(contexts[1], "dot", "198.51.100.29") as remote, \
+            Relay(remote.addr) as relay:
+        records = dict(hosts=["office.home.arpa 192.0.2.9"], ptr_from_hosts=True,
+                       redirects=["alias.home.arpa office.home.arpa","masked.test blocked.remote.example"],
+                       wildcard_hosts=["*.home.arpa 192.0.2.7"],
+                       local_rr=["office.home.arpa 0 TXT first  text", "office.home.arpa 0 TXT Second",
+                                 "office.home.arpa 86400 MX 0 mx.test", "office.home.arpa 86400 MX 65535 spare.test",
+                                 "_dmarc.home.arpa 60 TXT v=DMARC1; p=reject",
+                                 "only.home.arpa 60 TXT local", "only.remote.example 30 TXT " + "x"*255,
+                                 "blocked.remote.example 10 TXT never"])
+        with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",
+                   dict(cache_entries=128,response_ttl_max=1),records=records,front_test=True,
+                   ordered=["remote domain:home.arpa"]) as port:
+            session = Path(tmp)/"policy.web"/"session.json"
+            for tcp in (False,True):
+                def lookup(name, kind, rcode=0):
+                    output = subprocess.check_output([CLI,"query",session,name,kind,"tcp" if tcp else "udp"])
+                    report = json.loads(output)
+                    assert report["rcode"] == rcode and not report["truncated"], report
+                    return [(r["type"],r["ttl"],r["value"]) for r in report["answers"]]
+                assert sorted(lookup("OFFICE.home.arpa.","TXT")) == [
+                    (16,0,'"Second"'),(16,0,'"first  text"')]
+                assert sorted(lookup("office.home.arpa","MX")) == [
+                    (15,86400,"0 mx.test."),(15,86400,"65535 spare.test.")]
+                assert lookup("_dmarc.home.arpa","TXT")==[(16,60,'"v=DMARC1; p=reject"')]
+                alias=lookup("alias.home.arpa","MX")
+                assert alias[0][0]==5 and sorted(alias[1:])==sorted(lookup("office.home.arpa","MX")),alias
+                assert answers(port,tcp,"only.remote.example",16)==[(16,30,b"\xff"+b"x"*255)]
+                assert answers(port,tcp,"office.home.arpa")[0][2]==ip_address("192.0.2.9").packed
+                assert lookup("9.2.0.192.in-addr.arpa","PTR")==[(12,60,"office.home.arpa.")]
+                # redirect adds a CNAME even when the destination is blocked.
+                # Require NXDOMAIN and exactly the alias, never the hidden TXT.
+                assert lookup("masked.test", "TXT", 3) == [(5, 1, "blocked.remote.example.")]
+                for name,kind,rcode in [("only.home.arpa",1,0),("only.remote.example",15,0),
+                                        ("only.remote.example",28,0),("office.home.arpa",65,0),
+                                        ("blocked.remote.example",16,3),
+                                        ("x.only.home.arpa",16,5)]:
+                    assert not answers(port,tcp,name,kind,rcode), (name,kind)
+            assert not local.peers and not remote.peers and not relay.targets
+            check_pair(port,"regular.remote.example",remote.ip)
+    print("PASS local TXT/MX: UDP/TCP, exact TTL, multi-value, alias, PTR, filter, NODATA and no upstream leak",flush=True)
+
+
 def wildcard_hosts_check(core, trusted, root, contexts):
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
             Upstream(contexts[0], "doh", "192.0.2.17") as local, \
@@ -1419,6 +1466,7 @@ def run(core, openssl, root, expiry):
     typed_filter_check(core, trusted, root, (local, remote))
     aaaa_policy_check(core, trusted, root, (local, remote))
     scoped_aaaa_check(core, trusted, root, (local, remote))
+    local_rr_check(core, trusted, root, (local, remote))
     wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))
     typed_route_check(core, trusted, root, (local, remote))

@@ -1275,6 +1275,45 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("explain-active",q)["route"],"remote")
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_local_rr_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        with f.running():
+            for bad in (None, "test", [False], ["home.test 60 TXT a\nb.test 0 MX 0 c.test"],
+                        ["home.test 0 TXT yes","home.test 10 TXT no"]):
+                invalid = dict(revision=0,settings=dict(records=dict(local_rr=bad)))
+                for action in ("/api/preview","/api/save"):
+                    self.assertEqual(f.request(action,invalid)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action,invalid)
+            rows=["check.home.arpa 0 TXT hidden-data","check.home.arpa 300 MX 5 mail.home.arpa"]
+            q = dict(name="check.home.arpa",qtype="TXT")
+            for rev, items in enumerate((rows, [])):
+                body = dict(revision=rev,settings=dict(records=dict(local_rr=items)))
+                plan = f.api("explain",dict(body,**q))
+                self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
+                if items:
+                    self.assertEqual(plan["local_rr"],dict(count=1,ttl=0))
+                    cases = "check.home.arpa MX static local_rr=300s\ncheck.home.arpa A static local_rr=nodata"
+                    batch=f.api("route-check",dict(body,cases=cases))
+                    self.assertEqual(batch["passed"],2)
+                    self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
+                else:
+                    self.assertEqual(plan["route"],"refused")
+                preview = f.api("preview",body)
+                self.assertEqual(preview,reference.request("/api/preview",body))
+                self.assertIn(dict(field="records.local_rr",added=len(items),removed=2-len(items)),preview["diff"]["changes"])
+                self.assertNotIn("hidden-data",json.dumps([plan,preview["diff"]]))
+                a,b = f.api("save",body),reference.request("/api/save",body)
+                left = f.workspace/a["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual(f.policy["records"]["local_rr"],items)
+                self.assertEqual(f.api("explain-active",q)["route"],"refused")
+                self.assertEqual(json.loads(subprocess.check_output([f.cli,"explain",left/"policy.json",q["name"],"TXT"])),plan)
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_required_proxy_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

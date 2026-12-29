@@ -197,7 +197,7 @@ fn normalized(policy: &Value, network: bool) -> Value {
             .unwrap()
             .remove("suppress_upstream_aaaa");
     }
-    for field in ["ptr_nxdomain", "wildcard_hosts"] {
+    for field in ["ptr_nxdomain", "wildcard_hosts", "local_rr"] {
         if v["records"][field] == json!([]) {
             v["records"].as_object_mut().unwrap().remove(field);
         }
@@ -254,6 +254,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 "records" => &[
                     "hosts",
                     "wildcard_hosts",
+                    "local_rr",
                     "disable_hosts",
                     "ptr",
                     "ptr_from_hosts",
@@ -295,7 +296,8 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
             for &sub in fields {
                 if matches!(
                     sub,
-                    "cache_bypass_domains"
+                    "local_rr"
+                        | "cache_bypass_domains"
                         | "cache_bypass_types"
                         | "cname_domains"
                         | "suppress_aaaa_domains"

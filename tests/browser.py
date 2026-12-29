@@ -974,6 +974,43 @@ def check_typed_routes(tab, lang):
     print("PASS typed routes, focus, jump, cancel, invalidation and legacy rule",lang)
 
 
+def check_local_rr(tab,lang):
+    assert tab.js("""(() => {
+        const box = el('local_rr');
+        box.focus();
+        return document.activeElement===box && box.labels.length===1 &&
+            box.getAttribute('aria-describedby')==='local_rr_hint';
+    })()""")
+    label = {"en":"Local TXT / MX","zh-Hans":"本地 TXT／MX","zh-Hant":"本地 TXT／MX"}[lang]
+    assert "86400" in tab.text("local_rr_hint") and "local_rr=60s" in tab.text("route_rr_options")
+    tab.fill("local_rr","mail.home.arpa 65536 MX 65536 private.test")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert "records.local_rr[0]" in tab.text("notice") and "private.test" not in tab.text("notice")
+    tab.fill("local_rr","mail.home.arpa 0 TXT hidden-text\nmail.home.arpa 20 MX 10 mail.test")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert label in tab.text("notice") and "hidden-text" not in tab.text("notice"), tab.text("notice")
+    tab.click("[data-view=routing]")
+    tab.click("#show_route_test")
+    tab.fill("test_name","mail.home.arpa")
+    for qtype, phrase in [("TXT","TTL 0 "),("MX","TTL 20 "),("AAAA","NODATA")]:
+        tab.fill("test_qtype",qtype)
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert label in text and phrase in text and "hidden-text" not in text, text
+    tab.fill("route_cases","mail.home.arpa TXT static local_rr=20s")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    assert "20s" in tab.text("batch_result") and " 0s" in tab.text("batch_result"),tab.text("batch_result")
+    tab.click("[data-view=records]")
+    tab.fill("local_rr","")
+    tab.js("el('local_rr').dispatchEvent(new Event('input',{bubbles:true}))")
+    assert not tab.text("test_result") and not tab.text("batch_result")
+    print("PASS local TXT/MX editor, TTL zero, NODATA and redacted preview",lang,flush=True)
+
+
 def check_required_proxy(tab, lang, summary):
     previous = tab.js("el('ordered_rules').value")
     tab.click("#add_group")
@@ -1152,6 +1189,7 @@ def check_languages(tab, editor, tmp):
         assert ("Disable static hosts" if lang == "en" else "停用固定解析") in tab.text("notice")
         tab.click("#disable_hosts")
         assert tab.js("document.getElementById('hosts').value.startsWith('nas.home.arpa ')")
+        check_local_rr(tab,lang)
         tab.fill("wildcard_hosts","*.home.arpa 192.0.2.9 2001:db8::9")
         tab.click("#ptr_from_hosts")
         tab.click("#preview")
@@ -1186,7 +1224,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_rr_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -2098,6 +2136,18 @@ def live_lookup(tab, root):
             udp.sendto(reply(packet,"192.0.2.123"),peer)
             tab.wait("document.getElementById('live_result').textContent.includes('NOERROR')")
             assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
+            for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example.")]:
+                tab.fill("live_kind",kind)
+                tab.click("#live_send")
+                packet, peer = udp.recvfrom(512)
+                assert packet[12:] == question("isolated.example",code)[12:]
+                wire = (packet[:2]+b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00"+packet[12:] +
+                        b"\xc0\x0c"+bytes([0,code,0,1,0,0,0,0,0,len(rdata)])+rdata)
+                udp.sendto(wire,peer)
+                tab.wait("el('live_result').textContent.includes('TTL 0 s')")
+                assert shown in tab.text("live_result") and kind in tab.text("live_result")
+                assert tab.js("!el('live_result').children.length")
+            tab.fill("live_kind","A")
             tab.click("#live_diagnose")
             for kind in (1,28):
                 def answer(packet):

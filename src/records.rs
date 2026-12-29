@@ -11,6 +11,7 @@ use std::net::IpAddr;
 pub struct Records {
     hosts: Vec<String>,
     wildcard_hosts: Vec<String>,
+    local_rr: Vec<String>,
     disable_hosts: bool,
     ptr: Vec<String>,
     ptr_nxdomain: Vec<String>,
@@ -78,6 +79,80 @@ fn rows(
         insert(&fields).map_err(|e| format!("records.{key}[{i}]: {e}"))?;
     }
     Ok(())
+}
+
+// Allow a leading underscore on service labels such as _dmarc. Do not
+// relax hostname validation for TLS endpoints, aliases or MX targets.
+pub(crate) fn valid_rr_owner(name: &str) -> bool {
+    name.contains('.')
+        && name.split('.').all(|part| {
+            !part.contains('_')
+                || part
+                    .strip_prefix('_')
+                    .is_some_and(|s| !s.is_empty() && !s.starts_with('-') && !s.contains('_'))
+        })
+        && hostname(&name.replace('_', "x")).is_ok()
+}
+
+const INVALID_RR: &str = "expected name TTL TXT text or name TTL MX preference host";
+
+fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'static str> {
+    if !line.bytes().all(|b| (32..=126).contains(&b)) {
+        return Err(INVALID_RR);
+    }
+    let mut parts = line.splitn(4, ' ');
+    let owner = parts.next().ok_or(INVALID_RR)?.to_ascii_lowercase();
+    let seconds = parts.next().ok_or(INVALID_RR)?;
+    let kind = parts.next().ok_or(INVALID_RR)?;
+    let value = parts.next().ok_or(INVALID_RR)?;
+    if !valid_rr_owner(&owner) || !seconds.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(INVALID_RR);
+    }
+    let ttl = seconds
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n <= 86400)
+        .ok_or(INVALID_RR)?;
+    match kind {
+        "TXT"
+            if (1..=255).contains(&value.len())
+                && value == value.trim()
+                && !value.contains(['"', '\\']) =>
+        {
+            Ok((owner, ttl, "TXT", format!("\"{value}\"")))
+        }
+        "MX" if !owner.contains('_') => {
+            let (priority, target) = value.split_once(' ').ok_or(INVALID_RR)?;
+            if !priority.bytes().all(|b| b.is_ascii_digit()) || !target.contains('.') {
+                return Err(INVALID_RR);
+            }
+            let priority = priority.parse::<u16>().map_err(|_| INVALID_RR)?;
+            let target = hostname(target)?;
+            Ok((owner, ttl, "MX", format!("{priority} {target}.")))
+        }
+        _ => Err(INVALID_RR),
+    }
+}
+
+fn local_records(lines: &[String]) -> Result<(BTreeSet<String>, Vec<String>), String> {
+    let mut names = BTreeSet::new();
+    let mut sets = BTreeMap::new();
+    let mut records = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let error = |reason: &str| format!("records.local_rr[{i}]: {reason}");
+        let (owner, ttl, kind, value) = local_record(line).map_err(error)?;
+        let (seconds, values) = sets
+            .entry((owner.clone(), kind))
+            .or_insert_with(|| (ttl, BTreeSet::new()));
+        if ttl != *seconds || values.len() >= 4 || !values.insert(value.clone()) {
+            return Err(error(
+                "expected up to four distinct records with one TTL per name and type",
+            ));
+        }
+        records.push(format!("{owner}. {ttl} IN {kind} {value}"));
+        names.insert(owner);
+    }
+    Ok((names, records))
 }
 
 pub struct StaticHosts {
@@ -171,6 +246,8 @@ impl Records {
         hosts: StaticHosts,
     ) -> Result<(), String> {
         let StaticHosts { names, entries } = hosts;
+        let (rr_names, records) = local_records(&self.local_rr)?;
+        let exact = |name: &str| names.contains(name) || rr_names.contains(name);
         let mut zones = BTreeSet::from(PRIVATE.map(String::from));
         zones.extend(self.private_domains.iter().map(|s| s.to_ascii_lowercase()));
         let protected = |name: &str| {
@@ -185,10 +262,10 @@ impl Records {
                 return Err("expected source and destination");
             }
             let (src, dst) = (hostname(f[0])?, hostname(f[1])?);
-            if (protected(&src) || protected(&dst)) && !names.contains(&dst) {
+            if (protected(&src) || protected(&dst)) && !exact(&dst) {
                 return Err("private alias requires a static destination");
             }
-            if names.contains(&src) || redirects.insert(src, dst).is_some() {
+            if exact(&src) || redirects.insert(src, dst).is_some() {
                 return Err("duplicate source");
             }
             Ok(())
@@ -197,6 +274,7 @@ impl Records {
         // and redirects ending at an exact host.
         let mut overrides: Vec<_> = names
             .iter()
+            .chain(rr_names.difference(&names))
             .chain(redirects.keys())
             .filter(|s| protected(s))
             .map(|name| format!("full:{name}"))
@@ -260,6 +338,17 @@ impl Records {
             rules.push(json!({"exec":"$aliases"}));
             rules.extend_from_slice(filter);
         }
+        if !records.is_empty() {
+            let owners: Vec<_> = rr_names.iter().map(|name| format!("full:{name}")).collect();
+            plugins.push(json!({"tag":"rr_names","type":"domain_set","args":{"exps":owners}}));
+            plugins.push(json!({"tag":"local_rr","type":"arbitrary","args":{"rules":records}}));
+            plugins.push(json!({"tag":"local_rr_route","type":"sequence","args":[
+                {"exec":"$local_rr"},{"matches":["!has_resp"],"exec":"reject 0"}]}));
+            // Coexist with exact Hosts. Select TXT/MX before their NODATA guard.
+            if !entries.is_empty() {
+                rules.push(json!({"matches":["qtype 15 16","qname $rr_names"],"exec":"goto local_rr_route"}));
+            }
+        }
         if !entries.is_empty() {
             let exact: Vec<_> = names.iter().map(|name| format!("full:{name}")).collect();
             plugins.push(json!({"tag":"static_names","type":"domain_set","args":{"exps":exact}}));
@@ -267,6 +356,10 @@ impl Records {
             plugins.push(json!({"tag":"static_route","type":"sequence","args":[
                 {"exec":"$static_hosts"},{"matches":["!has_resp"],"exec":"reject 0"}]}));
             rules.push(json!({"matches":["qname $static_names"],"exec":"goto static_route"}));
+        }
+        if !records.is_empty() {
+            // TXT/MX-only names cannot fall through to wildcard IPs or forwarding.
+            rules.push(json!({"matches":["qname $rr_names"],"exec":"goto local_rr_route"}));
         }
         // An exact owner with no record of the requested type still terminates
         // above. Never fill in its missing address family from a wildcard.
