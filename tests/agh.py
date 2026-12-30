@@ -418,6 +418,48 @@ def typed_filter_checks(root, core, agh, openssl):
     print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, CNAME target, frontend priority and block metrics", flush=True)
 
 
+def ordered_reply_checks(root, core, agh, openssl):
+    """Observe terminal answers on both hops before allowing any TLS connection."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    rules = ["local full:keep.private.test", "nodata qtype:HTTPS domain:video.remote.example",
+             "nodata qtype:HTTPS full:another.test", "refused qtype:TXT domain:video.remote.example",
+             "nxdomain domain:gone.test", "nxdomain qtype:65", "nxdomain full:next.test",
+             "refused domain:private.test", "refused full:rewrite.example"]
+    records = dict(hosts=["host.gone.test 192.0.2.3"], redirects=["alias.test cdn.video.remote.example"])
+    filtering = dict(enabled=True, rules=["||ads.private.test^"], response="nxdomain")
+    video = "cdn.video.remote.example"
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  dict(cache_entries=512), ordered=rules, records=records, filtering=filtering) as backend:
+        with frontend(root, agh, backend, cache=False) as front:
+            for port in (backend, front):
+                for tcp in (False, True):
+                    for name, kind, code in [(video, 65, 0), ("another.test", 65, 0),
+                                             (video, 16, 5), ("gone.test", 28, 3),
+                                             ("outside.test", 65, 3), ("next.test", 1, 3),
+                                             ("x.private.test", 1, 5), ("ads.private.test", 1, 3)]:
+                        assert not answers(port, tcp, name, kind, rcode=code)
+                    assert answers(port, tcp, "host.gone.test")[0][2] == ip_address("192.0.2.3").packed
+            for tcp in (False, True):
+                for kind, code in [(65, 0), (16, 5)]:
+                    alias = answers(backend, tcp, "alias.test", kind, rcode=code)
+                    assert [rr[0] for rr in alias] == [5], alias
+            assert not answers(backend, True, "rewrite.example", rcode=5)
+            assert answers(front, False, "rewrite.example")[0][2] == ip_address("192.0.2.81").packed
+            assert not local.peers and not remote.peers and not relay.targets
+            for port, tcp in [(backend, False), (front, True)]:
+                assert answers(port, tcp, video)[0][2] == ip_address(remote.ip).packed
+                assert answers(port, tcp, "keep.private.test")[0][2] == ip_address(local.ip).packed
+                assert not answers(port, tcp, video, 65)
+            assert remote.questions == [(video, 1)] and local.questions == [("keep.private.test", 1)]
+    check_connections(local, remote, relay, True)
+    print("PASS ordered replies: UDP/TCP, AGH priority, no forwarding, typed and cached controls", flush=True)
+
+
 def scoped_bypass_checks(root, core, agh, openssl):
     """A new upstream value distinguishes bypass from ordinary cache hits."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -757,6 +799,8 @@ if __name__ == "__main__":
         rollback(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        ordered_reply_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         scoped_bypass_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

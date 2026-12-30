@@ -207,6 +207,40 @@ python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/o
 - 對帶有 `:@` 的 domain、full 以及 regexp 保留完整字串。它可能是清單來源的標記，但移除會改變匹配範圍。不把它解讀成篩選指令，也不自動補入去標記後的名稱。
 - **選擇 gray 預設值會先向本地透露未分類 A／AAAA 名稱**，必須提供 `resolution.local_ips`。本地回答通過下述全部位址檢查才會採用，否則循序向境外重查。其他類型走境外。若要重現計時備援，另選下列模式。
 
+#### 優先規則直接回覆
+
+**0.4.0 之後的開發版**。若只想對特定網域停用 HTTPS 記錄，仍讓 A、AAAA 走正常上游，可在「分流與代理 → 優先規則」新增一行，分流目標選 NODATA，限定記錄類型選 HTTPS。以下片段可合併到 [範例策略](../examples/policy.json) 的副本。
+
+```json
+{
+  "ordered_rules": [
+    "local full:keep.video.test",
+    "nodata qtype:HTTPS domain:video.test",
+    "refused qtype:TXT full:cdn.video.test",
+    "nxdomain domain:gone.test",
+    "remote domain:video.test"
+  ]
+}
+```
+
+| 動作 | MosDNS 回覆 | 使用範圍 |
+|---|---|---|
+| `nodata` | `reject 0`，NOERROR，不提供要求的記錄 | 可限定類型。沒有保證附帶 SOA 或特定負快取時間。 |
+| `refused` | `reject 5`，REFUSED | 可限定類型。客戶端可能改問其他解析器。 |
+| `nxdomain` | `reject 3`，NXDOMAIN | 名稱不存在可能影響同名的所有類型，只接受不限定類型的名稱規則。原有單獨一行 `nxdomain qtype:65` 仍保留原行為。 |
+
+三種動作共用名稱條件及第一條命中的順序，不能設為 `default`。PTR、私有區、固定紀錄、過濾和停用 AAAA 仍優先。重新導向後依目標名稱比對，回答中可能保留 CNAME。命中後不進入 MosDNS 上游或快取流程，不計為廣告過濾命中。前置 AGH 的重寫、過濾與快取仍可能先回覆。
+
+用 Web「分流試算」或把下列內容交給 `kokorobox-dns route-check POLICY.json` 的標準輸入。案例內的數字是優先規則行號。單筆 `explain` 會顯示 `reason=ordered`、`rule` 和 `rcode`。結果只反映編譯後的策略，儲存草稿不會套用到運行中的服務。
+
+```text
+keep.video.test HTTPS local 1
+cdn.video.test HTTPS empty 2 via=none cache=none
+cdn.video.test TXT refused 3 via=none cache=none
+x.gone.test AAAA nxdomain 4 via=none cache=none
+cdn.video.test A remote 5
+```
+
 #### 按網域和記錄類型分流
 
 **0.4.0 之後的開發版**。同一名稱的 A 和 AAAA 可以使用不同的解析器。例如將以下片段加入 [範例策略](../examples/policy.json) 的副本，讓影片服務的 A 使用本地上游，AAAA 交給境外上游，並只為指定主機放行原本會被後續規則拒絕的 HTTPS 查詢。
@@ -225,7 +259,7 @@ python3 -B tests/trusted.py --core /absolute/path/to/mosdns --openssl /usr/bin/o
 
 在 Web「分流與代理 → 優先規則」新增或編輯一行，選擇「限定記錄類型」並核對預覽。保留「所有類型」會沿用舊格式。上方較寬的規則仍可能先命中，請把例外排在通用規則之前。加入表單與儲存草稿都不會變更運行中的 DNS。
 
-- 格式為 `動作 qtype:類型 名稱條件`。每行只選一個大寫的 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS。適用於 `local`、`remote`、`gray`、`fallback` 和具名群組，例如 `group:media qtype:AAAA wildcard:*.video.test`。群組須先定義。支援既有五種名稱條件，必須同時符合名稱和查詢類型。
+- 格式為 `動作 qtype:類型 名稱條件`。每行只選一個大寫的 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS。適用於 `local`、`remote`、`gray`、`fallback`、`nodata`、`refused` 和具名群組，例如 `group:media qtype:AAAA wildcard:*.video.test`。群組須先定義。支援既有五種名稱條件，必須同時符合名稱和查詢類型。
 - 比對單筆 IN 問題，轉址後採用目標名稱。PTR、本地紀錄、私有區、廣告過濾及 AAAA 停用仍優先。`qtype:CNAME` 只選擇查詢類型，回覆別名另見 [CNAME 目標過濾](#過濾上游-cname-目標)。`HTTPS` 指記錄類型，傳輸方式仍由上游決定。
 - 不接受缺少名稱條件的轉送、數字類型、PTR 或多種類型的組合。原有 `nxdomain qtype:65` 是獨立的 HTTPS 封鎖特例。匯入 `domain_set` 仍會產生不限定類型的規則。敏感名稱要逐類型核對未命中時會走的路徑。
 
@@ -245,7 +279,7 @@ cdn.video.test TXT local 5
 
 在「分流與代理 → 清單匯入」選擇目標、加入位置和本機文字檔。可先填入從可信管道取得的 SHA-256。程式按原始檔案位元組核對，包含 UTF-8 BOM 與 CRLF。摘要不符或格式錯誤時拒絕匯入。沒有預期值會標示未驗證，摘要相符也不能證明來源真偽。
 
-1. 網域清單選本地、境外、灰名單、計時回退或已建立的具名群組。每筆加上對應動作，寫入優先規則。原本的簡單後綴欄位不受影響。上方規則優先，通常應先保留既有例外。
+1. 網域清單選本地、境外、灰名單、計時回退、已建立的具名群組或[直接回覆](#優先規則直接回覆)。匯入的規則套用於所有類型。每筆加上對應動作，寫入優先規則。原本的簡單後綴欄位不受影響。上方規則優先，通常應先保留既有例外。
 2. IP 清單可選 `local_ips`、`remote_ips` 或 `deny_ips`。前兩項需要已設定灰名單或回退，可先在表單加入相關路徑再選檔。
 3. 可附加、插入最前方、只更新舊清單區段，或取代整個目標欄位。**對網域使用取代會移除全部既有優先規則**，包含其他群組與類型規則。選檔後會檢查整份候選策略，顯示變更數量和最多四筆樣本。確認後按「加入表單」，再用試算、差異預覽和儲存草稿。儲存前可重設整份表單，會一併放棄其他未儲存變更。
 4. 單檔 1–3,000,000 位元組，UTF-8，每行一筆，略過空白及 `#` 後的註解。Web 的 JSON 請求與策略仍各限 4 MiB，含轉義及其他欄位。不支援的項目會整份拒絕，列出前十個出錯行號。沒有遠端訂閱、自動下載或排程替換。
@@ -285,7 +319,7 @@ CLI 也可從標準輸入讀取本機檔案。以下命令只輸出轉換結果�
 
 使用相同私有工作目錄重開管理頁，選目標、重新讀取版本。可附加已保存的版本。若要換版或復原，請選「只更新舊清單區段」，選擇現在的版本與要使用的版本，按「預覽所選版本」。兩者必須有相同代號與目標。已核對預期摘要的版本不能用未核對的版本進行這種替換。確認區段和差異後再加入表單、儲存新草稿。管理頁不會自動選擇哪一份是現行版本，也不會啟動或重載核心。請自行確認唯一匹配區段確實來自該清單。
 
-CLI 可在服務停止時使用。DIR 是已存在、由自己擁有的私有目錄（0700），可沿用 `--web-dir`。TARGET 為 `local`、`remote`、`gray`、`fallback`、`group:名稱`、`hosts` 或 `local_ips`、`remote_ips`、`deny_ips`。存檔時檢查清單語法，與具名群組及其餘策略的相容性由整份預覽檢查。
+CLI 可在服務停止時使用。DIR 是已存在、由自己擁有的私有目錄（0700），可沿用 `--web-dir`。TARGET 為 `local`、`remote`、`gray`、`fallback`、`nodata`、`refused`、`nxdomain`、`group:名稱`、`hosts` 或 `local_ips`、`remote_ips`、`deny_ips`。存檔時檢查清單語法，與具名群組及其餘策略的相容性由整份預覽檢查。
 
 ```sh
 dir=runtime/policy.web

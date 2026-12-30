@@ -234,6 +234,10 @@ impl Language {
                 ("清單須為 1 至 3000000 位元組", "列表须为 1 至 3000000 字节")
             }
             "set has no entries" => ("清單沒有規則", "列表没有规则"),
+            "use nodata or refused for a specific type" => (
+                "限定記錄類型時請用 nodata 或 refused",
+                "限定记录类型时请用 nodata 或 refused",
+            ),
             "invalid ordered rule" => ("優先規則的動作或條件無效", "优先规则的动作或条件无效"),
             "too many ordered rule groups" => {
                 ("優先規則分組超過 256 組", "优先规则分组超过 256 组")

@@ -42,6 +42,8 @@ const messages = new Map([
   ["假設目標均未命中，實際回答未知",["No sample target matched. Actual answer unknown.","假设目标均未命中，实际响应未知"]],
   ["選定回答後檢查 CNAME 目標，含快取命中",["Check CNAME targets after answer selection, including cache hits","选定回答后检查 CNAME 目标，含缓存命中"]],
   ["CNAME 目標後綴 {0} 個。",["CNAME target suffixes {0}.","CNAME 目标后缀 {0} 个。"]],
+  ["直接回覆不轉送。限定類型可選 NODATA 或 REFUSED。NXDOMAIN 可能影響同名的所有類型。",["Reply locally without forwarding. Use NODATA or REFUSED for a specific type. NXDOMAIN can affect all types for the name.","直接响应不转发。限定类型可选 NODATA 或 REFUSED。NXDOMAIN 可能影响同名的所有类型。"]],
+  ["NXDOMAIN 須選所有類型。若要保留目前的限定類型，請改用 NODATA 或 REFUSED。",["Select all types for NXDOMAIN. To keep this type constraint, choose NODATA or REFUSED.","NXDOMAIN 须选所有类型。若要保留当前限定类型，请改用 NODATA 或 REFUSED。"]],
   ["NODATA · 空回答",["NODATA · Empty answer","NODATA · 空回答"]],
   ["依記錄類型新增規則",["Add rule by record type","按记录类型添加规则"]],
   ["網域（含子網域）",["Domain and subdomains","域名（含子域名）"]],

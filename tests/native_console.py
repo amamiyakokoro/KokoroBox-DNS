@@ -1115,6 +1115,38 @@ class Native(unittest.TestCase):
             self.assertEqual(f.revision,0)
             self.assertFalse(list(f.workspace.glob("draft-*")))
 
+    def test_ordered_replies_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        rules = ["nodata qtype:HTTPS domain:video.test", "refused qtype:TXT full:cdn.video.test",
+                 "nxdomain domain:gone.test", "nxdomain qtype:65", "remote domain:video.test"]
+        body = dict(revision=0, settings=dict(ordered_rules=rules))
+        cases = ("cdn.video.test HTTPS empty 1 via=none cache=none\n"
+                 "cdn.video.test TXT refused 2 via=none\n"
+                 "gone.test HTTPS nxdomain 3\nother.test HTTPS nxdomain 4\ncdn.video.test A remote 5")
+        q = dict(name="cdn.video.test", qtype="HTTPS")
+        with f.running():
+            bad = dict(revision=0, settings=dict(ordered_rules=["nxdomain qtype:A domain:test"]))
+            self.assertEqual(f.request("/api/save", bad)[0], 400)
+            with self.assertRaises(ValueError):
+                reference.request("/api/save", bad)
+            for endpoint, payload in [("preview",body), ("explain",dict(body,**q)),
+                                      ("route-check",dict(body,cases=cases))]:
+                result = f.api(endpoint,payload)
+                self.assertEqual(result,reference.request("/api/"+endpoint,payload))
+                if endpoint == "explain":
+                    self.assertEqual((result["route"],result["rule"],result["rcode"]),("empty",1,0))
+                elif endpoint == "route-check":
+                    self.assertEqual(result["passed"],5)
+            a,b = f.api("save",body),reference.request("/api/save",body)
+            folder = f.workspace/a["folder"]
+            self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state")["settings"]["ordered_rules"],rules)
+            self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",folder/"policy.json"],input=cases.encode())),result)
+            self.assertNotIn("rule",f.api("explain-active",q))
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_typed_routes_cli_and_both_editors(self):
         f=self.f
         original = f.source.read_bytes(), f.config.read_bytes()

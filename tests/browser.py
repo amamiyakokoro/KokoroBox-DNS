@@ -975,6 +975,47 @@ def check_typed_routes(tab, lang):
     set_type("test_qtype","AAAA")
     print("PASS typed routes, focus, jump, cancel, invalidation and legacy rule",lang)
 
+    tab.click("#show_priority")
+    tab.click("#rule_add")
+    set_type("rule_target","nodata")
+    set_type("rule_qtype","HTTPS")
+    tab.fill("rule_value","video.test")
+    tab.js("el('rule_value').dispatchEvent(new Event('input',{bubbles:true}))")
+    assert tab.text("rule_example")=="nodata qtype:HTTPS domain:video.test"
+    assert tab.js("""!el('rule_reply_hint').hidden && el('rule_target').getAttribute('aria-describedby')==='rule_reply_hint'
+        && ['nodata','refused','nxdomain'].every(v=>Array.from(el('set_target').options).some(o=>o.value===v))""")
+    assert tab.js("el('rule_target').selectedOptions[0].text")==("NODATA · Empty answer" if lang=="en" else "NODATA · 空回答")
+    tab.click("#rule_apply")
+    result = trial("HTTPS")
+    assert "RCODE 0" in result and "NODATA" in result, result
+    tab.click("#test_result button")
+    assert tab.js("document.activeElement.matches('.rule-edit')")
+    tab.click(".rule-edit")
+    set_type("rule_target","nxdomain")
+    assert tab.js("""el('rule_apply').disabled && !el('rule_conflict').hidden && el('rule_qtype').value==='HTTPS'
+        && el('rule_qtype').getAttribute('aria-invalid')==='true'
+        && el('rule_qtype').getAttribute('aria-describedby')==='rule_scope_hint rule_conflict'""")
+    tab.js("el('rule_form').requestSubmit()")
+    assert tab.js("el('rule_dialog').open && el('ordered_rules').value==='nodata qtype:HTTPS domain:video.test'")
+    set_type("rule_qtype","")
+    assert tab.js("!el('rule_apply').disabled && el('rule_conflict').hidden")
+    tab.click("#rule_apply")
+    assert "RCODE 3" in trial("A")
+    tab.click("#test_result button")
+    tab.click(".rule-edit")
+    assert tab.js("el('rule_target').value==='nxdomain' && el('rule_kind').value==='domain'")
+    set_type("rule_target","refused")
+    set_type("rule_qtype","TXT")
+    tab.click("#rule_apply")
+    assert "RCODE 5" in trial("TXT")
+    tab.click("#show_priority")
+    tab.click(".rule-edit")
+    tab.click("#rule_delete")
+    assert not tab.js("el('ordered_rules').value")
+    tab.click("#show_route_test")
+    set_type("test_qtype","AAAA")
+    print("PASS ordered replies, conflict guard, jump and edit",lang)
+
 
 def check_local_ptr(tab,lang):
     label = {"en":"Generate PTR from local A / AAAA","zh-Hans":"从本地 A／AAAA 生成 PTR",
@@ -1765,8 +1806,16 @@ def check_sets(tab, tmp, editor):
 
     raw = b"\xef\xbb\xbf# test\r\nExample.test\r\nfull:x.test:@cn\r\nregexp:^cdn\\d+\\.test$\r\n"
     tab.fill("ordered_rules", "local domain:test")
-    tab.fill("set_target", "remote")
     tab.fill("set_mode", "prepend")
+    for target in ("nodata", "refused", "nxdomain"):
+        tab.fill("set_target", target)
+        entry = b"reply.test\n"
+        choose(entry, hashlib.sha256(entry).hexdigest(), "相符", True)
+        tab.click("#set_apply")
+        assert tab.js("el('ordered_rules').value") == target + " domain:reply.test\nlocal domain:test"
+        tab.click("#set_undo")
+        assert tab.js("el('ordered_rules').value") == "local domain:test"
+    tab.fill("set_target", "remote")
     choose(raw, hashlib.sha256(raw[3:]).hexdigest(), "不符", False)
     choose(b"ok.test\nbad:private.test", "", "2", False)
     assert "private.test" not in tab.text("set_status")

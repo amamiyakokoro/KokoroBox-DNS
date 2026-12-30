@@ -388,6 +388,16 @@ pub(crate) fn qualified_expression(expr: &str) -> Option<(Option<&str>, &str)> {
     }
 }
 
+// Terminal responses belong to ordered rules only, never the default route.
+pub(crate) fn ordered_reply(verb: &str) -> Option<&'static str> {
+    match verb {
+        "nodata" => Some("reject 0"),
+        "nxdomain" => Some("reject 3"),
+        "refused" => Some("reject 5"),
+        _ => None,
+    }
+}
+
 // Consecutive expressions with the same action and type are one set. Never merge
 // across an intervening action: overlaps use first-match, not longest-suffix.
 fn ordered(
@@ -412,11 +422,24 @@ fn ordered(
         let invalid = || format!("ordered_rules[{start}]: invalid ordered rule");
         let (verb, first) = lines[start].split_once(' ').ok_or_else(invalid)?;
         let (kind, _) = qualified_expression(first).ok_or_else(invalid)?;
-        let action = groups::target(verb, groups_by_name).ok_or_else(invalid)?;
+        // NXDOMAIN describes an absent name, not an absent record type.
+        // Keep the historical type-65 special case above, without widening it.
+        if verb == "nxdomain" && kind.is_some() {
+            return Err(format!(
+                "ordered_rules[{start}]: use nodata or refused for a specific type"
+            ));
+        }
+        let action = ordered_reply(verb)
+            .map(str::to_owned)
+            .or_else(|| groups::target(verb, groups_by_name))
+            .ok_or_else(invalid)?;
         let prefix = format!("{verb} ");
         let tag = format!("priority_{}", start + 1);
         let mut exps = Vec::new();
         while let Some(rest) = lines.get(start).and_then(|s| s.strip_prefix(&prefix)) {
+            if verb == "nxdomain" && rest == "qtype:65" {
+                break;
+            }
             let (next, expr) = qualified_expression(rest)
                 .ok_or_else(|| format!("ordered_rules[{start}]: invalid ordered rule"))?;
             if next != kind {

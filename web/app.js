@@ -553,7 +553,7 @@ function updateField(field, value) {
 }
 function splitRule(line) {
   if (line === "nxdomain qtype:65") return {action:"nxdomain", kind:"qtype", value:"65"};
-  const match = /^(local|remote|gray|fallback|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT|SRV) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
+  const match = /^(local|remote|gray|fallback|nodata|refused|nxdomain|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT|SRV) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
   if (!match) return null;
   const [,action,qtype,kind,value] = match;
   return {action,qtype,kind,value};
@@ -624,9 +624,21 @@ function drawRules() {
 
 const ruleDialog = el("rule_dialog"), kind = el("rule_kind"), target = el("rule_target"), pattern = el("rule_value");
 const ruleQtype = el("rule_qtype");
+const replyLabels = new Map([
+  ["nodata", "NODATA · 空回答"], ["refused", "REFUSED · 拒絕查詢"], ["nxdomain", "NXDOMAIN · 網域不存在"]
+]);
 function rulePreview() {
   const special = kind.value === "qtype";
   pattern.disabled = target.disabled = ruleQtype.disabled = special;
+  const incompatible = !special && target.value === "nxdomain" && !!ruleQtype.value;
+  el("rule_apply").disabled = incompatible;
+  el("rule_conflict").hidden = !incompatible;
+  ruleQtype.setAttribute("aria-invalid", String(incompatible));
+  const reply = !special && replyLabels.has(target.value);
+  el("rule_reply_hint").hidden = !reply;
+  if (reply) target.setAttribute("aria-describedby", incompatible ? "rule_reply_hint rule_conflict" : "rule_reply_hint");
+  else target.removeAttribute("aria-describedby");
+  ruleQtype.setAttribute("aria-describedby", incompatible ? "rule_scope_hint rule_conflict" : "rule_scope_hint");
   el("rule_scope").hidden = special;
   pattern.hidden = target.parentElement.hidden = pattern.labels[0].hidden = special;
   el("rule_example").textContent = special ? "nxdomain qtype:65" :
@@ -668,10 +680,11 @@ function editRule(index, parsed, fromLog = "") {
   el("rule_delete").hidden = !parsed;
   const targets = new Set(["remote","local","gray","fallback"]);
   for (const option of el("default_groups").children) targets.add(option.value);
-  const chosen = parsed && parsed.action !== "nxdomain" ? parsed.action : "remote";
+  for (const action of replyLabels.keys()) targets.add(action);
+  const chosen = parsed && parsed.kind !== "qtype" ? parsed.action : "remote";
   targets.add(chosen);
   target.replaceChildren();
-  for (const value of targets) target.append(new Option(value, value));
+  for (const value of targets) target.append(new Option(replyLabels.has(value) ? t(replyLabels.get(value)) : value, value));
   target.value = chosen;
   kind.value = parsed?.kind || (fromLog ? "full" : "domain");
   ruleQtype.value = parsed?.qtype || "";
@@ -701,7 +714,7 @@ function editRule(index, parsed, fromLog = "") {
     if (fromLog) return revealRule(dest);
     if (reveal) el("rule_rows").children[dest % pageSize]?.scrollIntoView({block:"nearest"});
   }
-  el("rule_form").onsubmit = e => { e.preventDefault(); rulePreview(); apply(false); };
+  el("rule_form").onsubmit = e => { e.preventDefault(); rulePreview(); if (!el("rule_apply").disabled) apply(false); };
   el("rule_delete").onclick = () => apply(true);
   ruleDialog.showModal();
   (pattern.disabled ? kind : pattern).focus();
@@ -2097,7 +2110,7 @@ function describeRoute(result) {
       }
     } else lines.push(t("情境資料缺漏或矛盾，無法判定。"));
   }
-  if (result.route === "blocked" && result.rcode === 0) lines.push(t("NODATA · 空回答"));
+  if ((result.route === "blocked" || (result.route === "empty" && result.reason === "ordered")) && result.rcode === 0) lines.push(t("NODATA · 空回答"));
   const lookup = result.lookup;
   if (!lookup && ["local","remote","group","gray","fallback"].includes(result.route)) {
     lines.push(t("無法判定上游路徑"),t("無法判定快取或 DDNS 設定"));

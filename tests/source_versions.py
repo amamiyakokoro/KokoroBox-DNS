@@ -37,6 +37,11 @@ def exercise(root, cli):
                               (first, "full:name.test:@cn")]:
             assert invoke("source-show", version)["entries"] == [rule]
 
+        for target in ("nodata", "refused", "nxdomain"):
+            row = invoke("source-add", "test2", target, sha256(a).hexdigest(), data=a)
+            shown = invoke("source-show", row["version"])
+            assert shown["target"] == target and shown["entries"] == ["full:name.test:@cn"]
+
         stored = directory / f"source-{first}.kbox"
         original = stored.read_bytes()
         assert original.endswith(a)

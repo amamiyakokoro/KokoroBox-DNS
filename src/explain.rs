@@ -635,6 +635,9 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
             continue;
         };
         if test == "qtype 65" && step["exec"] == "reject 3" {
+            if p.ordered.get(line)? != "nxdomain qtype:65" {
+                return None;
+            }
             line += 1;
             if kind == 65 {
                 hit(line, "qtype", None);
@@ -651,7 +654,13 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
             for expr in p.tags.get(format!("priority_{tag}").as_str())?["exps"].as_array()? {
                 // Count skipped expressions too, so jumps keep their original line.
                 line += 1;
-                let original = p.ordered.get(line - 1)?.split_once(' ')?.1;
+                let (verb, original) = p.ordered.get(line - 1)?.split_once(' ')?;
+                let action = step["exec"].as_str()?;
+                if crate::policy::ordered_reply(verb)
+                    != action.starts_with("reject ").then_some(action)
+                {
+                    return None;
+                }
                 let (constraint, original) = crate::policy::qualified_expression(original)?;
                 if constraint.and_then(crate::policy::record_type) != code {
                     return None;
@@ -750,7 +759,19 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
         let mut report = json!({"mode":"offline","qtype":kind,"redirected":name != query,
             "filter_exception":exception});
         let action = step["exec"].as_str()?;
+        let priority = step["matches"][0]
+            .as_str()
+            .is_some_and(|s| s.starts_with("qname $priority_"));
         let (route, reason) = match action {
+            "reject 0" | "reject 3" | "reject 5" if priority => {
+                let (route, rcode) = match action {
+                    "reject 0" => ("empty", 0),
+                    "reject 3" => ("nxdomain", 3),
+                    _ => ("refused", 5),
+                };
+                report["rcode"] = json!(rcode);
+                (route, "ordered")
+            }
             "query_summary kbox_query" => continue,
             "$static_ptr" if kind == 12 => {
                 p.tags.get("static_ptr")?;
@@ -877,10 +898,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             _ => {
                 let route = action.strip_prefix("goto ")?.strip_suffix("_route")?;
                 report["lookup"] = lookup(p, route, name, kind)?;
-                let reason = if step["matches"][0]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("qname $priority_"))
-                {
+                let reason = if priority {
                     "ordered"
                 } else if step.get("matches").is_some() {
                     "suffix"
@@ -890,7 +908,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 (route, reason)
             }
         };
-        if expected_ptr.is_some() && route != "static_ptr" {
+        if (priority && reason != "ordered") || (expected_ptr.is_some() && route != "static_ptr") {
             return None;
         }
         report["route"] = json!(if route.starts_with("group_") {
@@ -900,6 +918,9 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
         });
         if matches!(reason, "ordered" | "qtype" | "suffix" | "default") {
             ordered_trace(p, name, kind, &mut report)?;
+            if priority && report.get("rule").is_none() {
+                return None;
+            }
         }
         if aaaa_exception {
             report["aaaa_exception"] = json!(true);
@@ -2087,6 +2108,34 @@ mod tests {
             assert_eq!(result["route"], route);
             assert!(result.get("lookup").is_none());
             assert!(!result.to_string().contains("nas.home.arpa"));
+        }
+    }
+
+    #[test]
+    fn ordered_replies_require_the_compiled_action() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["ordered_rules"] = json!(["nodata qtype:A domain:test"]);
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        let cfg = policy.compile().unwrap();
+        let plugins = Plugins::load(&cfg, &policy).unwrap();
+        for broken in [
+            "reject 5",
+            "reject 3",
+            "goto remote_route",
+            "goto loopback_route",
+        ] {
+            let mut chain = (*plugins.tags["dispatch"]).clone();
+            let step = chain
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|s| s["matches"][0] == "qname $priority_1")
+                .unwrap();
+            step["exec"] = json!(broken);
+            let mut changed = Plugins::load(&cfg, &policy).unwrap();
+            changed.tags.insert("dispatch", &chain);
+            assert!(dispatch(&changed, "video.test", 1).is_none());
         }
     }
 

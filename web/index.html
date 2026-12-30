@@ -308,6 +308,8 @@
         <p><code>local full:keep.example.cn · remote keyword:sample · nxdomain qtype:65 · local domain:cn</code></p>
         <p>萬用字元用 * 匹配一層，開頭的點匹配所有子網域，+. 也包含本身。</p>
         <p><code>remote wildcard:*.video.example · local wildcard:+.lab.example</code></p>
+        <p>直接回覆不轉送。限定類型可選 NODATA 或 REFUSED。NXDOMAIN 可能影響同名的所有類型。</p>
+        <p><code>nodata qtype:HTTPS domain:video.example · refused full:private.example · nxdomain domain:ads.example</code></p>
         <p><code>gray domain:cdn.example · fallback full:video.example</code></p>
         <p><code>remote qtype:AAAA domain:video.example · local qtype:A full:video.example</code></p>
       </details>
@@ -486,6 +488,9 @@
             <optgroup label="domain_set">
               <option value="remote">境外上游</option><option value="local">本地上游</option>
               <option value="gray">灰名單</option><option value="fallback">計時回退</option>
+              <option value="nodata">NODATA · 空回答</option>
+              <option value="refused">REFUSED · 拒絕查詢</option>
+              <option value="nxdomain">NXDOMAIN · 網域不存在</option>
             </optgroup>
             <optgroup id="set_groups" label="domain_set · group"></optgroup>
             <option value="hosts">Hosts 檔（IP 在前）</option>
@@ -831,6 +836,7 @@
           <option value="qtype">qtype · 65</option>
         </select></label>
       </div>
+      <p id="rule_reply_hint" hidden>直接回覆不轉送。限定類型可選 NODATA 或 REFUSED。NXDOMAIN 可能影響同名的所有類型。</p>
       <div id="rule_scope">
         <label for="rule_qtype">限定記錄類型</label>
         <select id="rule_qtype" autocomplete="off" aria-describedby="rule_scope_hint">
@@ -840,6 +846,7 @@
         </select>
         <small id="rule_scope_hint">網域與記錄類型都要符合。其他類型會繼續比對後面的規則。</small>
       </div>
+      <p id="rule_conflict" role="alert" hidden>NXDOMAIN 須選所有類型。若要保留目前的限定類型，請改用 NODATA 或 REFUSED。</p>
       <label for="rule_value">比對內容</label>
       <input id="rule_value" required autocomplete="off" spellcheck="false" placeholder="example.org">
       <label for="rule_position">優先位置（1 為最優先）</label>

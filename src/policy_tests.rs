@@ -1131,6 +1131,86 @@ fn typed_routes_keep_first_match_and_original_positions() {
 }
 
 #[test]
+fn ordered_replies_preserve_precedence_and_line_numbers() {
+    let mut p = policy();
+    p["records"] =
+        json!({"redirects":["alias.test cdn.video.test"],"hosts":["host.gone.test 192.0.2.3"]});
+    p["resolution"] = json!({"cache_entries":512,"suppress_aaaa_domains":["stop.gone.test"]});
+    p["filter"] = json!({"enabled":true,"rules":["||ads.gone.test^"]});
+    p["ordered_rules"] = json!([
+        "local full:keep.video.test",
+        "nodata qtype:HTTPS domain:video.test",
+        "nodata qtype:HTTPS wildcard:*.other.test",
+        "refused qtype:TXT full:cdn.video.test",
+        "nxdomain domain:gone.test",
+        "nxdomain qtype:65",
+        "nxdomain full:next.test",
+        "refused domain:internal.test",
+        "remote domain:video.test"
+    ]);
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "priority_2")["args"]["exps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let model = serde_json::from_value(p).unwrap();
+    let cases = "keep.video.test HTTPS local 1\n\
+                 cdn.video.test HTTPS empty 2 via=none cache=none\n\
+                 x.other.test HTTPS empty 3\n\
+                 alias.test TXT refused 4 via=none cache=none\n\
+                 gone.test HTTPS nxdomain 5\n\
+                 outside.test HTTPS nxdomain 6\n\
+                 next.test AAAA nxdomain 7\n\
+                 x.internal.test A refused 8\n\
+                 cdn.video.test A remote 9\n\
+                 host.gone.test A static -\n\
+                 stop.gone.test AAAA empty -\n\
+                 ads.gone.test A blocked -\n\
+                 gone.test PTR refused -";
+    let report = crate::explain::checks::check(&model, cases).unwrap();
+    assert_eq!(report["passed"], 13, "{report}");
+    for (name, kind, code) in [
+        ("alias.test", "HTTPS", 0),
+        ("cdn.video.test", "TXT", 5),
+        ("gone.test", "A", 3),
+    ] {
+        let r = crate::explain::predict(&model, name, kind).unwrap();
+        assert_eq!(r["reason"], "ordered");
+        assert_eq!(r["rcode"], code);
+        assert!(r.get("lookup").is_none());
+        assert!(!r.to_string().contains(name));
+    }
+}
+
+#[test]
+fn ordered_replies_are_scoped_and_strict() {
+    for invalid in [
+        "nxdomain qtype:A full:x.test",
+        "nxdomain qtype:65 full:x.test",
+        "refused qtype:PTR domain:x.test",
+        "nodata qtype:65",
+        "nodata qtype:TXT",
+        "refused domain:x.test\nremote domain:test",
+    ] {
+        let mut p = policy();
+        p["ordered_rules"] = json!(["nxdomain domain:example.test", invalid]);
+        let err = compile(p).unwrap_err();
+        assert!(
+            err.contains("ordered_rules[1]") && !err.contains("x.test"),
+            "{err}"
+        );
+    }
+    for action in ["nodata", "refused", "nxdomain"] {
+        let mut p = policy();
+        p["default"] = json!(action);
+        assert!(compile(p).is_err());
+    }
+}
+
+#[test]
 fn typed_routes_are_strict_and_keep_group_limits() {
     let mut p = policy();
     let kinds = [

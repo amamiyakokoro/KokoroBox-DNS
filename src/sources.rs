@@ -46,6 +46,7 @@ fn kind(source: &str, target: &str) -> Result<&'static str, &'static str> {
             "hosts" => return Ok("hosts"),
             "deny_ips" | "local_ips" | "remote_ips" => return Ok("ip_set"),
             "local" | "remote" | "gray" | "fallback" => return Ok("domain_set"),
+            _ if crate::policy::ordered_reply(target).is_some() => return Ok("domain_set"),
             _ if target
                 .strip_prefix("group:")
                 .is_some_and(crate::policy::group_name) =>

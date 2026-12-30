@@ -87,6 +87,7 @@ doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopb
 source-status locates a version in startup and saved policies. source-plan and source-restore replace a unique block in a new draft.
 source-add archives a local list in a private workspace. sources lists versions. source-show verifies and prints the entries.
 import-set checks a local text list from stdin and prints JSON. No policy is changed.
+Ordered replies use nodata (route empty), refused or nxdomain (all types only).
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
 Use group_ips=allow|deny|both|off|none to check group answer IP lists.
@@ -133,6 +134,7 @@ doctor 透過 UDP 和 TCP 向策略指定的回環監聽埠查詢 localhost 的 
 source-status 定位啟動及已儲存策略中的版本內容。source-plan 比較後可用 source-restore 僅替換唯一區段，另存新草稿。
 source-add 保存清單到私有工作目錄。sources 列出版本。source-show 核對並輸出內容。
 import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
+優先規則可用 nodata（路徑 empty）、refused 或 nxdomain（僅所有類型）。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
 用 group_ips=allow|deny|both|off|none 核對群組回覆 IP 清單。
@@ -178,6 +180,7 @@ doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost �
 source-status 定位启动及已保存策略中的版本内容。source-plan 比较后可用 source-restore 仅替换唯一区段，另存新草稿。
 source-add 保存列表到私有工作目录。sources 列出版本。source-show 核对并输出内容。
 import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
+优先规则可用 nodata（路径 empty）、refused 或 nxdomain（仅所有类型）。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
 用 group_ips=allow|deny|both|off|none 核对组响应 IP 列表。
