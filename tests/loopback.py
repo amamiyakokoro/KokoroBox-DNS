@@ -44,13 +44,13 @@ def reply(request, ip):
     return header + request[12:end] + answer
 
 
-def question(name, qtype=1):
+def question(name, qtype=1, *, txid=1234):
     labels = b"".join(bytes([len(s)]) + s.encode("ascii") for s in name.split("."))
-    return struct.pack("!6H", 1234, 256, 1, 0, 0, 0) + labels + struct.pack("!BHH", 0, qtype, 1)
+    return struct.pack("!6H", txid, 256, 1, 0, 0, 0) + labels + struct.pack("!BHH", 0, qtype, 1)
 
 
-def query(port, tcp, name, qtype=1):
-    data = question(name, qtype)
+def query(port, tcp, name, qtype=1, *, txid=1234):
+    data = question(name, qtype, txid=txid)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as s:
         s.settimeout(7)
         s.connect((HOST, port))

@@ -16,6 +16,7 @@ pub struct Records {
     ptr: Vec<String>,
     ptr_nxdomain: Vec<String>,
     ptr_from_hosts: bool,
+    ptr_from_local_rr: bool,
     redirects: Vec<String>,
     pub private_domains: Vec<String>,
 }
@@ -137,7 +138,10 @@ fn srv_data(value: &str) -> Result<String, &'static str> {
     Ok(format!("{priority} {weight} {port} {}.", hostname(target)?))
 }
 
-fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'static str> {
+fn local_record(
+    line: &str,
+    on_address: &mut impl FnMut(IpAddr, &str, u32) -> Result<(), &'static str>,
+) -> Result<(String, u32, &'static str, String), &'static str> {
     if !line.bytes().all(|b| (32..=126).contains(&b)) {
         return Err(INVALID_RR);
     }
@@ -161,6 +165,7 @@ fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'sta
             if kind != family {
                 return Err("A requires IPv4 and AAAA requires IPv6");
             }
+            on_address(ip, &owner, ttl)?;
             Ok((owner, ttl, family, ip.to_string()))
         }
         "TXT"
@@ -191,17 +196,14 @@ fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'sta
 
 fn local_records(
     lines: &[String],
-    hosts: &BTreeSet<String>,
+    mut on_address: impl FnMut(IpAddr, &str, u32) -> Result<(), &'static str>,
 ) -> Result<(BTreeSet<String>, Vec<String>), String> {
     let mut names = BTreeSet::new();
     let mut sets = BTreeMap::new();
     let mut records = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let error = |reason: &str| format!("records.local_rr[{i}]: {reason}");
-        let (owner, ttl, kind, value) = local_record(line).map_err(error)?;
-        if matches!(kind, "A" | "AAAA") && hosts.contains(&owner) {
-            return Err(error("local address conflicts with exact Hosts name"));
-        }
+        let (owner, ttl, kind, value) = local_record(line, &mut on_address).map_err(error)?;
         let (seconds, values) = sets
             .entry((owner.clone(), kind))
             .or_insert_with(|| (ttl, BTreeSet::new()));
@@ -225,27 +227,54 @@ fn local_records(
 pub struct StaticHosts {
     names: BTreeSet<String>,
     entries: Vec<String>,
+    rr_names: BTreeSet<String>,
+    records: Vec<String>,
 }
 
+struct PtrRecord {
+    target: String,
+    ttl: u32,
+    source: &'static str,
+}
+
+impl PtrRecord {
+    fn rule(&self, ip: IpAddr) -> String {
+        format!("{} {} IN PTR {}.", reverse(ip), self.ttl, self.target)
+    }
+}
+
+pub(crate) type PtrIndex = BTreeMap<String, (&'static str, u32)>;
+
 impl Records {
-    // Parse each static host once. Install PTR rules before terminal refusal,
-    // retaining the forward entries for dispatch after the filter.
-    pub fn prepare_hosts(
-        &self,
-        plugins: &mut Vec<Value>,
-        rules: &mut Vec<Value>,
-    ) -> Result<StaticHosts, String> {
+    // Manual entries take priority over both independent sources. A collision
+    // between enabled sources must never depend on the order of the rows.
+    fn plan(&self) -> Result<(StaticHosts, BTreeMap<IpAddr, PtrRecord>), String> {
         let mut records = BTreeMap::new();
         rows(&self.ptr, "ptr", |f| {
             if f.len() != 2 {
                 return Err("expected IP and hostname");
             }
-            if records.insert(address(f[0])?, hostname(f[1])?).is_some() {
+            let ptr = PtrRecord {
+                target: hostname(f[1])?,
+                ttl: 60,
+                source: "manual",
+            };
+            if records.insert(address(f[0])?, ptr).is_some() {
                 return Err("duplicate reverse address");
             }
             Ok(())
         })?;
-        let mut derived = BTreeMap::new();
+        let mut derive = |ip, name: &str, ttl, source| {
+            let prior = records.entry(ip).or_insert_with(|| PtrRecord {
+                target: name.to_owned(),
+                ttl,
+                source,
+            });
+            if prior.source != "manual" && prior.target != name {
+                return Err("shared address requires an explicit PTR");
+            }
+            Ok(())
+        };
         let mut names = BTreeSet::new();
         let mut entries = Vec::new();
         rows(&self.hosts, "hosts", |f| {
@@ -256,11 +285,8 @@ impl Records {
             let mut entry = format!("full:{name}");
             for ip in &f[1..] {
                 let ip = address(ip)?;
-                if !self.disable_hosts && self.ptr_from_hosts && !records.contains_key(&ip) {
-                    let owner = derived.entry(ip).or_insert_with(|| name.clone());
-                    if *owner != name {
-                        return Err("shared address requires an explicit PTR");
-                    }
+                if !self.disable_hosts && self.ptr_from_hosts {
+                    derive(ip, &name, 60, "hosts")?;
                 }
                 entry.push(' ');
                 entry.push_str(&ip.to_string());
@@ -268,11 +294,67 @@ impl Records {
             entries.push(entry);
             Ok(())
         })?;
-        records.extend(derived);
+        let (rr_names, forward) = local_records(&self.local_rr, |ip, name, ttl| {
+            // Avoid ambiguous ownership even while Hosts is disabled.
+            if names.contains(name) {
+                return Err("local address conflicts with exact Hosts name");
+            }
+            if self.ptr_from_local_rr {
+                derive(ip, name, ttl, "local_rr")?;
+            }
+            Ok(())
+        })?;
+        if self.disable_hosts {
+            names.clear();
+            entries.clear();
+        }
+        Ok((
+            StaticHosts {
+                names,
+                entries,
+                rr_names,
+                records: forward,
+            },
+            records,
+        ))
+    }
+
+    // Only for offline PTR checks. Compare every emitted rule with the plan
+    // before reporting its source, including equal-TTL manual overrides.
+    pub(crate) fn ptr_index(&self, rules: &[Value]) -> Option<PtrIndex> {
+        if rules.is_empty()
+            && self.ptr.is_empty()
+            && !self.ptr_from_local_rr
+            && !self.ptr_from_hosts
+        {
+            return Some(PtrIndex::new());
+        }
+        let (_, records) = self.plan().ok()?;
+        if records.len() != rules.len() {
+            return None;
+        }
+        let mut index = PtrIndex::new();
+        for ((ip, record), rule) in records.into_iter().zip(rules) {
+            let line = rule.as_str()?;
+            if line != record.rule(ip) {
+                return None;
+            }
+            let (name, _) = line.split_once(". ")?;
+            index.insert(name.to_owned(), (record.source, record.ttl));
+        }
+        Some(index)
+    }
+
+    pub fn prepare_hosts(
+        &self,
+        plugins: &mut Vec<Value>,
+        rules: &mut Vec<Value>,
+    ) -> Result<StaticHosts, String> {
+        let (hosts, records) = self.plan()?;
         if !records.is_empty() {
             let rr: Vec<_> = records
                 .iter()
-                .map(|(ip, name)| format!("{} 60 IN PTR {name}.", reverse(*ip)))
+                .map(|(ip, record)| record.rule(*ip))
                 .collect();
             plugins.push(json!({"tag":"static_ptr","type":"arbitrary","args":{"rules":rr}}));
             rules.push(json!({"matches":["qtype 12"],"exec":"$static_ptr"}));
@@ -295,7 +377,7 @@ impl Records {
             plugins.push(json!({"tag":"negative_ptr","type":"domain_set","args":{"exps":suffixes(&self.ptr_nxdomain)}}));
             rules.push(json!({"matches":["qtype 12","qname $negative_ptr"],"exec":"reject 3"}));
         }
-        Ok(StaticHosts { names, entries })
+        Ok(hosts)
     }
 
     // The filter is applied to both the alias and its destination. After
@@ -308,15 +390,11 @@ impl Records {
         hosts: StaticHosts,
     ) -> Result<(), String> {
         let StaticHosts {
-            mut names,
-            mut entries,
+            names,
+            entries,
+            rr_names,
+            records,
         } = hosts;
-        // Reject ambiguous ownership even when Hosts is temporarily disabled.
-        let (rr_names, records) = local_records(&self.local_rr, &names)?;
-        if self.disable_hosts {
-            names.clear();
-            entries.clear();
-        }
         let exact = |name: &str| names.contains(name) || rr_names.contains(name);
         let mut zones = BTreeSet::from(PRIVATE.map(String::from));
         zones.extend(self.private_domains.iter().map(|s| s.to_ascii_lowercase()));

@@ -10,7 +10,7 @@ use std::net::{IpAddr, SocketAddr};
 pub struct Policy {
     pub listen_port: u16,
     #[serde(default)]
-    records: crate::records::Records,
+    pub(crate) records: crate::records::Records,
     #[serde(default)]
     resolution: crate::resolution::Resolution,
     filter: Option<crate::filter::Filter>,

@@ -5,7 +5,7 @@
 | 階段 | 已實作與證據 | 下一個完成條件 |
 |---|---|---|
 | 1 · 獨立服務 | [策略與入口](src/policy.rs)、[客戶端 TLS](src/client_tls.rs)、[代理選擇](src/proxy.rs)。外部 MosDNS v5 處理回環 UDP／TCP、本地 DoT／DoH／DoQ。DoT／DoH、[直連 DoH3](docs/guide.zh-Hant.md#直連-doh3-上游) 和[直連 DoQ 上游](docs/guide.zh-Hant.md#直連-doq-上游)使用固定 IP 與 TLS 名稱，DoH 也可驗證 IP。可選 CLI 的本機 SOCKS5 或明確啟用區網代理。 | P0 [隔離 Linux 上游驗證](docs/guide.zh-Hant.md#隔離-linux-上游驗證) 已通過。實際出口仍需與正式代理分開驗收。 |
-| 2 · 主機策略 | [本地資料](src/records.rs)、[IP 清單](src/networks.rs)、[回應與快取](src/resolution.rs)、[廣告過濾](src/filter.rs)。精確 hosts、單跳別名、明列 PTR、選用的 Hosts 靜態反查、私有區、灰名單、IP 拒絕、分支快取及 DDNS 上限。 | [離線樣本比對](tools/compare_answers.py) 和[獨立驗收清單](docs/guide.zh-Hant.md#按驗收清單比對) 已用合成資料驗證。P0 仍需取得各台授權樣本，檢查每台例外、前端重寫、CNAME、快取與動態私有反查差異。 |
+| 2 · 主機策略 | [本地資料](src/records.rs)、[IP 清單](src/networks.rs)、[回應與快取](src/resolution.rs)、[廣告過濾](src/filter.rs)。精確 hosts、單跳別名、明列 PTR、選用的 Hosts 與本地 A／AAAA 靜態反查、私有區、灰名單、IP 拒絕、分支快取及 DDNS 上限。 | [離線樣本比對](tools/compare_answers.py) 和[獨立驗收清單](docs/guide.zh-Hant.md#按驗收清單比對) 已用合成資料驗證。P0 仍需取得各台授權樣本，檢查每台例外、前端重寫、CNAME、快取與動態私有反查差異。 |
 | 3 · 診斷和變更 | [doctor](src/doctor.rs) 主動驗證四種回環查詢，支援 `--wait` 限時等候。[啟動測試](tests/readiness.py) 涵蓋 TCP 延遲、共用時限、無效回覆及預設單輪模式。[內嵌管理頁](src/console.rs) 隨 `run` 啟停，亦可單獨 `web`。[編輯器](src/editor.rs) 提供[離線差異預覽](docs/guide.zh-Hant.md#本機-web-管理)、可編輯欄位摘要、回環 DNS 埠與兩組加密上游表單及獨立草稿，保留原檔。支援[本機清單的 SHA-256 核對](docs/guide.zh-Hant.md#本機清單的-sha-256-核對)、按代號更新單一來源及復原最近一次未儲存的匯入。[隔離回退演練](docs/guide.zh-Hant.md#隔離回退演練) 已通過 mock 和 macOS 真實核心測試。 | P1 已在隔離 Linux arm64 通過受信任上游回退與未知 CA 拒絕。正式出口及現場回退仍需另行驗收。尚無自動回退。 |
 | 4 · AGH 並存與遷移 | [Web 介面](web/index.html) 編輯過濾、分流、紀錄和解析策略，提供選用的短期查詢統計。[隔離 AGH 串接驗證](docs/guide.zh-Hant.md#隔離-agh-串接驗證) 已通過。 | P0 隔離前端快取、DDNS 及中斷測試已通過。雙層快取已用合成資料驗證。仍需另驗兩台 Linux 的實際策略及代理出口。保留 AGH 的每客戶端規則、動態反查、完整過濾語法與長期統計。 |
 | 5 · 後續管理 | [命令入口](src/main.rs) 提供 check、render、run、doctor 與 [explain 離線策略解釋](docs/guide.zh-Hant.md#離線解釋查詢策略)。提供[離線查詢指標](docs/guide.zh-Hant.md#離線查詢指標)，只輸出固定分類的計數及讀取狀態。 [CLI 測試](tests/cli.rs) 涵蓋英文、繁中和簡中說明與離線代理覆寫。 | P2 [CLI 診斷](src/diagnostics.rs) 和 [Web 管理](web/i18n.js) 已支援英文、繁中和簡中。系統和外部核心的原始錯誤可能仍為英文。已提供 [systemd 範本](packaging/systemd/kokorobox-dns@.service) 及[版本切換說明](docs/guide.zh-Hant.md#linux-服務託管範本)。仍需驗證實際託管和規劃高可用性。 |
@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [從本地位址產生 PTR](docs/guide.zh-Hant.md#從本地位址產生-ptr)（0.4.0 之後的開發版）可沿用 A／AAAA 的 TTL，明列反查優先，共用位址需明確指定名稱。 | CLI 和雙 Web 可驗收反查來源與秒數。[MosDNS](tests/trusted.py) 驗證 IPv4／IPv6、零 TTL 與拒絕路徑。[AGH](tests/agh.py) 對照關閉及指定私有反查後端，前端可能攔截重複交易。尚未驗證現場設定。 |
 | P1 | [本地位址與 TTL](docs/guide.zh-Hant.md#本地位址與-ttl)（0.4.0 之後的開發版）支援精確 A／AAAA 多位址、分別設定 TTL 和按類型驗收筆數。 | CLI、雙 Web 支援 `local_rr=` 和 `local_count=`。[MosDNS 回環](tests/trusted.py) 核對零 TTL、別名、反查與缺少類型不轉發。[雙核心](tests/agh.py) 核對 AGH 過濾與重寫優先序。 |
 | P1 | [群組 TTL 上限](docs/guide.zh-Hant.md#群組-ttl-上限)（0.4.0 之後的開發版）按組縮短 NOERROR 快取寫入或轉送回覆期限。 | CLI 與雙 Web 支援 `cache_ttl=`、`ttl=`。[回環](tests/trusted.py) 驗證 DDNS、略過與到期。[雙核心](tests/agh.py) 分辨 AGH 和 MosDNS 命中。[快照](tests/persistence.py) 驗證收緊上限後拒絕舊快照。 |
 | P1 | [按群組拒絕回覆 IP](docs/guide.zh-Hant.md#按群組拒絕回覆-ip)（0.4.0 之後的開發版）可拒絕個別 IP 或網段，與全域拒絕及群組允許清單併用。 | 雙 Web、CLI、假設回覆與批次 `group_ips=` 核對。[核心測試](tests/trusted.py) 涵蓋混合 A／AAAA、並行、代理、備援和末批失敗。[AGH 測試](tests/agh.py) 分別核對前後端快取。 |

@@ -617,6 +617,50 @@ def srv_check(core, trusted, root, contexts):
     print("PASS SRV local multi-target, unavailable, empty, blocked, direct A cache, SOCKS5 DoT SRV bypass UDP/TCP", flush=True)
 
 
+def local_ptr_check(core, trusted, root, contexts):
+    """Manual overrides and both local sources preempt negative zones and forwarding."""
+    for disabled in (False, True):
+        with tempfile.TemporaryDirectory(dir=root) as tmp, \
+                Upstream(contexts[0], "doh", "192.0.2.17") as local, \
+                Upstream(contexts[1], "dot", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+            records = dict(disable_hosts=disabled, ptr_from_hosts=True, ptr_from_local_rr=True,
+                           hosts=["desk.home.arpa 192.0.2.9 192.0.2.12"],
+                           wildcard_hosts=["*.home.arpa 192.0.2.15"],
+                           local_rr=["Dual.home.arpa 0 A 192.0.2.11", "dual.home.arpa 0 A 192.0.2.12",
+                                     "dual.home.arpa 86400 AAAA 2001:0db8::11",
+                                     "other.home.arpa 1 AAAA 2001:db8::11",
+                                     "dual.home.arpa 86400 AAAA 2001:db8::12",
+                                     "blocked.remote.example 20 A 192.0.2.13"],
+                           redirects=["alias.home.arpa dual.home.arpa"],
+                           ptr=["192.0.2.12 selected.home.arpa","2001:db8::11 selected.home.arpa"],
+                           ptr_nxdomain=["2.0.192.in-addr.arpa","ip6.arpa"])
+            opts = dict(cache_entries=128, response_ttl_max=1, suppress_upstream_aaaa=True)
+            with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",opts,
+                       records=records,front_test=True) as port:
+                session = Path(tmp)/"policy.web"/"session.json"
+                for tcp in (False,True):
+                    for addr,ttl,target in [
+                            ("192.0.2.11",0,"dual"),("192.0.2.12",60,"selected"),
+                            ("2001:db8::11",60,"selected"),("2001:db8::12",86400,"dual"),
+                            ("192.0.2.13",20,"blocked.remote.example")]:
+                        name = ip_address(addr).reverse_pointer
+                        result = json.loads(subprocess.check_output(
+                            [CLI,"query",session,name,"PTR","tcp" if tcp else "udp"],timeout=10))
+                        assert result["rcode"]==0 and not result["truncated"],result
+                        expected = target + ("." if "." in target else ".home.arpa.")
+                        assert [(r["type"],r["ttl"],r["value"]) for r in result["answers"]] == [
+                            (12,ttl,expected)], result
+                    host = answers(port,tcp,"9.2.0.192.in-addr.arpa",12,3 if disabled else 0)
+                    assert bool(host) != disabled
+                    assert not answers(port,tcp,"15.2.0.192.in-addr.arpa",12,3)
+                    assert not answers(port,tcp,ip_address("2001:db8::13").reverse_pointer,12,3)
+                    assert not answers(port,tcp,"42.100.51.198.in-addr.arpa",12,5)
+                    assert not answers(port,tcp,"blocked.remote.example",1,3)
+                assert not local.peers and not remote.peers and not relay.targets
+                check_pair(port,"regular.remote.example",remote.ip)
+    print("PASS local PTR via UDP/TCP: 0/86400, overrides, Hosts off/on, filter, NXDOMAIN, REFUSED, no forwarding",flush=True)
+
+
 def local_rr_check(core, trusted, root, contexts):
     """Observe real replies and ensure absent types do not reach any resolver."""
     with tempfile.TemporaryDirectory(dir=root) as tmp, \
@@ -1547,7 +1591,10 @@ def cache_ttl_checks(core, trusted, root, contexts):
 
 def response_ttl_checks(core, trusted, root, contexts):
     """A downstream TTL ceiling must not expire the MosDNS cache early."""
-    opts = dict(cache_entries=64, response_ttl_max=2, ddns_domains=["dynamic.example"],
+    # v5.3.4 hashes keys into 64 shards with a per-process seed. At 64
+    # entries the AAAA can evict the warm A even before its TTL expires.
+    # Leave room for every key in each route on a single shard.
+    opts = dict(cache_entries=256, response_ttl_max=2, ddns_domains=["dynamic.example"],
                 ddns_ttl=7, gray_domains=["gray.example"], local_ips=["192.0.2.0/24"])
     with tempfile.TemporaryDirectory(dir=root) as tmp, Upstream(contexts[0], "dot", "192.0.2.17") as local, \
             Upstream(contexts[1], "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
@@ -1576,7 +1623,7 @@ def response_ttl_checks(core, trusted, root, contexts):
             expect("stay.gray.example", local.ip, 2, True)
             local.ip = "192.0.2.18"
             expect("dynamic.example", local.ip, 2, True)
-            assert remote.questions == [("warm.remote.example", 1), ("ip6.remote.example", 28)]
+            assert remote.questions == [("warm.remote.example", 1), ("ip6.remote.example", 28)], remote.questions
             assert local.questions.count(("stay.gray.example", 1)) == 1
             assert local.questions.count(("dynamic.example", 1)) == 2
     check_connections(local, remote, relay, True)
@@ -1630,6 +1677,7 @@ def run(core, openssl, root, expiry):
     aaaa_policy_check(core, trusted, root, (local, remote))
     scoped_aaaa_check(core, trusted, root, (local, remote))
     local_rr_check(core, trusted, root, (local, remote))
+    local_ptr_check(core, trusted, root, (local, remote))
     srv_check(core, trusted, root, (local, remote))
     wildcard_hosts_check(core, trusted, root, (local, remote))
     wildcard_check(core, trusted, root, (local, remote))

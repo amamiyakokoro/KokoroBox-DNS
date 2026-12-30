@@ -26,8 +26,8 @@ def ready(proc, port):
     raise AssertionError("no loopback listener")
 
 
-def answers(port, tcp, name, kind=1, rcode=0):
-    wire = query(port, tcp, name, kind)
+def answers(port, tcp, name, kind=1, rcode=0, *, txid=1234):
+    wire = query(port, tcp, name, kind, txid=txid)
     assert wire[3] & 15 == rcode, (name, kind, wire)
     pos = len(question(name, kind))
     result = []

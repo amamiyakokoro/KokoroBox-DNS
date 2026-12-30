@@ -48,6 +48,15 @@ fn rocky_probe_policy_uses_only_loopback_and_local_answers() {
         assert!(out.status.success());
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(result["route"], route);
+        if kind == "PTR" {
+            assert_eq!(
+                result["ptr"],
+                serde_json::json!({"source":"hosts","ttl":60})
+            );
+            assert!(!result.to_string().contains("probe.home.arpa"));
+        } else {
+            assert!(result.get("ptr").is_none());
+        }
         assert!(result.get("lookup").is_none());
     }
 }
@@ -373,6 +382,8 @@ fn localized_help_keeps_the_same_syntax() {
             "group_ips=allow|deny|both|off|none",
             "local_rr=0s..86400s|nodata|none",
             "local_count=0..4|none",
+            "ptr_source=manual|hosts|local_rr|none",
+            "ptr_ttl=0s..86400s|none",
             "srv=targets|unavailable|none",
             "A|AAAA|CNAME|PTR|MX|TXT|SRV",
             "threshold=1ms..5000ms|none",

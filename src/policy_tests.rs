@@ -2092,6 +2092,121 @@ fn private_zones_exempt_exact_static_owners_only() {
 }
 
 #[test]
+fn local_rr_ptr_is_opt_in_and_preserves_forward_ttls_and_manual_priority() {
+    let mut p = policy();
+    p["records"] = json!({
+        "local_rr":["DUAL.home.arpa 0 A 192.0.2.7","dual.home.arpa 0 A 192.0.2.8",
+            "dual.home.arpa 86400 AAAA 2001:0db8::a","other.test 60 TXT 192.0.2.9"],
+        "ptr":["192.0.2.8 preferred.home.arpa"],
+        "hosts":["host.test 192.0.2.5"],"ptr_from_hosts":true,
+        "wildcard_hosts":["*.lab.test 192.0.2.10"], "redirects":["alias.home.arpa dual.home.arpa"],
+        "ptr_nxdomain":["2.0.192.in-addr.arpa","ip6.arpa"]});
+    let original = compile(p.clone()).unwrap();
+    for bad in [json!("true"), json!(1), Value::Null, json!([])] {
+        p["records"]["ptr_from_local_rr"] = bad;
+        assert!(compile(p.clone()).is_err());
+    }
+    p["records"]["ptr_from_local_rr"] = json!(false);
+    assert_eq!(compile(p.clone()).unwrap(), original);
+    let off = serde_json::from_value(p.clone()).unwrap();
+    let q = "7.2.0.192.in-addr.arpa";
+    assert_eq!(
+        crate::explain::predict(&off, q, "PTR").unwrap()["route"],
+        "nxdomain"
+    );
+    p["records"]["ptr_from_local_rr"] = json!(true);
+    let cfg = compile(p.clone()).unwrap();
+    let rules = &plugin(&cfg, "static_ptr")["args"]["rules"];
+    assert_eq!(rules.as_array().unwrap().len(), 4);
+    assert_eq!(rules[1], "7.2.0.192.in-addr.arpa. 0 IN PTR dual.home.arpa.");
+    assert_eq!(
+        rules[2],
+        "8.2.0.192.in-addr.arpa. 60 IN PTR preferred.home.arpa."
+    );
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let v6 = format!("a.{}8.b.d.0.1.0.0.2.ip6.arpa", "0.".repeat(23));
+    let cases = format!(
+        "{q} PTR static_ptr ptr_source=local_rr ptr_ttl=0s local_rr=none via=none
+        {v6} 12 static_ptr ptr_ttl=86400s ptr_source=local_rr
+        5.2.0.192.in-addr.arpa PTR static_ptr ptr_source=hosts ptr_ttl=60s
+        8.2.0.192.in-addr.arpa PTR static_ptr ptr_source=manual ptr_ttl=60s
+        9.2.0.192.in-addr.arpa PTR nxdomain ptr_source=none ptr_ttl=none
+        10.2.0.192.in-addr.arpa PTR nxdomain ptr_source=none
+        other.test PTR refused ptr_source=none
+        dual.home.arpa A static ptr_source=none ptr_ttl=none local_count=2"
+    );
+    let result = check(&cases).unwrap();
+    assert_eq!(result["passed"], 8, "{result}");
+    let failure = check(&format!("{q} PTR static_ptr ptr_source=manual ptr_ttl=60s")).unwrap();
+    assert_eq!(failure["failures"][0]["ptr_source"], "local_rr");
+    assert_eq!(failure["failures"][0]["ptr_ttl"], "0s");
+    assert!(!failure.to_string().contains("home.arpa"));
+    for bad in [
+        "ptr_ttl=00s",
+        "ptr_ttl=off",
+        "ptr_ttl=86401s",
+        "ptr_ttl=1",
+        "ptr_source=auto",
+        "ptr_source=hosts ptr_source=manual",
+        "ptr_ttl=0s ptr_ttl=1s",
+    ] {
+        assert!(
+            check(&format!("{q} PTR static_ptr {bad}")).is_err(),
+            "{bad}"
+        );
+    }
+    p["records"]["disable_hosts"] = json!(true);
+    let disabled = serde_json::from_value(p).unwrap();
+    let plan = crate::explain::predict(&disabled, q, "PTR").unwrap();
+    assert_eq!(plan["ptr"], json!({"source":"local_rr","ttl":0}));
+    assert!(!plan.to_string().contains("dual.home.arpa"));
+    assert_eq!(
+        crate::explain::predict(&disabled, "5.2.0.192.in-addr.arpa", "PTR").unwrap()["route"],
+        "nxdomain"
+    );
+}
+
+#[test]
+fn local_rr_ptr_requires_explicit_shared_owner_across_enabled_sources() {
+    let mut p = policy();
+    let a = "a.home.arpa 30 AAAA 2001:db8::7";
+    let b = "b.home.arpa 90 AAAA 2001:0DB8:0::7";
+    for (records, index) in [
+        (json!({"local_rr":[a,b]}), 1),
+        (json!({"local_rr":[b,a]}), 1),
+        (
+            json!({"hosts":["a.home.arpa 2001:db8::7"],"ptr_from_hosts":true,"local_rr":[b]}),
+            0,
+        ),
+    ] {
+        p["records"] = records;
+        p["records"]["ptr_from_local_rr"] = json!(true);
+        assert_eq!(
+            compile(p.clone()).unwrap_err(),
+            format!("records.local_rr[{index}]: shared address requires an explicit PTR")
+        );
+        p["records"]["ptr"] = json!(["2001:db8::7 primary.test"]);
+        let cfg = compile(p.clone()).unwrap();
+        let rules = plugin(&cfg, "static_ptr")["args"]["rules"]
+            .as_array()
+            .unwrap();
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0]
+            .as_str()
+            .unwrap()
+            .ends_with(" 60 IN PTR primary.test."));
+    }
+    p["records"]["ptr"] = json!([]);
+    p["records"]["disable_hosts"] = json!(true);
+    let cfg = compile(p.clone()).unwrap();
+    assert!(plugin(&cfg, "static_ptr")["args"]["rules"][0]
+        .as_str()
+        .unwrap()
+        .ends_with(" 90 IN PTR b.home.arpa."));
+}
+
+#[test]
 fn reverse_nxdomain_is_ptr_only_and_follows_static_answers() {
     let mut p = policy();
     p["records"] =

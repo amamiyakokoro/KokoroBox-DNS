@@ -26,7 +26,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 # a single choice (direct or a SOCKS5 address), never as arbitrary nested keys.
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain", "cname_domains": []},
-    "records": {"hosts": [], "wildcard_hosts": [], "local_rr": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "redirects": [], "private_domains": []},
+    "records": {"hosts": [], "wildcard_hosts": [], "local_rr": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "ptr_from_local_rr": False, "redirects": [], "private_domains": []},
     "resolution": {"suppress_upstream_aaaa": False, "suppress_aaaa_domains": [], "aaaa_exceptions": [], "cache_entries": 0, "cache_bypass_domains": [], "cache_bypass_types": [], "cache_log": None, "upstream_log": None, "response_ttl_max": None, "cache_ttl_max": None, "ddns_ttl": None, "ddns_domains": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
@@ -158,7 +158,7 @@ def projection(policy, network=False):
     for key in ("ptr_nxdomain", "wildcard_hosts", "local_rr"):
         if not view["records"][key]:
             del view["records"][key]
-    for key in ("ptr_from_hosts", "disable_hosts"):
+    for key in ("ptr_from_hosts", "ptr_from_local_rr", "disable_hosts"):
         if not view["records"][key]:
             del view["records"][key]
     if not view["filter"]["cname_domains"]:

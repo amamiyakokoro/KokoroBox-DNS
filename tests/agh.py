@@ -31,7 +31,7 @@ def listeners():
 
 
 @contextmanager
-def frontend(root, binary, backend, *, cache=False, schema=35, bind=0):
+def frontend(root, binary, backend, *, cache=False, schema=35, bind=0, private_ptr=False):
     work = root / "agh"
     work.mkdir(mode=0o700)
     config = work / "AdGuardHome.yaml"
@@ -47,8 +47,8 @@ def frontend(root, binary, backend, *, cache=False, schema=35, bind=0):
         data = dict(
             schema_version=schema, http=dict(address=f"{HOST}:{ui}"), users=[],
             dns=dict(bind_hosts=[HOST], port=port, upstream_dns=[endpoint],
-                     bootstrap_dns=[endpoint], fallback_dns=[], use_private_ptr_resolvers=False,
-                     local_ptr_upstreams=[], cache_enabled=cache, cache_size=4194304,
+                     bootstrap_dns=[endpoint], fallback_dns=[], use_private_ptr_resolvers=private_ptr,
+                     local_ptr_upstreams=[endpoint] if private_ptr else [], cache_enabled=cache, cache_size=4194304,
                      cache_optimistic=False, cache_ttl_min=0, hostsfile_enabled=False,
                      ratelimit=0, enable_dnssec=False),
             filtering=dict(protection_enabled=True, filtering_enabled=True,
@@ -141,6 +141,41 @@ def rollback(root, core, agh, openssl, schema=35):
             print("PASS isolated AGH", stage, "UDP/TCP, marker, filter, rewrite", flush=True)
     assert listeners() == before
     print("PASS AGH backend outage and A -> B -> A on one loopback DNS port", flush=True)
+
+
+def local_ptr_checks(root, core, agh, openssl):
+    """AGH private PTR handling can mask valid answers from the backend."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    addresses = [("192.0.2.21", 0), ("10.0.0.21", 0), ("fd00::21", 86400)]
+    records = dict(ptr_from_local_rr=True, local_rr=[
+        f"dual.test {ttl} {'AAAA' if ':' in addr else 'A'} {addr}" for addr, ttl in addresses])
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test", records=records) as backend:
+        for enabled in (False, True):
+            folder = root / ("forward" if enabled else "deny")
+            folder.mkdir(mode=0o700)
+            with frontend(folder, agh, backend, private_ptr=enabled) as port:
+                # AGH v1.0.3 can return NXDOMAIN without forwarding a private
+                # PTR replayed immediately with the same ID across UDP/TCP.
+                txid = 2000
+                for tcp in (False, True):
+                    for addr, ttl in addresses:
+                        owner = ip_address(addr).reverse_pointer
+                        want = [(12, ttl, b"\x04dual\x04test\x00")]
+                        assert answers(backend, tcp, owner, 12) == want
+                        txid += 1
+                        before = udp_sent()
+                        result = answers(port, tcp, owner, 12, 0 if enabled else 3, txid=txid)
+                        sent = udp_sent() - before
+                        assert result == (want if enabled else []), (enabled, tcp, addr, result)
+                        assert sent == (0 if tcp else 2) + (2 if enabled else 0), (enabled, tcp, addr, sent)
+            assert not local.peers and not remote.peers and not relay.targets
+            print("PASS AGH local PTR UDP/TCP IPv4/IPv6:",
+                  "explicit backend 0/86400" if enabled else "frontend NXDOMAIN", flush=True)
 
 
 def exercise(root, core, agh, openssl):
@@ -644,6 +679,8 @@ if __name__ == "__main__":
     if not __debug__ or not all(p.is_absolute() and p.is_file() for p in (args.core, args.agh or CLI, args.openssl)):
         parser.error("enable assertions and supply absolute paths to trusted binaries")
     require_isolated(parser)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        local_ptr_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         exercise(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

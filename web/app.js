@@ -132,7 +132,7 @@ function updateCount() {
   listSources();
   el("count").textContent = t("{0} 個非空白行", el("rules").value.split("\n").filter(x => x.trim()).length);
 }
-const recordFlags = ["ptr_from_hosts", "disable_hosts"];
+const recordFlags = ["ptr_from_hosts", "ptr_from_local_rr", "disable_hosts"];
 const lists = {
   records: ["hosts", "wildcard_hosts", "local_rr", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
   resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "cache_bypass_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
@@ -2076,6 +2076,14 @@ function describeRoute(result) {
   if (result.filter_exception) lines.push(t("已套用過濾例外"));
   if (result.aaaa_exception) lines.push(t("命中 AAAA 例外，沿用正常分流"));
   if (result.rcode !== undefined) lines.push("RCODE " + result.rcode);
+  if (result.route === "static_ptr" || result.ptr !== undefined) {
+    const {source, ttl} = result.ptr || {};
+    const label = new Map([["manual","手動 PTR"],["hosts","從 Hosts 產生 PTR"],["local_rr","從本地 A／AAAA 產生 PTR"]]).get(source);
+    if (result.route === "static_ptr" && result.qtype === 12 && label && Number.isInteger(ttl) &&
+        (source === "local_rr" ? ttl >= 0 && ttl <= 86400 : ttl === 60)) {
+      lines.push(t(label) + " · TTL " + ttl + " s");
+    } else lines.push(t("情境資料缺漏或矛盾，無法判定。"));
+  }
   if (result.reason === "local_rr") {
     const rr = result.local_rr;
     if (rr?.count === 0 && rr.ttl === null) lines.push(t("本地未設定此類型，回覆 NODATA"));
@@ -2282,6 +2290,8 @@ async function explain(active, batch = false) {
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
           (r.expected_srv && r.expected_srv !== r.srv ? " · " + t("SRV 預期 {0}，設定為 {1}",r.expected_srv,r.srv) : "") +
+          (r.expected_ptr_source && r.expected_ptr_source !== r.ptr_source ? " · " + t("反查來源預期 {0}，設定為 {1}",r.expected_ptr_source,r.ptr_source) : "") +
+          (r.expected_ptr_ttl && r.expected_ptr_ttl !== r.ptr_ttl ? " · " + t("反查 TTL 預期 {0}，設定為 {1}",r.expected_ptr_ttl,r.ptr_ttl) : "") +
           (r.expected_local_count !== undefined && r.expected_local_count !== r.local_count ? " · " + t("本地筆數預期 {0}，設定為 {1}",r.expected_local_count,r.local_count) : "") +
           (r.expected_local_rr && r.expected_local_rr !== r.local_rr ? " · " + t("本地紀錄預期 {0}，設定為 {1}",r.expected_local_rr,r.local_rr) : "") +
           (r.expected_group_ips && r.expected_group_ips !== r.group_ips ? " · " + t("群組 IP 清單預期 {0}，設定為 {1}",r.expected_group_ips,r.group_ips) : "") +
@@ -2345,7 +2355,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", ptr_from_local_rr:"從本地 A／AAAA 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"

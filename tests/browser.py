@@ -976,6 +976,50 @@ def check_typed_routes(tab, lang):
     print("PASS typed routes, focus, jump, cancel, invalidation and legacy rule",lang)
 
 
+def check_local_ptr(tab,lang):
+    label = {"en":"Generate PTR from local A / AAAA","zh-Hans":"从本地 A／AAAA 生成 PTR",
+             "zh-Hant":"從本地 A／AAAA 產生 PTR"}[lang]
+    tab.fill("local_rr","hidden.home.arpa 0 A 192.0.2.13")
+    tab.click("#show_reverse")
+    assert tab.js("""(() => {
+        const c = el('ptr_from_local_rr');
+        c.focus();
+        return !c.checked && document.activeElement===c && c.labels.length===1 &&
+          c.getAttribute('role')==='switch' && c.getAttribute('aria-describedby')==='ptr_rr_hint ptr_shared_hint';
+    })()""")
+    assert "TTL" in tab.text("ptr_rr_hint") and "PTR" in tab.text("ptr_shared_hint")
+    for action in ("keyDown","keyUp"):
+        tab.call("Input.dispatchKeyEvent",type=action,key=" ",code="Space",windowsVirtualKeyCode=32)
+    assert tab.js("el('ptr_from_local_rr').checked && !el('ptr_from_hosts').checked")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert label in tab.text("notice") and "hidden.home" not in tab.text("notice"),tab.text("notice")
+    tab.click("[data-view=routing]")
+    tab.click("#show_route_test")
+    tab.fill("test_name","13.2.0.192.in-addr.arpa")
+    tab.fill("test_qtype","PTR")
+    tab.click("#explain")
+    tab.wait("!el('workspace').inert")
+    report=tab.text("test_result")
+    assert label in report and "TTL 0 s" in report and "hidden.home" not in report,report
+    assert "ptr_source=" in tab.text("route_ptr_options") and "ptr_ttl=" in tab.text("route_ptr_options")
+    assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_ptr_options')")
+    tab.fill("route_cases","13.2.0.192.in-addr.arpa PTR static_ptr ptr_source=manual ptr_ttl=60s")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    mismatch=tab.text("batch_result")
+    assert all(word in mismatch for word in ("manual","local_rr","60s"," 0s")),mismatch
+    assert "hidden.home" not in mismatch
+    tab.click("[data-view=records]")
+    tab.click("#show_reverse")
+    tab.click("#ptr_from_local_rr")
+    assert not tab.text("batch_result") and not tab.text("test_result")
+    tab.click("#show_host_table")
+    assert tab.js("el('local_rr').value==='hidden.home.arpa 0 A 192.0.2.13'")
+    tab.fill("local_rr","")
+    print("PASS local PTR switch, keyboard, zero TTL, redacted mismatch and invalidation",lang,flush=True)
+
+
 def check_local_rr(tab,lang):
     assert tab.js("""(() => {
         const box = el('local_rr');
@@ -1233,6 +1277,7 @@ def check_languages(tab, editor, tmp):
         tab.click("#disable_hosts")
         assert tab.js("document.getElementById('hosts').value.startsWith('nas.home.arpa ')")
         check_local_rr(tab,lang)
+        check_local_ptr(tab,lang)
         tab.fill("wildcard_hosts","*.home.arpa 192.0.2.9 2001:db8::9")
         tab.click("#ptr_from_hosts")
         tab.click("#preview")
@@ -1267,7 +1312,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")

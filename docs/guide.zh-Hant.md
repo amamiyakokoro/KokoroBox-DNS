@@ -809,6 +809,7 @@ CASES
 
 - 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
+- `ptr_source=manual|hosts|local_rr|none` 核對靜態反查來源。`ptr_ttl=0s..86400s|none` 核對 PTR 自身的 TTL，須帶秒數單位。`none` 表示未走靜態反查。參閱[從本地位址產生 PTR](#從本地位址產生-ptr)。
 - `local_count=` 核對 `records.local_rr` 中所查類型的配置筆數。1–4 表示有紀錄，0 表示名稱已匹配但該類型沒有紀錄，`none` 表示未使用這條路徑（含 Hosts）。不計轉址的 CNAME，不核對位址內容。
 - `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx) 或 [SRV](#本地-srv-服務探索) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
@@ -985,9 +986,26 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 | `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。找不到本地記錄時預設回 REFUSED。 |
 | `ptr_nxdomain` | 開發版選填反向區後綴陣列，例如 `["127.in-addr.arpa","ip6.arpa"]`。靜態 PTR 優先，命中此區的其餘 PTR 回 NXDOMAIN。未命中仍拒絕，不向上游轉發。 |
 | `disable_hosts` | 選填布林值，預設 `false`。設為 `true` 暫停固定解析及其衍生 PTR，保留記錄、手動 PTR 和私有區保護。 |
+| `ptr_from_local_rr` | 開發版選填布林值，預設 `false`。從 `local_rr` 的精確 A／AAAA 產生靜態 PTR，沿用位址的 TTL。 |
 | `ptr_from_hosts` | 選填布林值，預設 `false`。開啟後從 `hosts` 的每個 IPv4／IPv6 位址產生靜態 PTR。明列的 `ptr` 優先，別名不參與。 |
 | `redirects` | `files.home.arpa nas.home.arpa`。單次精確改寫，回覆含 CNAME。來源不可與精確 Hosts 或 `local_rr` 同名。禁止串接與循環。來源或目標涉及私有區時，目標須有啟用的精確紀錄。 |
 | `private_domains` | 額外保護的後綴，如 `office.example`。內建 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa`。區內未指定的名稱回 REFUSED。 |
+
+#### 從本地位址產生 PTR
+
+**0.4.0 之後的開發版**。若希望正查與反查一起維護，在 Web「本地紀錄 → 反向解析」勾選「從本地 A／AAAA 產生 PTR」，或在下節範例的 `records` 內加入 `"ptr_from_local_rr": true`。此開關預設關閉，與 `ptr_from_hosts` 分開控制。
+
+- 每個位址各產生一筆 PTR。手動 `ptr` 優先，固定 60 秒。精確 Hosts 衍生的 PTR 也是 60 秒，`local_rr` 衍生的 PTR 則沿用各自的 0–86400 秒。停用 Hosts 不影響後者。別名、萬用字元、TXT、MX 和 SRV 不參與。
+- 若啟用的來源中有多個名稱共用同一 IP，請以 `ptr` 指定反查名稱，否則策略檢查失敗。靜態反查先於 `ptr_nxdomain` 和過濾。即使正查遭封鎖，反查仍可能顯示該名稱。
+- 在下節範例開啟此選項後，可用 `route-check` 或 Web 批次試算核對下列三筆。第一筆有明列反查，第二筆沿用 A 的零秒，第三筆沒有靜態反查。
+
+```text
+11.2.0.192.in-addr.arpa PTR static_ptr ptr_source=manual ptr_ttl=60s
+12.2.0.192.in-addr.arpa PTR static_ptr ptr_source=local_rr ptr_ttl=0s
+13.2.0.192.in-addr.arpa PTR refused ptr_source=none ptr_ttl=none
+```
+
+試算對照策略和編譯結果，不顯示反查目標，也不能證明前端實際回覆。回環實測中，AGH v1.0.3 關閉私有反查轉送時直接回 NXDOMAIN。將 `dns.use_private_ptr_resolvers` 開啟且 `dns.local_ptr_upstreams` 明列隔離後端後，獨立的 UDP、TCP 查詢都取得 PTR。若剛用 UDP 查完同一名稱，立即沿用同一交易 ID 改查 TCP，曾在 AGH 收到 NXDOMAIN，未觀察到後端轉送。排查時請用獨立交易分別核對前後端。儲存草稿不會修改 AGH 或運行中的 DNS。
 
 #### 本地位址與 TTL
 
@@ -1008,7 +1026,7 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 ```
 
 - 格式為完整主機名、TTL、大寫類型和一個單播位址，欄位間用一個空格。名稱至少兩段，省略尾點，不含底線或萬用字元。A 用 IPv4，AAAA 用 IPv6，不接受 IPv4 映射位址。TTL 為 0–86400 整數秒。同名同類型最多四筆，TTL 須一致，位址正規化後不可重複。
-- `hosts` 和 `local_rr` 的 A／AAAA 不可共用名稱，即使暫停 Hosts 或分別填了不同位址類型。從 Hosts 搬移時，請在同一草稿移除原列並補齊兩種位址。停用 Hosts 不會停用 `local_rr`。若原本使用 `ptr_from_hosts`，搬移後須用 `ptr` 明列需要保留的反查。
+- `hosts` 和 `local_rr` 的 A／AAAA 不可共用名稱，即使暫停 Hosts 或分別填了不同位址類型。從 Hosts 搬移時，請在同一草稿移除原列並補齊兩種位址。停用 Hosts 不會停用 `local_rr`。若原本使用 `ptr_from_hosts`，搬移後可選用 `ptr_from_local_rr`，或用 `ptr` 明列需要保留的反查。
 - 私有區保護、原名與轉址目標過濾仍優先。精確名稱缺少所查類型時回空答案，不從萬用字元或上游補查。停用上游 AAAA、轉送快取和上游 TTL 上限不影響本地位址。AGH 可另行攔截、重寫或快取。
 - 在 Web 分流試算或 `route-check` 核對以下案例。第一行的 0 秒是有效 TTL，第三行的 0 筆代表缺少 AAAA。筆數與 TTL 都符合仍可能填錯位址。請用受管實例的手動查詢核對實際內容。
 
@@ -1418,7 +1436,7 @@ cat drafts/session.json
 - 預設將策略副檔名換成 `.web` 作為工作目錄，例如 `runtime/policy.web/session.json`。可用 `--web-dir DIR` 指定可信父目錄下的私有目錄，由目前帳戶持有，權限 0700。只接受一般策略檔，最大 4 MiB。拒絕符號連結。工作目錄不可讓其他人置換。工作階段檔權限 0600，終端只提示網址與檔案位置。金鑰不放網址、Cookie 或瀏覽器儲存空間。
 - 正常停止會清除工作階段，保留草稿。若強制終止留下 `session.json`，下次會拒絕覆寫。先確認原程序和核心都已停止，再由擁有者清理該工作階段檔。不要移除同目錄的草稿。
 - 鎖定或離開頁面時，同步清除當頁金鑰、編輯內容、查詢結果、搜尋和差異摘要，未儲存的變更會遺失。重新解鎖後只載入伺服器保留的策略或草稿。鎖定不影響其他分頁、不撤銷伺服器金鑰，也無法撤回已送出的儲存請求。停止並重新啟動管理程式才會輪換金鑰。
-- 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。「本地紀錄」和「解析策略」可編輯上述 `records` 和 `resolution` 全部欄位。灰名單與 IP 每行一項。可在「本地紀錄」開啟「從 Hosts 產生 PTR」。預覽會標示此開關的變更，保留手動填寫的反查記錄。關閉與未設定在差異摘要中視為相同。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。
+- 可匯入本機 UTF-8 文字清單、編輯例外和封鎖模式、切換代理、設定本地／境外後綴及預設分流、編輯查詢摘要開關。「本地紀錄」和「解析策略」可編輯上述 `records` 和 `resolution` 全部欄位。灰名單與 IP 每行一項。可在「本地紀錄」分別開啟「從 Hosts 產生 PTR」與「從本地 A／AAAA 產生 PTR」。預覽會標示兩個開關的變更，保留手動填寫的反查記錄。關閉與未設定在差異摘要中視為相同。預覽呼叫 Rust 檢查，儲存只在私有工作區建立獨立 `draft-*/policy.json` 及 `mosdns.json`。不覆寫來源、不變更服務、不重啟或重載核心。需另行審核及明確啟動才會套用。重新開啟可指定該版本的 policy.json。
 - 「檢查差異」以管理程式啟動時讀入的策略或最近儲存的草稿為基準，列出變更欄位、清單增減筆數與純排序變動。重複項逐筆計數。預覽不保留檔案，「儲存草稿」會重新檢查，版本過期時拒絕寫入。比較結果不包含清單內容。服務目前使用的設定可能不同。
 - 在「分流與代理 → 監聽與上游」，編輯草稿中的回環 DNS 埠與兩個上游的 DoT／DoH／直連 DoH3／直連 DoQ、TLS 名稱、固定 IP 和埠。概覽保留啟動時的 DNS 埠，不隨草稿變動。用戶端 TLS 金鑰路徑不開放編輯。
 - 點開 SHA-256 可看完整摘要。範圍僅含可編輯欄位，填入預設值後略去過濾規則空白行，保留註解及清單順序。以鍵排序、無額外空白的 UTF-8 JSON 計算，細節見 [projection 及 fingerprint](../web/server.py)。新版表單包含 DNS 監聽埠及上游，舊 API 請求省略這三個欄位時保留舊摘要範圍。不涵蓋 TLS 檔案及實際核心設定，不能據此驗證完整策略或來源可信度。

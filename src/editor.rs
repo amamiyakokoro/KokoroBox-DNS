@@ -202,7 +202,7 @@ fn normalized(policy: &Value, network: bool) -> Value {
             v["records"].as_object_mut().unwrap().remove(field);
         }
     }
-    for flag in ["ptr_from_hosts", "disable_hosts"] {
+    for flag in ["ptr_from_hosts", "ptr_from_local_rr", "disable_hosts"] {
         if v["records"][flag] == false {
             v["records"].as_object_mut().unwrap().remove(flag);
         }
@@ -258,6 +258,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "disable_hosts",
                     "ptr",
                     "ptr_from_hosts",
+                    "ptr_from_local_rr",
                     "ptr_nxdomain",
                     "redirects",
                     "private_domains",

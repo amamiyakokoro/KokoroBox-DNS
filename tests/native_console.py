@@ -1275,6 +1275,53 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("explain-active",q)["route"],"remote")
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_local_rr_ptr_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        rows = ["dual.home.arpa 0 A 192.0.2.8","dual.home.arpa 86400 AAAA 2001:db8::8"]
+        q = dict(name="8.2.0.192.in-addr.arpa",qtype="PTR")
+        with f.running():
+            for bad in [None,1,"true",True]:
+                settings = dict(records=dict(local_rr=rows + ["other.home.arpa 5 A 192.0.2.8"],
+                                             ptr_from_local_rr=bad))
+                request = dict(revision=0,settings=settings)
+                for action in ("/api/preview","/api/save"):
+                    status, _, response = f.request(action,request)
+                    self.assertEqual(status,400)
+                    self.assertNotIn("home.arpa",str(response))
+                    with self.assertRaises(ValueError):
+                        reference.request(action,request)
+            for rev,source,seconds in [(0,"none","none"),(1,"local_rr","0s"),(2,"manual","60s"),(3,"none","none")]:
+                settings = dict(records=dict(local_rr=rows,ptr_from_local_rr=rev in (1,2),
+                                             ptr=["192.0.2.8 owner.home.arpa"] if rev==2 else []))
+                body = dict(revision=rev,settings=settings)
+                preview = f.api("preview",body)
+                self.assertEqual(preview,reference.request("/api/preview",body))
+                if rev==0:
+                    baseline=preview["diff"]["after_sha256"]
+                if rev==1:
+                    self.assertEqual(preview["diff"]["changes"],[dict(field="records.ptr_from_local_rr")])
+                if rev==3:
+                    self.assertEqual(preview["diff"]["after_sha256"],baseline)
+                plan = f.api("explain",dict(body,**q))
+                self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
+                route = "refused" if source=="none" else "static_ptr"
+                cases = f"{q['name']} PTR {route} ptr_source={source} ptr_ttl={seconds} via=none"
+                batch = f.api("route-check",dict(body,cases=cases))
+                self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
+                self.assertEqual(batch["passed"],1)
+                self.assertNotIn("home.arpa",json.dumps([plan,batch,preview["diff"]]))
+                a,b=f.api("save",body),reference.request("/api/save",body)
+                left=f.workspace/a["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                state = f.api("state")
+                self.assertEqual(state,reference.request("/api/state",{}))
+                self.assertEqual(state["settings"]["records"].get("ptr_from_local_rr",False),rev in (1,2))
+                self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",left/"policy.json"],input=cases.encode())),batch)
+                self.assertEqual(f.api("explain-active",q)["route"],"refused")
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_local_address_ttl_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

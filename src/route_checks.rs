@@ -284,6 +284,8 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut group_ips = None;
         let mut local_rr = None;
         let mut local_count = None;
+        let mut ptr_source = None;
+        let mut ptr_ttl = None;
         let mut srv = None;
         let mut standby = None;
         let mut threshold = None;
@@ -302,6 +304,16 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if local_count.is_none() =>
                 {
                     local_count = Some(v)
+                }
+                Some(("ptr_source", v @ ("manual" | "hosts" | "local_rr" | "none")))
+                    if ptr_source.is_none() =>
+                {
+                    ptr_source = Some(v)
+                }
+                Some(("ptr_ttl", v))
+                    if ptr_ttl.is_none() && (v == "0s" || (v != "off" && valid_cap(v, 86400))) =>
+                {
+                    ptr_ttl = Some(v)
                 }
                 Some(("local_rr", v))
                     if local_rr.is_none()
@@ -412,6 +424,17 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         } else {
             result["lookup"]["cache_entries"].to_string()
         };
+        let (source, seconds) = match result.get("ptr") {
+            None if actual != "static_ptr" => ("none", "none".to_string()),
+            Some(ptr) if actual == "static_ptr" && kind == 12 => {
+                match (ptr["source"].as_str(), ptr["ttl"].as_u64()) {
+                    (Some(s @ ("hosts" | "manual")), Some(60)) => (s, "60s".to_string()),
+                    (Some("local_rr"), Some(n @ 0..=86400)) => ("local_rr", format!("{n}s")),
+                    _ => return Err("unsupported compiled policy".into()),
+                }
+            }
+            _ => return Err("unsupported compiled policy".into()),
+        };
         let (local, count) = match result.get("local_rr") {
             None if result["reason"] != "local_rr" => ("none".to_string(), "none".to_string()),
             Some(rr) if actual == "static" && result["reason"] == "local_rr" => {
@@ -443,6 +466,8 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || srv.is_some_and(|v| v != srv_mode)
             || local_rr.is_some_and(|v| v != local)
             || local_count.is_some_and(|v| v != count)
+            || ptr_source.is_some_and(|v| v != source)
+            || ptr_ttl.is_some_and(|v| v != seconds)
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
             || group_ips.is_some_and(|v| v != scope)
@@ -464,6 +489,14 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);
                 failure["expected_srv"] = json!(v);
+            }
+            if let Some(v) = ptr_source {
+                failure["ptr_source"] = json!(source);
+                failure["expected_ptr_source"] = json!(v);
+            }
+            if let Some(v) = ptr_ttl {
+                failure["ptr_ttl"] = json!(seconds);
+                failure["expected_ptr_ttl"] = json!(v);
             }
             if let Some(v) = local_count {
                 failure["local_count"] = json!(count);

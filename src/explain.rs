@@ -13,6 +13,7 @@ struct Plugins<'a> {
     policy: &'a Policy,
     ordered: &'a [String],
     check_cname: bool,
+    ptrs: std::cell::OnceCell<Option<crate::records::PtrIndex>>,
     tags: BTreeMap<&'a str, &'a Value>,
     regex: BTreeMap<&'a str, regex::bytes::Regex>,
 }
@@ -47,6 +48,7 @@ impl<'a> Plugins<'a> {
             regex,
             ordered: &policy.ordered_rules,
             check_cname: policy.checks_cname(),
+            ptrs: Default::default(),
         })
     }
 }
@@ -644,7 +646,22 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
 // An unknown condition or terminal action invalidates the prediction.
 fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
     let mut name = query;
-    let mut ptr = false;
+    let mut ptr = None;
+    let expected_ptr = if kind == 12 {
+        p.ptrs
+            .get_or_init(|| {
+                let rules = match p.tags.get("static_ptr") {
+                    Some(args) => args["rules"].as_array()?.as_slice(),
+                    None => &[],
+                };
+                p.policy.records.ptr_index(rules)
+            })
+            .as_ref()?
+            .get(query)
+            .copied()
+    } else {
+        None
+    };
     let mut exception = false;
     let mut aaaa_exception = false;
     'step: for step in p.tags.get("dispatch")?.as_array()? {
@@ -659,7 +676,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                     }
                     found
                 } else if positive == "has_resp" {
-                    ptr
+                    ptr.is_some()
                 } else {
                     let hit = matches_name(p, name, positive.strip_prefix("qname ")?)?;
                     // The type and deny predicates have already matched.
@@ -678,15 +695,16 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
         let action = step["exec"].as_str()?;
         let (route, reason) = match action {
             "query_summary kbox_query" => continue,
-            "$static_ptr" => {
-                let owner = format!("{name}. ");
-                let rules = p.tags.get("static_ptr")?["rules"].as_array()?;
-                ptr = rules
-                    .iter()
-                    .any(|rr| rr.as_str().is_some_and(|s| s.starts_with(&owner)));
+            "$static_ptr" if kind == 12 => {
+                p.tags.get("static_ptr")?;
+                ptr = expected_ptr;
                 continue;
             }
-            "accept" if ptr => ("static_ptr", "ptr"),
+            "accept" if ptr.is_some() => {
+                let (source, ttl) = ptr?;
+                report["ptr"] = json!({"source":source,"ttl":ttl});
+                ("static_ptr", "ptr")
+            }
             "reject 0" if kind == 28 => {
                 report["rcode"] = json!(0);
                 (
@@ -815,6 +833,9 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 (route, reason)
             }
         };
+        if expected_ptr.is_some() && route != "static_ptr" {
+            return None;
+        }
         report["route"] = json!(if route.starts_with("group_") {
             "group"
         } else {
@@ -1922,6 +1943,46 @@ mod tests {
             "exact.test news.cn"
         ]);
         predict(&serde_json::from_value(input).unwrap(), name, kind).unwrap()
+    }
+
+    #[test]
+    fn ptr_source_requires_intact_compiled_records_and_dispatch() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["records"] =
+            json!({"local_rr":["hidden.test 60 A 192.0.2.7"],"ptr_from_local_rr":true});
+        let model: Policy = serde_json::from_value(input.clone()).unwrap();
+        let cfg = model.compile().unwrap();
+        let q = "7.2.0.192.in-addr.arpa";
+        for rules in [
+            json!([]),
+            json!(["7.2.0.192.in-addr.arpa. 0 IN PTR hidden.test."]),
+            json!(["7.2.0.192.in-addr.arpa. 60 IN PTR changed.test."]),
+            Value::Null,
+        ] {
+            let wrong = json!({"rules":rules});
+            let mut p = Plugins::load(&cfg, &model).unwrap();
+            p.tags.insert("static_ptr", &wrong);
+            assert!(dispatch(&p, q, 12).is_none());
+        }
+        let mut p = Plugins::load(&cfg, &model).unwrap();
+        p.tags.remove("static_ptr");
+        assert!(dispatch(&p, q, 12).is_none());
+        let mut p = Plugins::load(&cfg, &model).unwrap();
+        let refused = json!([{"matches":["qtype 12"],"exec":"reject 5"}]);
+        p.tags.insert("dispatch", &refused);
+        assert!(dispatch(&p, q, 12).is_none());
+        input["records"]["ptr"] = json!(["192.0.2.7 hidden.test"]);
+        let manual: Policy = serde_json::from_value(input).unwrap();
+        assert_eq!(cfg, manual.compile().unwrap());
+        assert_eq!(
+            predict(&model, q, "PTR").unwrap()["ptr"]["source"],
+            "local_rr"
+        );
+        assert_eq!(
+            predict(&manual, q, "PTR").unwrap()["ptr"]["source"],
+            "manual"
+        );
     }
 
     #[test]
