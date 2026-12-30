@@ -1732,6 +1732,53 @@ class Native(unittest.TestCase):
                 self.assertNotIn("cache_bypass_type_match", f.api("explain-active", q)["lookup"])
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_scoped_cache_rules_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        q = dict(name="_acme-challenge.verify.test", qtype="TXT")
+        with f.running():
+            for bad in (None, "TXT verify.test", [False], ["TXT *.verify.test"],
+                        ["TXT verify.test", "TXT VERIFY.test"]):
+                body = dict(revision=0, settings=dict(resolution=dict(cache_bypass_rules=bad)))
+                for action in ("/api/preview", "/api/save"):
+                    status, _, error = f.request(action, body)
+                    self.assertEqual(status, 400)
+                    self.assertNotIn("verify.test", str(error).lower())
+                    with self.assertRaises(ValueError) as exc:
+                        reference.request(action, body)
+                    self.assertNotIn("verify.test", str(exc.exception).lower())
+            for revision, rows in enumerate(([], ["TXT _acme-challenge.verify.test"], [])):
+                body = dict(revision=revision, settings=dict(resolution=dict(
+                    cache_bypass_rules=rows, cache_entries=128, cache_ttl_max=8)))
+                preview = f.api("preview", body)
+                self.assertEqual(preview, reference.request("/api/preview", body))
+                self.assertNotIn("verify.test", json.dumps(preview["diff"]))
+                if not revision:
+                    baseline = preview["diff"]["after_sha256"]
+                else:
+                    self.assertEqual(preview["diff"]["changes"], [dict(field="resolution.cache_bypass_rules",
+                                     added=len(rows), removed=1-len(rows))])
+                if revision == 2:
+                    self.assertEqual(preview["diff"]["after_sha256"], baseline)
+                plan = f.api("explain", dict(body, **q))
+                self.assertEqual(plan, reference.request("/api/explain", dict(body, **q)))
+                self.assertEqual(plan["lookup"].get("cache_bypass_rule_match"), True if rows else None)
+                self.assertEqual(plan["lookup"]["cache_eligible"], not rows)
+                cases = q["name"] + " TXT remote " + ("cache=bypass cache_rule=matched cache_ttl=off"
+                                                       if rows else "cache=eligible cache_rule=off cache_ttl=8s")
+                batch = f.api("route-check", dict(body, cases=cases))
+                self.assertEqual(batch, reference.request("/api/route-check", dict(body, cases=cases)))
+                self.assertEqual(batch["passed"], 1)
+                saved = f.api("save", body)
+                legacy = reference.request("/api/save", body)
+                left, right = f.workspace/saved["folder"], reference.workspace/legacy["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(), (right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"), reference.request("/api/state", {}))
+                self.assertEqual(f.api("state")["settings"]["resolution"].get("cache_bypass_rules", []), rows)
+                self.assertNotIn("cache_bypass_rule_match", f.api("explain-active", q)["lookup"])
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_ddns_limits_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

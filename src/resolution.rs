@@ -26,10 +26,19 @@ pub struct Resolution {
     ddns_limits: Vec<String>,
     pub cache_bypass_domains: Vec<String>,
     cache_bypass_types: Vec<String>,
+    #[serde(deserialize_with = "read_bypass_rules")]
+    cache_bypass_rules: Vec<String>,
     deny_ips: Vec<String>,
     pub gray_domains: Vec<String>,
     local_ips: Vec<String>,
     remote_ips: Vec<String>,
+}
+
+// A malformed scalar in place of the list would otherwise be quoted
+// verbatim by serde in the CLI error, including the submitted hostname.
+fn read_bypass_rules<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    Vec::<String>::deserialize(input)
+        .map_err(|_| serde::de::Error::custom("cache_bypass_rules requires a list of strings"))
 }
 
 fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
@@ -38,8 +47,16 @@ fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
     }
 }
 
+// Reserved for our per-query, in-core cache decision. No socket or packet marks.
+const BYPASS_MARK: &str = "mark 1";
+
 // Each matcher is an independent reason to skip the cache.
-pub(crate) fn bypass_matchers(ddns: bool, listed: bool, types: &[u16]) -> Vec<String> {
+pub(crate) fn bypass_matchers(
+    ddns: bool,
+    listed: bool,
+    types: &[u16],
+    scoped: bool,
+) -> Vec<String> {
     let names = match (ddns, listed) {
         (true, true) => Some("qname $dynamic_names $uncached_names"),
         (true, false) => Some("qname $dynamic_names"),
@@ -55,19 +72,55 @@ pub(crate) fn bypass_matchers(ddns: bool, listed: bool, types: &[u16]) -> Vec<St
             .join(" ");
         tests.push(format!("qtype {codes}"));
     }
+    if scoped {
+        tests.push(BYPASS_MARK.to_owned());
+    }
     tests
 }
 
-// The cache guard needs one union. The response path needs one ceiling
-// per distinct TTL. Overlapping suffixes only shorten, never extend, TTLs.
 #[derive(Default)]
-pub(crate) struct DdnsPlan {
+pub(crate) struct SuffixPlan {
     pub sets: Vec<Value>,
     pub steps: Vec<Value>,
 }
 
 impl Resolution {
-    pub(crate) fn ddns_plan(&self) -> Result<DdnsPlan, String> {
+    pub(crate) fn scoped_bypass(&self) -> Result<SuffixPlan, String> {
+        if self.cache_bypass_rules.len() > 256 {
+            return Err("cache_bypass_rules allows at most 256 rows".into());
+        }
+        let mut by_type = BTreeMap::<u16, BTreeSet<String>>::new();
+        for (i, row) in self.cache_bypass_rules.iter().enumerate() {
+            let invalid = || {
+                format!("resolution.cache_bypass_rules[{i}]: expected unique query type and suffix")
+            };
+            let (kind, suffix) = row.split_once(' ').ok_or_else(invalid)?;
+            let code = crate::policy::record_type(kind).ok_or_else(invalid)?;
+            let suffix = suffix.to_ascii_lowercase();
+            if !crate::records::valid_rr_owner(&suffix)
+                || !by_type
+                    .entry(code)
+                    .or_default()
+                    .insert(format!("domain:{suffix}"))
+            {
+                return Err(invalid());
+            }
+        }
+        // Mark only the conjunction. Negating the two tests separately
+        // would bypass every query matching either the name or the type.
+        let mut plan = SuffixPlan::default();
+        for (code, names) in by_type {
+            let tag = format!("uncached_type_{code}");
+            plan.sets
+                .push(json!({"tag":tag,"type":"domain_set","args":{"exps":names}}));
+            plan.steps.push(json!({"matches":[format!("qtype {code}"),format!("qname ${tag}")],"exec":BYPASS_MARK}));
+        }
+        Ok(plan)
+    }
+
+    // The cache guard needs one union. The response path needs one ceiling
+    // per distinct TTL. Overlapping suffixes only shorten, never extend, TTLs.
+    pub(crate) fn ddns_plan(&self) -> Result<SuffixPlan, String> {
         if self.ddns_domains.is_empty() != self.ddns_ttl.is_none()
             || self.ddns_ttl.is_some_and(|n| !(1..=3600).contains(&n))
             || self
@@ -115,7 +168,7 @@ impl Resolution {
         {
             return Err("ddns_limits duplicates a ddns_domains suffix".into());
         }
-        let mut plan = DdnsPlan::default();
+        let mut plan = SuffixPlan::default();
         if by_ttl.is_empty() {
             return Ok(plan);
         }
@@ -264,6 +317,11 @@ impl Resolution {
             plugins.push(json!({"tag":"uncached_names","type":"domain_set",
                 "args":{"exps":suffixes(&self.cache_bypass_domains)}}));
         }
+        let scoped = self.scoped_bypass()?;
+        if any_cache && !scoped.steps.is_empty() {
+            plugins.extend(scoped.sets);
+            plugins.push(json!({"tag":"scoped_bypass","type":"sequence","args":scoped.steps}));
+        }
         plugins.extend(ddns.sets);
         ip_set(
             plugins,
@@ -338,13 +396,18 @@ impl Resolution {
     ) {
         let cache_entries = cache.entries;
         let mut steps = Vec::new();
+        let scoped = cache_entries > 0 && !self.cache_bypass_rules.is_empty();
         let bypass = bypass_matchers(
             !ddns_steps.is_empty(),
             !self.cache_bypass_domains.is_empty(),
             &self.bypass_types().expect("validated in prepare"),
+            scoped,
         );
         let guards: Vec<_> = bypass.iter().map(|expr| format!("!{expr}")).collect();
         if cache_entries > 0 {
+            if scoped {
+                steps.push(json!({"exec":"$scoped_bypass"}));
+            }
             let cache = format!("{name}_cache");
             plugins.push(json!({"tag":cache,"type":"cache",
                 "args":{"size":cache_entries,"lazy_cache_ttl":0}}));

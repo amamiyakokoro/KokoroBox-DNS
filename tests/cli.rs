@@ -84,14 +84,16 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
     let paths = run(b"secret.cn A local - via=direct\nsecret.test A remote via=socks5\nlocalhost A loopback via=none");
     assert!(paths.status.success());
     assert!(run(
-        b"secret.test A remote standby=none threshold=none cache=off entries=0 cache_ttl=off ddns=off ttl=off\nlocalhost A loopback cache=none entries=none cache_ttl=none ddns=none ttl=none"
+        b"secret.test A remote standby=none threshold=none cache=off cache_rule=off entries=0 cache_ttl=off ddns=off ttl=off\nlocalhost A loopback cache=none cache_rule=none entries=none cache_ttl=none ddns=none ttl=none"
     )
     .status
     .success());
     let missed =
-        run(b"secret.cn A local cache=bypass entries=64 cache_ttl=1s ddns=3600s ttl=86400s");
+        run(b"secret.cn A local cache=bypass cache_rule=matched entries=64 cache_ttl=1s ddns=3600s ttl=86400s");
     assert_eq!(missed.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&missed.stdout).unwrap();
+    assert_eq!(report["failures"][0]["expected_cache_rule"], "matched");
+    assert_eq!(report["failures"][0]["cache_rule"], "off");
     assert_eq!(report["failures"][0]["expected_entries"], "64");
     assert_eq!(report["failures"][0]["entries"], "0");
     assert_eq!(report["failures"][0]["expected_cache_ttl"], "1s");
@@ -138,6 +140,8 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
         "secret.cn A local 0",
         "secret.cn A ANY",
         "secret.cn A local - extra",
+        "secret.cn A local cache_rule=unknown",
+        "secret.cn A local cache_rule=off cache_rule=off",
         "secret.cn A local cache_ttl=0s",
         "secret.cn A local cache_ttl=2",
         "secret.cn A local cache_ttl=01s",
@@ -377,6 +381,7 @@ fn localized_help_keeps_the_same_syntax() {
             "cache=eligible",
             "entries=0..1000000|none",
             "ddns=1s..3600s",
+            "cache_rule=matched|unmatched|off|none",
             "ddns_limits",
             "ddns_domains",
             "standby=always|ondemand|none",

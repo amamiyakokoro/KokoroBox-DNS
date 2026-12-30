@@ -573,6 +573,7 @@
       <p>每行填名稱、類型、預期路徑，可再填規則項次。用 - 表示不得命中優先規則。</p>
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
+      <p id="route_cache_rule">cache_rule=matched 或 unmatched 核對網域與類型規則。off 表示未設定或快取停用，none 表示不轉送。</p>
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
       <p id="route_srv_options">用 srv=targets、unavailable 或 none 核對本地 SRV 有目標、明確不可用或沒有 SRV 回答。不測試連線。</p>
       <p id="route_ptr_options">用 ptr_source=manual、hosts、local_rr 或 none 核對反查來源。ptr_ttl=0s 至 86400s 核對反查 TTL，無靜態反查時填 none。</p>
@@ -580,7 +581,7 @@
       <p id="route_group_ips">用 group_ips=allow、deny、both、off 或 none 核對群組的允許清單、拒絕清單、兩者、兩者皆停用或未選用群組。不含全域拒絕清單。</p>
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_cache_rule route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
@@ -710,6 +711,9 @@
           <label for="cache_bypass_domains">略過 MosDNS 快取的網域</label>
           <p id="bypass_hint">每行一個後綴，含子網域。只略過後端快取，不改寫 TTL。AGH 仍可快取。</p>
           <textarea autocomplete="off" id="cache_bypass_domains" aria-describedby="bypass_hint" rows="3" spellcheck="false" placeholder="fresh.example"></textarea>
+          <label for="cache_bypass_rules">按網域和類型略過快取</label>
+          <p id="bypass_rule_hint">每行填大寫類型和後綴，最多 256 行。兩者都符合才略過，含子網域。無需勾選下方全域類型。AGH 仍可快取。</p>
+          <textarea autocomplete="off" id="cache_bypass_rules" aria-describedby="bypass_rule_hint" rows="3" spellcheck="false" placeholder="TXT _acme-challenge.example.org&#10;AAAA edge.example.org"></textarea>
           <fieldset class="group-retries" id="cache_bypass_types" aria-describedby="bypass_type_hint">
             <legend>略過 MosDNS 快取的查詢類型</legend>
             <p id="bypass_type_hint">所選類型適用於所有網域。類型、網域或 DDNS 任一命中即略過。AGH 仍可快取。</p>

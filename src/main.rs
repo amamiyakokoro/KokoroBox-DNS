@@ -95,6 +95,7 @@ Use local_rr=0s..86400s|nodata|none to check local A/AAAA/TXT/MX/SRV record TTLs
 Use local_count=0..4|none to count local_rr records for the requested type.
 Use ptr_source=manual|hosts|local_rr|none and ptr_ttl=0s..86400s|none for static PTRs.
 Use srv=targets|unavailable|none to check local SRV data.
+Use cache_rule=matched|unmatched|off|none to check domain and type cache bypass rules.
 ddns= checks the lowest matching cap across ddns_limits and ddns_domains.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
 Use entries=0..1000000|none for the configured cache size, not current occupancy.
@@ -140,6 +141,7 @@ transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + �
 用 local_count=0..4|none 核對 local_rr 中所查類型的筆數。
 用 ptr_source=manual|hosts|local_rr|none 及 ptr_ttl=0s..86400s|none 核對靜態反查。
 用 srv=targets|unavailable|none 核對本地 SRV 資料。
+用 cache_rule=matched|unmatched|off|none 核對網域與類型快取規則。
 ddns= 核對 ddns_limits 和 ddns_domains 命中的最短上限。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
 用 entries=0..1000000|none 核對設定的快取筆數，無法推算當前用量。
@@ -184,6 +186,7 @@ transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + �
 用 local_count=0..4|none 核对 local_rr 中所查类型的条数。
 用 ptr_source=manual|hosts|local_rr|none 及 ptr_ttl=0s..86400s|none 核对静态反查。
 用 srv=targets|unavailable|none 核对本地 SRV 数据。
+用 cache_rule=matched|unmatched|off|none 核对域名与类型缓存规则。
 ddns= 核对 ddns_limits 和 ddns_domains 命中的最短上限。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
 用 entries=0..1000000|none 核对设置的缓存条数，无法推算当前用量。

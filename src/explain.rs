@@ -13,7 +13,8 @@ struct Plugins<'a> {
     policy: &'a Policy,
     ordered: &'a [String],
     check_cname: bool,
-    ddns: crate::resolution::DdnsPlan,
+    ddns: crate::resolution::SuffixPlan,
+    scoped: crate::resolution::SuffixPlan,
     ptrs: std::cell::OnceCell<Option<crate::records::PtrIndex>>,
     tags: BTreeMap<&'a str, &'a Value>,
     regex: BTreeMap<&'a str, regex::bytes::Regex>,
@@ -53,7 +54,12 @@ impl<'a> Plugins<'a> {
                 return Err("inconsistent DDNS suffixes");
             }
         }
+        let scoped = policy
+            .resolution
+            .scoped_bypass()
+            .map_err(|_| "invalid cache bypass rules")?;
         Ok(Self {
+            scoped,
             ddns,
             policy,
             tags,
@@ -175,6 +181,7 @@ struct CachePlan {
     ddns_enabled: bool,
     listed: bool,
     type_match: Option<bool>,
+    rule_match: Option<bool>,
     ttl: Option<u32>,
 }
 
@@ -189,7 +196,8 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     let listed = has_list && matches_name(p, name, "$uncached_names")?;
     let types = p.policy.cache_bypass_types()?;
     let type_match = (entries > 0 && !types.is_empty()).then(|| types.contains(&kind));
-    let guards: Vec<_> = crate::resolution::bypass_matchers(ddns_enabled, has_list, &types)
+    let scoped = entries > 0 && !p.scoped.steps.is_empty();
+    let guards: Vec<_> = crate::resolution::bypass_matchers(ddns_enabled, has_list, &types, scoped)
         .iter()
         .map(|expr| format!("!{expr}"))
         .collect();
@@ -248,6 +256,25 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         None if !ddns_enabled && settings.response.is_none() => outer,
         _ => return None,
     };
+    let (rule_match, chain) = if scoped {
+        let (call, rest) = chain.split_first()?;
+        if call != &json!({"exec":"$scoped_bypass"})
+            || p.tags.get("scoped_bypass")?.as_array()? != &p.scoped.steps
+        {
+            return None;
+        }
+        for set in &p.scoped.sets {
+            if p.tags.get(set["tag"].as_str()?).copied() != Some(&set["args"]) {
+                return None;
+            }
+        }
+        let tag = format!("uncached_type_{kind}");
+        let hit = p.scoped.sets.iter().any(|set| set["tag"] == tag)
+            && matches_name(p, name, &format!("${tag}"))?;
+        (Some(hit), rest)
+    } else {
+        (None, chain)
+    };
     let first_step = chain.first()?;
     // Only count TTL rules inside the cache continuation. Both possible
     // gray answers must be covered, including the early local accept.
@@ -303,6 +330,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         ddns_enabled,
         listed,
         type_match,
+        rule_match,
         ttl,
     })
 }
@@ -388,11 +416,12 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         ddns_enabled,
         listed,
         type_match,
+        rule_match,
         ttl,
     } = cache_plan(p, route, name, kind)?;
     let entries = settings.entries;
     let cache_enabled = entries > 0;
-    let bypass = ttl.is_some() || listed || type_match == Some(true);
+    let bypass = ttl.is_some() || listed || type_match == Some(true) || rule_match == Some(true);
     let cache = !bypass && cache_enabled;
     let first = if cache { "cache_miss" } else { "lookup" };
     let group_plan = route
@@ -496,6 +525,9 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     });
     if (1..64).contains(&entries) {
         info["cache_size_warning"] = json!("below_shard_count");
+    }
+    if let Some(hit) = rule_match {
+        info["cache_bypass_rule_match"] = json!(hit);
     }
     if let Some(hit) = type_match {
         info["cache_bypass_type_match"] = json!(hit);
@@ -1275,6 +1307,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn scoped_bypass_rejects_missing_or_altered_markers_sets_and_guards() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["resolution"] = json!({"cache_entries":128,"cache_ttl_max":20,
+            "cache_bypass_rules":["TXT x.test","TXT y.test","A z.test"]});
+        let model: Policy = serde_json::from_value(input).unwrap();
+        let cfg = model.compile().unwrap();
+        for (tag, i) in [
+            ("uncached_type_16", 0),
+            ("scoped_bypass", 1),
+            ("remote_lookup", 0),
+            ("remote_lookup", 1),
+            ("remote_lookup", 4),
+        ] {
+            let mut p = Plugins::load(&cfg, &model).unwrap();
+            let mut broken = (*p.tags[tag]).clone();
+            if tag == "uncached_type_16" {
+                broken["exps"] = json!(["domain:y.test"]);
+            } else {
+                assert!(broken.get(i).is_some());
+                broken[i]["matches"] = json!([]);
+            }
+            p.tags.insert(tag, &broken);
+            assert!(dispatch(&p, "x.test", 16).is_none(), "{tag} {i}");
+        }
+        let mut p = Plugins::load(&cfg, &model).unwrap();
+        p.tags.remove("scoped_bypass");
+        assert!(dispatch(&p, "x.test", 16).is_none());
     }
 
     #[test]

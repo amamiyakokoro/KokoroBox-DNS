@@ -57,7 +57,11 @@ fn cache_settings(lookup: &Value) -> Option<(&'static str, String, String, Strin
         _ => return None,
     };
     let mut bypass = !ttl.is_null();
-    for key in ["cache_bypass_match", "cache_bypass_type_match"] {
+    for key in [
+        "cache_bypass_match",
+        "cache_bypass_type_match",
+        "cache_bypass_rule_match",
+    ] {
         if let Some(value) = lookup.get(key) {
             if !enabled {
                 return None;
@@ -291,12 +295,18 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut threshold = None;
         let mut transport = None;
         let mut cache = None;
+        let mut cache_rule = None;
         let mut entries = None;
         let mut ddns = None;
         let mut ttl = None;
         let mut cache_ttl = None;
         for field in fields {
             match field.split_once('=') {
+                Some(("cache_rule", v @ ("matched" | "unmatched" | "off" | "none")))
+                    if cache_rule.is_none() =>
+                {
+                    cache_rule = Some(v)
+                }
                 Some(("srv", v @ ("targets" | "unavailable" | "none"))) if srv.is_none() => {
                     srv = Some(v)
                 }
@@ -419,6 +429,14 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         } else {
             cache_settings(&result["lookup"]).ok_or("unsupported compiled policy")?
         };
+        let scoped = match (cache_mode, result["lookup"].get("cache_bypass_rule_match")) {
+            ("none", None) => "none",
+            ("off", None) => "off",
+            (_, None) if plugins.scoped.steps.is_empty() => "off",
+            ("bypass", Some(Value::Bool(true))) => "matched",
+            ("eligible" | "bypass", Some(Value::Bool(false))) => "unmatched",
+            _ => return Err("unsupported compiled policy".into()),
+        };
         let size = if path.via == "none" {
             "none".to_owned()
         } else {
@@ -476,6 +494,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || threshold.is_some_and(|v| v != path.threshold)
             || entries.is_some_and(|v| v != size)
             || cache.is_some_and(|v| v != cache_mode)
+            || cache_rule.is_some_and(|v| v != scoped)
             || ddns.is_some_and(|v| v != ddns_cap)
             || cache_ttl.is_some_and(|v| v != storage)
             || ttl.is_some_and(|v| v != effective_cap)
@@ -485,6 +504,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = via {
                 failure["via"] = json!(path.via);
                 failure["expected_via"] = json!(v);
+            }
+            if let Some(v) = cache_rule {
+                failure["cache_rule"] = json!(scoped);
+                failure["expected_cache_rule"] = json!(v);
             }
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);
@@ -811,6 +834,53 @@ mod tests {
     }
 
     #[test]
+    fn scoped_bypass_uses_both_conditions_and_the_selected_cache() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["records"] =
+            json!({"redirects":["alias.test x.Edge.test"],"hosts":["fixed.edge.test 192.0.2.4"]});
+        p["resolution"] = json!({"cache_entries":128,"cache_ttl_max":7,"cache_bypass_rules":[
+            "TXT Edge.Test","AAAA x.edge.test","TXT _acme-challenge.verify.test","SRV _sip._tcp.zone.test"],
+            "ddns_domains":["dyn.test"],"ddns_ttl":5,"cache_bypass_types":["MX"],
+            "gray_domains":["gray.edge.test"],"local_ips":["192.0.2.0/24"]});
+        p["upstream_groups"] = json!([
+            {"name":"off","path":"direct","cache_entries":0,"upstreams":[p["local"]]},
+            {"name":"edge","path":"remote","upstreams":[p["remote"]]}]);
+        p["ordered_rules"] = json!([
+            "group:off full:off.edge.test",
+            "group:edge full:group.edge.test",
+            "fallback full:backup.edge.test",
+            "local full:x.edge.test"
+        ]);
+        let policy = serde_json::from_value(p).unwrap();
+        let cases = "alias.test TXT local cache=bypass cache_rule=matched cache_ttl=off
+            edge.test TXT remote cache=bypass cache_rule=matched
+            edge.test AAAA remote cache=eligible cache_rule=unmatched cache_ttl=7s
+            x.edge.test AAAA local cache=bypass cache_rule=matched
+            notedge.test TXT remote cache=eligible cache_rule=unmatched
+            x.dyn.test TXT remote cache=bypass cache_rule=unmatched ddns=5s
+            edge.test MX remote cache=bypass cache_rule=unmatched
+            fixed.edge.test TXT static cache=none cache_rule=none
+            off.edge.test TXT group:off cache=off cache_rule=off
+            group.edge.test TXT group:edge cache=bypass cache_rule=matched
+            gray.edge.test TXT gray cache=bypass cache_rule=matched
+            backup.edge.test TXT fallback cache=bypass cache_rule=matched
+            _ACME-challenge.verify.test. TXT remote cache=bypass cache_rule=matched
+            _sip._tcp.zone.test SRV remote cache=bypass cache_rule=matched";
+        let report = check(&policy, cases).unwrap();
+        assert_eq!(report["passed"], 14, "{report}");
+        let failed = check(&policy, "off.edge.test TXT group:off cache_rule=matched").unwrap();
+        assert_eq!(failed["failures"][0]["cache_rule"], "off");
+        assert!(!failed.to_string().contains("off.edge.test"));
+        for bad in [
+            "cache_rule=unknown",
+            "cache_rule=",
+            "cache_rule=off cache_rule=off",
+        ] {
+            assert!(check(&policy, &format!("edge.test A remote {bad}")).is_err());
+        }
+    }
+
+    #[test]
     fn type_bypass_preserves_priority_and_other_types() {
         let mut p: Value = serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
         p["resolution"]["cache_bypass_types"] = json!(["TXT", "AAAA"]);
@@ -838,8 +908,11 @@ mod tests {
             "ddns_enabled":false,"ddns_ttl":null,"cache_ttl_max":null});
         assert!(cache_settings(&info).is_none());
         for bad in [json!(null), json!(false), json!(1), json!("true")] {
-            info["cache_bypass_type_match"] = bad;
-            assert!(cache_settings(&info).is_none());
+            for key in ["cache_bypass_type_match", "cache_bypass_rule_match"] {
+                info[key] = bad.clone();
+                assert!(cache_settings(&info).is_none());
+                info.as_object_mut().unwrap().remove(key);
+            }
         }
     }
 

@@ -296,6 +296,11 @@ impl Language {
             "choose global or scoped AAAA suppression" => ("請關閉全域 AAAA 開關或清空指定網域","请关闭全局 AAAA 开关或清空指定域名"),
             "AAAA exception outside suppression scope" => ("AAAA 例外須位於停用範圍內","AAAA 例外须位于停用范围内"),
             "AAAA exception masks a suppression suffix" => ("AAAA 例外不可涵蓋整個指定後綴","AAAA 例外不可覆盖整个指定后缀"),
+            "expected unique query type and suffix" => (
+                "請填入大寫查詢類型、空格和有效網域後綴，組合不可重複",
+                "请填入大写查询类型、空格和有效域名后缀，组合不可重复",
+            ),
+            "cache_bypass_rules allows at most 256 rows" => ("網域與類型快取規則最多 256 筆","域名与类型缓存规则最多 256 条"),
             "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SRV, SVCB or HTTPS names" => (
                 "略過快取的類型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS，不可重複",
                 "跳过缓存的类型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS，不可重复",

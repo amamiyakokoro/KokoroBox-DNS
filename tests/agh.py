@@ -418,6 +418,65 @@ def typed_filter_checks(root, core, agh, openssl):
     print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, CNAME target, frontend priority and block metrics", flush=True)
 
 
+def scoped_bypass_checks(root, core, agh, openssl):
+    """A new upstream value distinguishes bypass from ordinary cache hits."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    opts = dict(cache_entries=512, cache_log=True, cache_ttl_max=15, response_ttl_max=20,
+                cache_bypass_rules=["TXT Verify.Test", "TXT _acme-challenge.example.org",
+                                    "AAAA gray.test", "A overlap.test"],
+                cache_bypass_domains=["overlap.test"], cache_bypass_types=["A"],
+                ddns_limits=["overlap.test 3"], gray_domains=["gray.test"],
+                local_ips=["192.0.2.0/24", "2001:db8::/32"])
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        node = dict(transport="doh", server_name="resolver.test", dial_ip=HOST, port=remote.addr[1])
+        group = dict(name="edge", path="require_socks5", upstreams=[node])
+        with start(root, core, trusted, local, remote, relay, True, "resolver.test", opts,
+                   groups=[group], ordered=["group:edge domain:verify.test"]) as backend:
+            for name, upstream in [("x.verify.test", remote), ("_acme-challenge.example.org", local)]:
+                key = name, 16
+                upstream.records[key] = (3, 30, [])
+                assert not answers(backend, False, *key, rcode=3)
+                upstream.records[key] = (0, 30, ["new"])
+                assert answers(backend, True, *key) == [(16, 20, b"\x03new")]
+                assert upstream.questions.count(key) == 2
+            for key, server, old, new, data in [
+                    (("x.verify.test", 28), remote, "2001:db8::1", "2001:db8::2", ip_address("2001:db8::1").packed),
+                    (("notverify.test", 16), local, "old", "new", b"\x03old")]:
+                server.records[key] = (0, 30, [old])
+                assert answers(backend, False, *key) == [(key[1], 15, data)]
+                server.records[key] = (0, 30, [new])
+                row, = answers(backend, True, *key)
+                assert row[0] == key[1] and 0 < row[1] <= 15 and row[2] == data
+                assert server.questions.count(key) == 1
+            for name, kind, values, ttl in [
+                    ("gray.test", 28, ["2001:db8::5", "2001:db8::6"], 20),
+                    ("overlap.test", 1, ["192.0.2.1", "192.0.2.2"], 3)]:
+                for tcp, value in zip((False, True), values):
+                    local.records[name, kind] = (0, 30, [value])
+                    assert answers(backend, tcp, name, kind) == [(kind, ttl, ip_address(value).packed)]
+                assert local.questions.count((name, kind)) == 2
+            with frontend(root, agh, backend, cache=True) as front:
+                key = "front.verify.test", 16
+                remote.records[key] = (0, 30, ["old"])
+                assert answers(front, False, *key) == [(16, 20, b"\x03old")]
+                remote.records[key] = (0, 30, ["new"])
+                assert answers(backend, True, *key) == [(16, 20, b"\x03new")]
+                before = udp_sent()
+                row, = answers(front, True, *key)
+                assert row[0] == 16 and 0 < row[1] <= 20 and row[2] == b"\x03old"
+                assert udp_sent() == before and remote.questions.count(key) == 2
+            session = root / "policy.web" / "session.json"
+            counts = json.loads(subprocess.check_output([CLI, "metrics", session]))["cache"]
+            assert counts == dict(hit=2, miss=2, bypass=10, unknown=1), counts
+            assert len(local.questions) == 7 and len(remote.questions) == 5
+        check_connections(local, remote, relay, True)
+        print("PASS scoped cache bypass: TXT, AAAA, gray, SOCKS5 group, NXDOMAIN, overlap and independent AGH hit", flush=True)
+
+
 def bypass_checks(root, core, agh, openssl):
     lctx, lca = make_identity(root, openssl, "local.test")
     rctx, rca = make_identity(root, openssl)
@@ -698,6 +757,8 @@ if __name__ == "__main__":
         rollback(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        scoped_bypass_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         bypass_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

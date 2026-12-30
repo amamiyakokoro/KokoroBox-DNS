@@ -135,7 +135,7 @@ function updateCount() {
 const recordFlags = ["ptr_from_hosts", "ptr_from_local_rr", "disable_hosts"];
 const lists = {
   records: ["hosts", "wildcard_hosts", "local_rr", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
-  resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "ddns_limits", "cache_bypass_domains", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
+  resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "ddns_limits", "cache_bypass_domains", "cache_bypass_rules", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const bypassTypes = Array.from(el("cache_bypass_types").elements);
 const numbers = ["cache_entries", "cache_ttl_max", "response_ttl_max", "ddns_ttl", "fallback_threshold_ms"];
@@ -2109,6 +2109,7 @@ function describeRoute(result) {
     const hasMax = max !== undefined || lookup.effective_ttl_max !== undefined;
     const listed = lookup.cache_bypass_match;
     const typed = lookup.cache_bypass_type_match;
+    const scoped = lookup.cache_bypass_rule_match;
     const storage = lookup.cache_ttl_max;
     const size = lookup.cache_entries;
     const custom = lookup.cache_source === "group";
@@ -2119,13 +2120,13 @@ function describeRoute(result) {
           (lookup.cache_eligible && (storage === null || storage > groupStorage)))) ||
         (groupResponse !== undefined && (!validGroupCap(groupResponse) || !hasMax || max > groupResponse)) ||
         (custom ? result.route !== "group" || size % 64 !== 0 : lookup.cache_source !== "resolution") ||
-        [listed,typed].some(hit => hit !== undefined && (!lookup.cache_enabled || typeof hit !== "boolean")) ||
+        [listed,typed,scoped].some(hit => hit !== undefined && (!lookup.cache_enabled || typeof hit !== "boolean")) ||
         (storage !== null && (!lookup.cache_eligible || !Number.isInteger(storage) || storage < 1 || storage > 86400)) ||
         (hasMax && (!Number.isInteger(max) || max < 1 || max > 86400 ||
         lookup.effective_ttl_max !== (capped ? Math.min(cap, max) : max))) ||
         typeof lookup.cache_enabled !== "boolean" || typeof lookup.ddns_enabled !== "boolean" ||
         (cap !== null && (!capped || !lookup.ddns_enabled)) ||
-        lookup.cache_eligible !== (lookup.cache_enabled && !capped && !listed && !typed)) {
+        lookup.cache_eligible !== (lookup.cache_enabled && !capped && !listed && !typed && !scoped)) {
       lines.push(t("無法判定快取或 DDNS 設定"));
     } else {
       if (!lookup.cache_enabled) lines.push(t("未啟用路徑快取"));
@@ -2135,6 +2136,7 @@ function describeRoute(result) {
         if (listed) lines.push(t("清單命中，略過 MosDNS 快取"));
         if (capped) lines.push(t("動態 DNS 略過快取"));
       }
+      if (scoped !== undefined) lines.push(t(scoped ? "網域與類型同時命中，略過 MosDNS 快取" : "網域與類型快取規則未命中"));
       lines.push(t(custom ? "群組快取筆數" : "全域快取筆數") + " · " + size);
       if (size > 0 && size < 64) lines.push(t("此設定無法限制快取筆數，請改用 64 或更大值。"));
       lines.push(capped ? t("動態 DNS TTL") + " ≤ " + cap + " s" :
@@ -2301,6 +2303,7 @@ async function explain(active, batch = false) {
           (r.expected_via && r.expected_via !== r.via ? " · " + t("預期 {0}，設定為 {1}",r.expected_via,r.via) : "") +
           (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : "") +
           (r.expected_entries !== undefined && r.expected_entries !== r.entries ? " · " + t("快取筆數預期 {0}，設定為 {1}",r.expected_entries,r.entries) : "") +
+          (r.expected_cache_rule && r.expected_cache_rule !== r.cache_rule ? " · " + t("網域與類型快取規則預期 {0}，設定為 {1}",r.expected_cache_rule,r.cache_rule) : "") +
           (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
           (r.expected_cache_ttl && r.expected_cache_ttl !== r.cache_ttl ? " · " + t("快取 TTL 上限預期 {0}，設定為 {1}",r.expected_cache_ttl,r.cache_ttl) : "") +
           (r.expected_ttl && r.expected_ttl !== r.ttl ? " · " + t("回覆 TTL 上限預期 {0}，設定為 {1}",r.expected_ttl,r.ttl) : "") +
@@ -2358,7 +2361,7 @@ const labels = {
   ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", ptr_from_local_rr:"從本地 A／AAAA 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
-  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_limits:"分網域 DDNS 上限", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
+  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_limits:"分網域 DDNS 上限", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_rules:"按網域和類型略過快取", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };
 let reviewed;
 function resetReview() {

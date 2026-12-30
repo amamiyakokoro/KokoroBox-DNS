@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [按網域和類型略過快取](docs/guide.zh-Hant.md#按網域和類型略過快取)（0.4.0 之後的開發版）只對指定後綴的特定查詢類型略過 MosDNS 快取。 | CLI、雙 Web 支援 `cache_rule=`，另以 `cache=` 驗收合併結果。[雙核心回環](tests/agh.py) 核對 TXT 負回答更新、同名 AAAA、灰名單、SOCKS5 群組、重疊計數及 AGH 獨立命中。未驗證正式流量。 |
 | P1 | [分網域 DDNS 上限](docs/guide.zh-Hant.md#分網域-ddns-上限)（0.4.0 之後的開發版）後綴可分別指定秒數，重疊取最短上限，略過 MosDNS 快取。 | CLI、雙 Web 以 `ddns=`、`ttl=` 核對。[快取核心回環](tests/trusted.py) 覆蓋雙棧、灰名單、SOCKS5 群組與負回答更新。[AGH](tests/agh.py) 仍可獨立快取，正式環境未驗證。 |
 | P1 | [從本地位址產生 PTR](docs/guide.zh-Hant.md#從本地位址產生-ptr)（0.4.0 之後的開發版）可沿用 A／AAAA 的 TTL，明列反查優先，共用位址需明確指定名稱。 | CLI 和雙 Web 可驗收反查來源與秒數。[MosDNS](tests/trusted.py) 驗證 IPv4／IPv6、零 TTL 與拒絕路徑。[AGH](tests/agh.py) 對照關閉及指定私有反查後端，前端可能攔截重複交易。尚未驗證現場設定。 |
 | P1 | [本地位址與 TTL](docs/guide.zh-Hant.md#本地位址與-ttl)（0.4.0 之後的開發版）支援精確 A／AAAA 多位址、分別設定 TTL 和按類型驗收筆數。 | CLI、雙 Web 支援 `local_rr=` 和 `local_count=`。[MosDNS 回環](tests/trusted.py) 核對零 TTL、別名、反查與缺少類型不轉發。[雙核心](tests/agh.py) 核對 AGH 過濾與重寫優先序。 |

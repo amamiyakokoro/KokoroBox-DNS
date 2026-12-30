@@ -180,6 +180,7 @@ fn normalized(policy: &Value, network: bool) -> Value {
         "ddns_limits",
         "cache_bypass_domains",
         "cache_bypass_types",
+        "cache_bypass_rules",
         "suppress_aaaa_domains",
         "aaaa_exceptions",
     ] {
@@ -271,6 +272,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "cache_entries",
                     "cache_bypass_domains",
                     "cache_bypass_types",
+                    "cache_bypass_rules",
                     "cache_log",
                     "upstream_log",
                     "response_ttl_max",
@@ -303,6 +305,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                         | "ddns_limits"
                         | "cache_bypass_domains"
                         | "cache_bypass_types"
+                        | "cache_bypass_rules"
                         | "cname_domains"
                         | "suppress_aaaa_domains"
                         | "aaaa_exceptions"

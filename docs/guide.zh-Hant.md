@@ -843,6 +843,8 @@ CASES
 |---|---|
 | `cache=eligible` | 所選路徑有快取，此名稱符合使用資格。是否命中仍未知。 |
 | `cache=bypass` | 路徑已啟用快取，查詢命中 DDNS、略過網域或查詢類型。 |
+| `cache_rule=matched`、`unmatched` | [網域和類型規則](#按網域和類型略過快取)啟用時，核對是否有一條規則同時符合兩項條件。未命中仍可能因 DDNS 或其他清單而略過。 |
+| `cache_rule=off`、`none` | `off` 表示沒有這類規則或所選路徑停用快取，`none` 表示不進入上游查詢。 |
 | `cache=off` | 轉送路徑未啟用快取。依群組覆寫或全域值判斷，DDNS 上限仍可生效。 |
 | `entries=128` | 開發版核對編譯後設定的快取筆數。轉送時接受 0–1000000 的十進位整數，不加前導零。略過快取也可核對。 |
 | `cache_ttl=60s` | 開發版核對 NOERROR 回覆進入 MosDNS 快取前的 TTL 上限。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
@@ -952,6 +954,36 @@ other.example A remote cache=eligible ddns=unmatched ttl=60s
 | 原始 TTL 為 0，立即重查 | 回源更新 | 回源更新 |
 
 所以調低回覆上限不能保證上游變動在同樣秒數內可見。AGH 設定不同或另有客戶端快取時，需要單獨驗證。
+
+### 按網域和類型略過快取
+
+**0.4.0 之後的開發版**。若只想讓憑證驗證使用的 TXT 每次都向上游重查，可在 Web「解析策略 → 快取與 DDNS → 按網域和類型略過快取」輸入 `TXT _acme-challenge.example.org`。無需再勾選全域 TXT，否則所有網域的 TXT 都會略過。也可將以下片段合併至 `examples/policy.json` 的副本。
+
+```json
+{
+  "resolution": {
+    "cache_entries": 256,
+    "cache_ttl_max": 60,
+    "cache_bypass_rules": ["TXT _acme-challenge.example.org", "AAAA edge.example.org"]
+  }
+}
+```
+
+- 每行填大寫查詢類型、一個空格和後綴，最多 256 行。類型可用 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS。後綴至少兩段，包含自身與子網域，可用 `_acme-challenge` 等底線開頭的標籤。不加星號、前導點或尾點。同一類型與後綴組合不可重複，網域不分大小寫。
+- 依轉址後名稱和問題的 QTYPE 比對。同一行兩項都符合才命中，多行之間任一命中即略過。既有網域清單、全域查詢類型或 DDNS 仍能獨立觸發略過。重疊只計一次。靜態回答、過濾、分流與代理順序不變。
+- 已啟用快取的路徑若命中，不讀寫 MosDNS 快取，也不套用寫入上限，包含 NXDOMAIN 和 NODATA。一般回覆上限與 DDNS 上限仍有效。略過不會清空舊資料，也不會清除 AGH、用戶端或上游快取。
+- Web 與 CLI 的 `explain` 在路徑啟用快取且有此清單時顯示 `lookup.cache_bypass_rule_match`。批次試算以 `cache_rule=` 核對本清單，另以 `cache=` 核對所有原因合併後的結果。一旦結果不符，報告包含 `expected_cache_rule` 及 `cache_rule`。試算只檢查設定。省略或空清單沿用原有行為，正式 0.4.0 不認得新欄位。儲存草稿不套用至運行服務。
+
+```text
+_acme-challenge.example.org TXT remote cache_rule=matched cache=bypass cache_ttl=off
+_acme-challenge.example.org A remote cache_rule=unmatched cache=eligible cache_ttl=60s
+other.example.org TXT remote cache_rule=unmatched cache=eligible
+x.edge.example.org AAAA remote cache_rule=matched cache=bypass
+notedge.example.org AAAA remote cache_rule=unmatched cache=eligible
+localhost A loopback cache_rule=none cache=none
+```
+
+[隔離雙核心測試](../tests/agh.py) 中，將合成上游的 TXT 從 NXDOMAIN 改為有效答案後，直查 MosDNS 立即取得新值。同名 AAAA 和另一網域的 TXT 仍命中快取。另一次測試透過 AGH 先取得 TXT，後端更新後 AGH 仍回覆舊值。需要即時更新時，請分開檢查每一層。
 
 ### 按查詢類型略過後端快取
 
@@ -1203,6 +1235,7 @@ notv4.test AAAA remote - via=socks5
 | `local_ips`、`remote_ips` | 適用於灰名單、gray 及 fallback 預設路徑。前者必填，後者可選，重疊時優先向境外重查。接受單一 IP 或網路位址對齊的 IPv4／IPv6 CIDR。IPv4 請直接用點分十進位。 |
 | `cache_ttl_max` | 選填 1 至 86400 秒。[限制後端快取 TTL](#限制後端快取-ttl)，僅適用於可快取的 NOERROR 回覆。 |
 | `cache_entries` | 各分支的預設快取筆數，0 或省略為停用，最多 1,000,000 筆／分支。建議正數用 64 的倍數，詳見[群組覆寫及小容量限制](#群組快取筆數)。預設不寫入磁碟，不使用過期答覆。核心也可能快取負面結果。 |
+| `cache_bypass_rules` | 開發版選填[網域和類型快取規則](#按網域和類型略過快取)，例如 `["TXT verify.example"]`。 |
 | `ddns_limits` | 開發版選填後綴和 TTL 秒數清單，與共用清單重疊取最短值。詳見[分網域 DDNS 上限](#分網域-ddns-上限)。 |
 | `ddns_domains`、`ddns_ttl` | 動態網域後綴與 1–3600 秒上限需一起提供。跳過本服務的路由快取，只縮短較長的上游 TTL。客戶端或前端仍可另行快取。 |
 

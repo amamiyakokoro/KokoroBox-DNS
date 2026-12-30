@@ -1312,7 +1312,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_cache_rule route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1326,6 +1326,37 @@ def check_languages(tab, editor, tmp):
             && Array.from(el('cache_bypass_types').elements).every(b =>
                b.labels.length === 1 && b.getAttribute('role') === 'switch' && !b.checked)""")
         assert "AGH" in tab.text("bypass_type_hint")
+        assert tab.js("""el('cache_bypass_rules').labels.length === 1 &&
+            el('cache_bypass_rules').getAttribute('aria-describedby') === 'bypass_rule_hint'""")
+        assert "AGH" in tab.text("bypass_rule_hint") and "cache_rule=matched" in tab.text("route_cache_rule")
+        label = {"en":"Bypass cache by domain and type","zh-Hant":"按網域和類型略過快取",
+                 "zh-Hans":"按域名和类型跳过缓存"}[lang]
+        assert label in tab.js("el('cache_bypass_rules').labels[0].textContent")
+        tab.fill("cache_bypass_rules", "TXT verify.test")
+        tab.fill("test_qtype", "TXT")
+        tab.fill("test_name", "x.verify.test")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert {"en":"Domain and type matched","zh-Hant":"網域與類型同時命中",
+                "zh-Hans":"域名与类型同时命中"}[lang] in tab.text("test_result"), tab.text("test_result")
+        tab.fill("route_cases","x.verify.test TXT remote cache=bypass cache_rule=matched\n"
+                 "x.verify.test A remote cache=eligible cache_rule=unmatched\n"
+                 "other.test TXT remote cache=eligible cache_rule=unmatched")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary + " 3 / 3" in tab.text("batch_result"), tab.text("batch_result")
+        tab.fill("route_cases", "x.verify.test A remote cache_rule=matched")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "unmatched" in tab.text("batch_result") and "verify.test" not in tab.text("batch_result")
+        tab.fill("cache_bypass_rules", "TXT verify.test\nTXT VERIFY.TEST")
+        tab.js("el('cache_bypass_rules').dispatchEvent(new Event('input',{bubbles:true}))")
+        assert not tab.text("test_result") and not tab.text("batch_result")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "cache_bypass_rules[1]" in tab.text("notice") and "verify.test" not in tab.text("notice").lower()
+        tab.fill("cache_bypass_rules", "")
+        print("PASS scoped cache rule, label, mismatch, invalidation and duplicate rejection", lang, flush=True)
         tab.click("#cache_bypass_types input[value=TXT]")
         tab.fill("test_qtype", "TXT")
         tab.fill("test_name", "check.test")

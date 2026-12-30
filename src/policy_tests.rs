@@ -2425,6 +2425,51 @@ fn cache_is_per_route_and_ddns_bypasses_cache_before_ttl_cap() {
 }
 
 #[test]
+fn scoped_bypass_pairs_are_strict_and_legacy_defaults_are_stable() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":256});
+    let legacy = compile(p.clone()).unwrap();
+    p["resolution"]["cache_bypass_rules"] = json!([]);
+    assert_eq!(compile(p.clone()).unwrap(), legacy);
+    for bad in [
+        json!(null),
+        json!("TXT x.test"),
+        json!([1]),
+        json!(["A"]),
+        json!(["TXT x"]),
+        json!(["txt x.test"]),
+        json!(["PTR x.test"]),
+        json!(["16 x.test"]),
+        json!(["A x.test", "A X.Test"]),
+        json!(["A *.test"]),
+        json!(["TXT a..test"]),
+        json!(["TXT _bad_.test"]),
+        json!(["TXT x.test."]),
+        json!(["TXT x.test extra"]),
+        json!(["TXT  x.test"]),
+        json!(["TXT x.test\nmark 1"]),
+        json!(["TXT localhost.test", "A localhost"]),
+    ] {
+        p["resolution"]["cache_bypass_rules"] = bad;
+        let err = compile(p.clone()).unwrap_err();
+        assert!(!err.to_ascii_lowercase().contains("x.test"));
+    }
+    for n in [256, 257] {
+        let rows: Vec<_> = (0..n).map(|i| format!("TXT d{i}.example")).collect();
+        p["resolution"]["cache_bypass_rules"] = json!(rows);
+        assert_eq!(compile(p.clone()).is_ok(), n == 256);
+    }
+    let kinds = ["A", "AAAA", "TXT", "CNAME", "MX", "SRV", "SVCB", "HTTPS"];
+    let rows: Vec<_> = kinds.iter().map(|t| format!("{t} One.Test")).collect();
+    p["resolution"]["cache_bypass_rules"] = json!(rows);
+    let model: Policy = serde_json::from_value(p).unwrap();
+    for kind in kinds {
+        let result = crate::explain::predict(&model, "one.test", kind).unwrap();
+        assert_eq!(result["lookup"]["cache_bypass_rule_match"], true);
+    }
+}
+
+#[test]
 fn cache_type_bypass_is_optional_validated_and_disjoint_in_logs() {
     let mut p = policy();
     p["resolution"] = json!({"cache_entries":128});
