@@ -575,7 +575,7 @@
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
       <p id="route_srv_options">用 srv=targets、unavailable 或 none 核對本地 SRV 有目標、明確不可用或沒有 SRV 回答。不測試連線。</p>
-      <p id="route_rr_options">用 local_rr=60s 核對本地 TXT／MX／SRV 的 TTL。0s 有效，nodata 表示此名稱缺少所查類型，none 表示未使用本地 TXT／MX／SRV。</p>
+      <p id="route_rr_options">用 local_rr=60s 核對本地紀錄 TTL（可為 0s），local_count=2 核對所查類型的筆數（0–4）。缺少該類型填 nodata 和 0，未走 local_rr（含 Hosts）兩項都填 none。</p>
       <p id="route_group_ips">用 group_ips=allow、deny、both、off 或 none 核對群組的允許清單、拒絕清單、兩者、兩者皆停用或未選用群組。不含全域拒絕清單。</p>
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
@@ -612,10 +612,11 @@
           <textarea autocomplete="off" id="wildcard_hosts" rows="5" spellcheck="false" placeholder="*.lab.home.arpa 192.0.2.7 2001:db8::7"></textarea>
         </div>
       </div>
-      <label for="local_rr">本地 TXT／MX／SRV</label>
+      <label for="local_rr">本地 A／AAAA／TXT／MX／SRV</label>
       <p id="local_rr_hint">每行填名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和郵件主機。精確名稱未設定的類型回空答案。停用 Hosts 後這些紀錄仍有效。</p>
+      <p id="address_rr_hint">位址每行填名稱、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同類型最多四筆，TTL 須一致。不可與精確 Hosts 同名。反查請另填 PTR。</p>
       <p id="srv_hint">SRV 格式為 _服務._tcp.網域 或 _服務._udp.網域、TTL、SRV、優先值、權重、連接埠（1–65535）和主機名。用 0 0 0 . 明確標示服務不可用。</p>
-      <textarea autocomplete="off" id="local_rr" aria-describedby="local_rr_hint srv_hint" rows="5" spellcheck="false" placeholder="office.home.arpa 60 TXT v=spf1 -all&#10;office.home.arpa 300 MX 10 mail.home.arpa&#10;_sip._tcp.office.home.arpa 60 SRV 10 5 5060 sip.home.arpa"></textarea>
+      <textarea autocomplete="off" id="local_rr" aria-describedby="local_rr_hint address_rr_hint srv_hint" rows="6" spellcheck="false" placeholder="office.home.arpa 30 A 192.0.2.7&#10;office.home.arpa 90 AAAA 2001:db8::7&#10;office.home.arpa 60 TXT v=spf1 -all&#10;office.home.arpa 300 MX 10 mail.home.arpa&#10;_sip._tcp.office.home.arpa 60 SRV 10 5 5060 sip.home.arpa"></textarea>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="reverse" aria-labelledby="show_reverse" hidden>
       <div class="fields">

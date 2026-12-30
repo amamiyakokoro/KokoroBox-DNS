@@ -723,6 +723,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 let mut count = 0;
                 let mut ttl = None;
                 let mut srv = None;
+                let mut addresses = std::collections::BTreeSet::new();
                 let owner = format!("{name}.");
                 for rr in p.tags.get("local_rr")?["rules"].as_array()? {
                     let mut fields = rr.as_str()?.splitn(5, ' ');
@@ -735,6 +736,8 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                         return None;
                     }
                     let code = match fields.next()? {
+                        "A" => 1,
+                        "AAAA" => 28,
                         "TXT" => 16,
                         "MX" => 15,
                         "SRV" => 33,
@@ -743,6 +746,12 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                     let value = fields.next()?;
                     if value.is_empty() {
                         return None;
+                    }
+                    if matches!(code, 1 | 28) {
+                        let ip = crate::records::address(value).ok()?;
+                        if ip.is_ipv4() != (code == 1) || !addresses.insert(ip) {
+                            return None;
+                        }
                     }
                     if code == kind {
                         if kind == 33 {
@@ -1344,6 +1353,28 @@ mod tests {
                 .compile()
                 .unwrap_err();
             assert!(err.contains("group cache_ttl_max requires"), "{err}");
+        }
+    }
+
+    #[test]
+    fn local_address_evidence_must_match_family_and_not_repeat() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["records"] = json!({"local_rr":["edge.test 1 A 192.0.2.1"]});
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        let cfg = policy.compile().unwrap();
+        for bad in [
+            "A 2001:db8::1",
+            "AAAA 192.0.2.2",
+            "A 192.0.2.1",
+            "AAAA ::",
+            "A broken",
+        ] {
+            let mut plugins = Plugins::load(&cfg, &policy).unwrap();
+            let rules =
+                json!({"rules":["edge.test. 1 IN A 192.0.2.1",format!("edge.test. 1 IN {bad}")]});
+            plugins.tags.insert("local_rr", &rules);
+            assert!(dispatch(&plugins, "edge.test", 1).is_none(), "{bad}");
         }
     }
 

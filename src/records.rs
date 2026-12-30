@@ -109,7 +109,7 @@ pub(crate) fn service_owner(name: &str) -> bool {
         && valid_rr_owner(name)
 }
 
-const INVALID_RR: &str = "expected name TTL and TXT, MX or SRV data";
+const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX or SRV data";
 const INVALID_SRV: &str =
     "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 .";
 pub(crate) const UNAVAILABLE: &str = "0 0 0 .";
@@ -155,6 +155,14 @@ fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'sta
         .filter(|n| *n <= 86400)
         .ok_or(INVALID_RR)?;
     match kind {
+        "A" | "AAAA" if !owner.contains('_') => {
+            let ip = address(value)?;
+            let family = if ip.is_ipv4() { "A" } else { "AAAA" };
+            if kind != family {
+                return Err("A requires IPv4 and AAAA requires IPv6");
+            }
+            Ok((owner, ttl, family, ip.to_string()))
+        }
         "TXT"
             if (1..=255).contains(&value.len())
                 && value == value.trim()
@@ -181,13 +189,19 @@ fn local_record(line: &str) -> Result<(String, u32, &'static str, String), &'sta
     }
 }
 
-fn local_records(lines: &[String]) -> Result<(BTreeSet<String>, Vec<String>), String> {
+fn local_records(
+    lines: &[String],
+    hosts: &BTreeSet<String>,
+) -> Result<(BTreeSet<String>, Vec<String>), String> {
     let mut names = BTreeSet::new();
     let mut sets = BTreeMap::new();
     let mut records = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let error = |reason: &str| format!("records.local_rr[{i}]: {reason}");
         let (owner, ttl, kind, value) = local_record(line).map_err(error)?;
+        if matches!(kind, "A" | "AAAA") && hosts.contains(&owner) {
+            return Err(error("local address conflicts with exact Hosts name"));
+        }
         let (seconds, values) = sets
             .entry((owner.clone(), kind))
             .or_insert_with(|| (ttl, BTreeSet::new()));
@@ -254,11 +268,6 @@ impl Records {
             entries.push(entry);
             Ok(())
         })?;
-        // Validate dormant rows too. Private overrides must only use active owners.
-        if self.disable_hosts {
-            names.clear();
-            entries.clear();
-        }
         records.extend(derived);
         if !records.is_empty() {
             let rr: Vec<_> = records
@@ -298,8 +307,16 @@ impl Records {
         filter: &[Value],
         hosts: StaticHosts,
     ) -> Result<(), String> {
-        let StaticHosts { names, entries } = hosts;
-        let (rr_names, records) = local_records(&self.local_rr)?;
+        let StaticHosts {
+            mut names,
+            mut entries,
+        } = hosts;
+        // Reject ambiguous ownership even when Hosts is temporarily disabled.
+        let (rr_names, records) = local_records(&self.local_rr, &names)?;
+        if self.disable_hosts {
+            names.clear();
+            entries.clear();
+        }
         let exact = |name: &str| names.contains(name) || rr_names.contains(name);
         let mut zones = BTreeSet::from(PRIVATE.map(String::from));
         zones.extend(self.private_domains.iter().map(|s| s.to_ascii_lowercase()));
@@ -411,7 +428,7 @@ impl Records {
             rules.push(json!({"matches":["qname $static_names"],"exec":"goto static_route"}));
         }
         if !records.is_empty() {
-            // TXT/MX/SRV-only names cannot fall through to wildcard IPs or forwarding.
+            // Exact records cannot fall through to wildcard IPs or forwarding.
             rules.push(json!({"matches":["qname $rr_names"],"exec":"goto local_rr_route"}));
         }
         // An exact owner with no record of the requested type still terminates

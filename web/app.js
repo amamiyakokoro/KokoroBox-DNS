@@ -2057,7 +2057,7 @@ function describeRoute(result) {
     refused:"REFUSED", nxdomain:"NXDOMAIN"};
   const reasons = {suppress_aaaa_domains:"命中 AAAA 停用清單", suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
-    hosts:"Hosts", local_rr:"本地 TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
+    hosts:"Hosts", local_rr:"本地 A／AAAA／TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
   const title = result.route === "group"
     ? (result.lookup?.group ? "group:" + result.lookup.group : t("無法判定上游路徑"))
@@ -2282,6 +2282,7 @@ async function explain(active, batch = false) {
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
           (r.expected_srv && r.expected_srv !== r.srv ? " · " + t("SRV 預期 {0}，設定為 {1}",r.expected_srv,r.srv) : "") +
+          (r.expected_local_count !== undefined && r.expected_local_count !== r.local_count ? " · " + t("本地筆數預期 {0}，設定為 {1}",r.expected_local_count,r.local_count) : "") +
           (r.expected_local_rr && r.expected_local_rr !== r.local_rr ? " · " + t("本地紀錄預期 {0}，設定為 {1}",r.expected_local_rr,r.local_rr) : "") +
           (r.expected_group_ips && r.expected_group_ips !== r.group_ips ? " · " + t("群組 IP 清單預期 {0}，設定為 {1}",r.expected_group_ips,r.group_ips) : "") +
           (r.expected_group_path && r.expected_group_path !== r.group_path ? " · " + t("群組路徑預期 {0}，設定為 {1}",r.expected_group_path,r.group_path) : "") +
@@ -2344,7 +2345,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
   deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"

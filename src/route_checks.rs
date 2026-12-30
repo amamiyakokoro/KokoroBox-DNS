@@ -283,6 +283,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut group_path = None;
         let mut group_ips = None;
         let mut local_rr = None;
+        let mut local_count = None;
         let mut srv = None;
         let mut standby = None;
         let mut threshold = None;
@@ -296,6 +297,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             match field.split_once('=') {
                 Some(("srv", v @ ("targets" | "unavailable" | "none"))) if srv.is_none() => {
                     srv = Some(v)
+                }
+                Some(("local_count", v @ ("0" | "1" | "2" | "3" | "4" | "none")))
+                    if local_count.is_none() =>
+                {
+                    local_count = Some(v)
                 }
                 Some(("local_rr", v))
                     if local_rr.is_none()
@@ -406,17 +412,18 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         } else {
             result["lookup"]["cache_entries"].to_string()
         };
-        let local = match result.get("local_rr") {
-            None if result["reason"] != "local_rr" => "none".to_string(),
+        let (local, count) = match result.get("local_rr") {
+            None if result["reason"] != "local_rr" => ("none".to_string(), "none".to_string()),
             Some(rr) if actual == "static" && result["reason"] == "local_rr" => {
                 match (rr["count"].as_u64(), rr.get("ttl")) {
-                    (Some(0), Some(Value::Null)) => "nodata".into(),
-                    (Some(1..=4), Some(ttl)) => format!(
-                        "{}s",
-                        ttl.as_u64()
+                    (Some(0), Some(Value::Null)) => ("nodata".into(), "0".into()),
+                    (Some(n @ 1..=4), Some(ttl)) => {
+                        let seconds = ttl
+                            .as_u64()
                             .filter(|v| *v <= 86400)
-                            .ok_or("unsupported compiled policy")?
-                    ),
+                            .ok_or("unsupported compiled policy")?;
+                        (format!("{seconds}s"), n.to_string())
+                    }
                     _ => return Err("unsupported compiled policy".into()),
                 }
             }
@@ -435,6 +442,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         if actual != expected
             || srv.is_some_and(|v| v != srv_mode)
             || local_rr.is_some_and(|v| v != local)
+            || local_count.is_some_and(|v| v != count)
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
             || group_ips.is_some_and(|v| v != scope)
@@ -456,6 +464,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);
                 failure["expected_srv"] = json!(v);
+            }
+            if let Some(v) = local_count {
+                failure["local_count"] = json!(count);
+                failure["expected_local_count"] = json!(v);
             }
             if let Some(v) = local_rr {
                 failure["local_rr"] = json!(local);

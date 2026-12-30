@@ -372,6 +372,7 @@ fn localized_help_keeps_the_same_syntax() {
             "group_path=direct|remote|require_socks5|none",
             "group_ips=allow|deny|both|off|none",
             "local_rr=0s..86400s|nodata|none",
+            "local_count=0..4|none",
             "srv=targets|unavailable|none",
             "A|AAAA|CNAME|PTR|MX|TXT|SRV",
             "threshold=1ms..5000ms|none",

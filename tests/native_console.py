@@ -1275,6 +1275,50 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("explain-active",q)["route"],"remote")
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_local_address_ttl_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        rows = ["dual.home.arpa 0 A 192.0.2.12", "dual.home.arpa 0 A 192.0.2.13",
+                "dual.home.arpa 86400 AAAA 2001:db8::12"]
+        with f.running():
+            for invalid in [dict(local_rr=rows,hosts=["dual.home.arpa 192.0.2.23"]),
+                            dict(local_rr=["dual.home.arpa 12 A 2001:db8::12"]),
+                            dict(local_rr=rows+["dual.home.arpa 1 A 192.0.2.25"])]:
+                body = dict(revision=0,settings=dict(records=invalid))
+                for endpoint in ("/api/preview","/api/save"):
+                    self.assertEqual(f.request(endpoint,body)[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(endpoint,body)
+            for rev,items in enumerate([rows,rows[:1],[]]):
+                body = dict(revision=rev, settings=dict(records=dict(local_rr=items)))
+                q = dict(name="dual.home.arpa",qtype="AAAA")
+                plan = f.api("explain",dict(body,**q))
+                self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
+                if items:
+                    count = 1 if rev == 0 else 0
+                    self.assertEqual(plan["local_rr"],dict(count=count,ttl=86400 if count else None))
+                    cases = (f"dual.home.arpa A static local_rr=0s local_count={2-rev}\n"
+                             f"dual.home.arpa AAAA static local_count={count}")
+                else:
+                    self.assertEqual(plan["route"],"refused")
+                    cases = "dual.home.arpa A refused local_count=none"
+                batch = f.api("route-check",dict(body,cases=cases))
+                self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
+                self.assertFalse(batch["failures"])
+                preview = f.api("preview",body)
+                self.assertEqual(preview,reference.request("/api/preview",body))
+                for value in ("192.0.2.12", "2001:db8::12"):
+                    self.assertNotIn(value,json.dumps([plan,preview["diff"],batch]))
+                a,b = f.api("save",body),reference.request("/api/save",body)
+                left = f.workspace/a["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual(f.policy["records"]["local_rr"],items)
+                self.assertEqual(f.api("explain-active",q)["route"],"refused")
+                self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",left/"policy.json"],input=cases.encode())),batch)
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_local_rr_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

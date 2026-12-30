@@ -91,7 +91,8 @@ route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=dire
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
 Use group_ips=allow|deny|both|off|none to check group answer IP lists.
 Use group_path=direct|remote|require_socks5|none to check the group policy. require_socks5 rejects --proxy off.
-Use local_rr=0s..86400s|nodata|none to check local TXT/MX/SRV record TTLs or missing types.
+Use local_rr=0s..86400s|nodata|none to check local A/AAAA/TXT/MX/SRV record TTLs or missing types.
+Use local_count=0..4|none to count local_rr records for the requested type.
 Use srv=targets|unavailable|none to check local SRV data.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
 Use entries=0..1000000|none for the configured cache size, not current occupancy.
@@ -133,7 +134,8 @@ route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|sock
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
 用 group_ips=allow|deny|both|off|none 核對群組回覆 IP 清單。
 用 group_path=direct|remote|require_socks5|none 核對群組路徑。require_socks5 拒絕 --proxy off。
-用 local_rr=0s..86400s|nodata|none 核對本地 TXT／MX／SRV 的 TTL 或缺少的類型。
+用 local_rr=0s..86400s|nodata|none 核對本地 A／AAAA／TXT／MX／SRV 的 TTL 或缺少的類型。
+用 local_count=0..4|none 核對 local_rr 中所查類型的筆數。
 用 srv=targets|unavailable|none 核對本地 SRV 資料。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
 用 entries=0..1000000|none 核對設定的快取筆數，無法推算當前用量。
@@ -174,7 +176,8 @@ route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|sock
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
 用 group_ips=allow|deny|both|off|none 核对组响应 IP 列表。
 用 group_path=direct|remote|require_socks5|none 核对组路径。require_socks5 拒绝 --proxy off。
-用 local_rr=0s..86400s|nodata|none 核对本地 TXT／MX／SRV 的 TTL 或缺少的类型。
+用 local_rr=0s..86400s|nodata|none 核对本地 A／AAAA／TXT／MX／SRV 的 TTL 或缺少的类型。
+用 local_count=0..4|none 核对 local_rr 中所查类型的条数。
 用 srv=targets|unavailable|none 核对本地 SRV 数据。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
 用 entries=0..1000000|none 核对设置的缓存条数，无法推算当前用量。

@@ -117,6 +117,110 @@ fn srv_rejects_invalid_owners_targets_fields_and_mixed_availability() {
 }
 
 #[test]
+fn local_addresses_with_ttl_are_exact_terminal_and_counted_per_family() {
+    let mut p = policy();
+    p["records"] = json!({
+        "local_rr":["Dual.Home.Arpa 0 A 192.0.2.1","dual.home.arpa 0 A 192.0.2.2",
+            "dual.home.arpa 86400 AAAA 2001:0DB8:0::1","dual.home.arpa 60 TXT ok",
+            "v4.home.arpa 15 A 192.0.2.3","blocked.test 7 A 192.0.2.4"],
+        "hosts":["other.home.arpa 192.0.2.5"], "ptr_from_hosts":true,
+        "ptr":["192.0.2.1 dual.home.arpa"],
+        "wildcard_hosts":["*.home.arpa 192.0.2.6 2001:db8::6"],
+        "redirects":["go.home.arpa dual.home.arpa"]});
+    p["filter"] = json!({"enabled":true,"rules":["blocked.test"]});
+    p["resolution"] =
+        json!({"suppress_upstream_aaaa":true,"cache_entries":128,"response_ttl_max":1});
+    p["ordered_rules"] = json!(["remote domain:home.arpa"]);
+    let cfg = compile(p.clone()).unwrap();
+    let rules = &plugin(&cfg, "local_rr")["args"]["rules"];
+    assert_eq!(rules[0], "dual.home.arpa. 0 IN A 192.0.2.1");
+    assert_eq!(rules[2], "dual.home.arpa. 86400 IN AAAA 2001:db8::1");
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    let cases = "dual.home.arpa A static local_rr=0s local_count=2 via=none cache=none ttl=none
+        go.home.arpa 28 static local_count=1 local_rr=86400s
+        dual.home.arpa TXT static local_count=1 local_rr=60s
+        v4.home.arpa AAAA static local_rr=nodata local_count=0
+        dual.home.arpa HTTPS static local_rr=nodata local_count=0
+        blocked.test A blocked local_count=none
+        other.home.arpa A static local_rr=none local_count=none
+        wildcard.home.arpa A static local_count=none
+        1.2.0.192.in-addr.arpa PTR static_ptr local_count=none
+        2.2.0.192.in-addr.arpa PTR refused local_count=none
+        normal.test A remote local_count=none";
+    let check = |input: &str| crate::explain::checks::check(&model, input);
+    let report = check(cases).unwrap();
+    assert_eq!(report["passed"], 11, "{report}");
+    let failures=check("dual.home.arpa A static local_count=1\nv4.home.arpa AAAA static local_count=none\nother.home.arpa A static local_count=0").unwrap();
+    for (i, n) in ["2", "0", "none"].iter().enumerate() {
+        assert_eq!(failures["failures"][i]["local_count"], *n);
+    }
+    assert!(!failures.to_string().contains("192.0.2."));
+    for bad in ["00", "-1", "1.5", "5", "", "2 local_count=2"] {
+        assert!(check(&format!("dual.home.arpa A static local_count={bad}")).is_err());
+    }
+    p["records"]["disable_hosts"] = json!(true);
+    let disabled = serde_json::from_value(p).unwrap();
+    let plan = crate::explain::predict(&disabled, "DUAL.home.arpa.", "A").unwrap();
+    assert_eq!(plan["local_rr"], json!({"count":2,"ttl":0}));
+    assert!(!plan.to_string().contains("192.0.2."));
+}
+
+#[test]
+fn local_addresses_reject_ambiguous_owners_and_invalid_rrsets() {
+    let mut p = policy();
+    for bad in [
+        "0 A ::1",
+        "0 AAAA 192.0.2.1",
+        "5 AAAA ::ffff:192.0.2.2",
+        "1 A 0.0.0.0",
+        "1 AAAA ::",
+        "1 A 255.255.255.255",
+        "1 AAAA ff02::1",
+        "1 A 224.0.0.1",
+        "1 A 192.0.2.1 192.0.2.2",
+        "1 A 192.0.2.1;",
+        "86401 A 192.0.2.1",
+        "1 AAAA fe80::1%en0",
+    ] {
+        p["records"] = json!({"local_rr":[format!("dual.test {bad}")]});
+        let msg = compile(p.clone()).unwrap_err();
+        assert!(
+            msg.contains("records.local_rr[0]") && !msg.contains(bad),
+            "{msg}"
+        );
+    }
+    for bad in [
+        json!(["_service.test 30 A 192.0.2.1"]),
+        json!(["x.test 1 A 192.0.2.1", "X.test 2 A 192.0.2.2"]),
+        json!(["x.test 1 AAAA 2001:db8::1", "X.test 1 AAAA 2001:0DB8:0::1"]),
+    ] {
+        p["records"] = json!({"local_rr":bad});
+        assert!(compile(p.clone()).is_err());
+    }
+    for disabled in [false, true] {
+        p["records"] = json!({"local_rr":["x.test 10 AAAA 2001:db8::11"],
+            "hosts":["X.TEST 192.0.2.1"],"disable_hosts":disabled});
+        let msg = compile(p.clone()).unwrap_err();
+        assert!(
+            msg.contains("records.local_rr[0]: local address conflicts"),
+            "{msg}"
+        );
+    }
+    let mut rows: Vec<_> = (1..=4)
+        .map(|i| format!("x.test 60 A 192.0.2.{i}"))
+        .collect();
+    p["records"] = json!({"local_rr":rows});
+    let model = serde_json::from_value(p.clone()).unwrap();
+    assert_eq!(
+        crate::explain::checks::check(&model, "x.test A static local_count=4").unwrap()["passed"],
+        1
+    );
+    rows.push("x.test 60 A 192.0.2.5".into());
+    p["records"]["local_rr"] = json!(rows);
+    assert!(compile(p).unwrap_err().contains("records.local_rr[4]"));
+}
+
+#[test]
 fn local_rr_is_optional_typed_and_terminal() {
     let mut p = policy();
     let ordinary = compile(p.clone()).unwrap();

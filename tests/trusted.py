@@ -624,15 +624,22 @@ def local_rr_check(core, trusted, root, contexts):
             Upstream(contexts[1], "dot", "198.51.100.29") as remote, \
             Relay(remote.addr) as relay:
         records = dict(hosts=["office.home.arpa 192.0.2.9"], ptr_from_hosts=True,
-                       redirects=["alias.home.arpa office.home.arpa","masked.test blocked.remote.example"],
+                       redirects=["alias.home.arpa office.home.arpa","masked.test blocked.remote.example",
+                                  "web.home.arpa dual.home.arpa"],
+                       ptr=["192.0.2.11 dual.home.arpa"],
                        wildcard_hosts=["*.home.arpa 192.0.2.7"],
                        local_rr=["office.home.arpa 0 TXT first  text", "office.home.arpa 0 TXT Second",
                                  "office.home.arpa 86400 MX 0 mx.test", "office.home.arpa 86400 MX 65535 spare.test",
                                  "_dmarc.home.arpa 60 TXT v=DMARC1; p=reject",
                                  "only.home.arpa 60 TXT local", "only.remote.example 30 TXT " + "x"*255,
-                                 "blocked.remote.example 10 TXT never"])
+                                 "blocked.remote.example 10 TXT never", "blocked.remote.example 10 A 192.0.2.44",
+                                 "dual.home.arpa 0 A 192.0.2.11", "dual.home.arpa 0 A 192.0.2.12",
+                                 "dual.home.arpa 86400 AAAA 2001:0db8:0::11", "dual.home.arpa 86400 AAAA 2001:db8::12",
+                                 "dual.home.arpa 60 TXT companion", "v4.home.arpa 30 A 192.0.2.15",
+                                 "v6.remote.example 10 AAAA 2001:db8::19"])
         with start(Path(tmp),core,trusted,local,remote,relay,True,"resolver.test",
-                   dict(cache_entries=128,response_ttl_max=1),records=records,front_test=True,
+                   dict(cache_entries=128,response_ttl_max=1,suppress_aaaa_domains=["dual.home.arpa","v6.remote.example"]),
+                   records=records,front_test=True,
                    ordered=["remote domain:home.arpa"]) as port:
             session = Path(tmp)/"policy.web"/"session.json"
             for tcp in (False,True):
@@ -641,6 +648,20 @@ def local_rr_check(core, trusted, root, contexts):
                     report = json.loads(output)
                     assert report["rcode"] == rcode and not report["truncated"], report
                     return [(r["type"],r["ttl"],r["value"]) for r in report["answers"]]
+                for kind,expected in [
+                        ("A",[(1,0,"192.0.2.11"),(1,0,"192.0.2.12")]),
+                        ("AAAA",[(28,86400,"2001:db8::11"),(28,86400,"2001:db8::12")])]:
+                    assert sorted(lookup("DUAL.home.arpa.",kind)) == expected
+                    alias=lookup("web.home.arpa",kind)
+                    assert alias[0][0]==5 and sorted(alias[1:])==expected,alias
+                assert lookup("dual.home.arpa","TXT")==[(16,60,'"companion"')]
+                assert lookup("v6.remote.example","AAAA")==[(28,10,"2001:db8::19")]
+                assert lookup("v4.home.arpa","A")==[(1,30,"192.0.2.15")]
+                assert not lookup("v4.home.arpa","AAAA")  # no wildcard fill
+                assert not lookup("v6.remote.example","A")  # no remote lookup
+                assert not lookup("blocked.remote.example","A",3)
+                assert lookup("11.2.0.192.in-addr.arpa","PTR")==[(12,60,"dual.home.arpa.")]
+                assert not lookup("12.2.0.192.in-addr.arpa","PTR",5)
                 assert sorted(lookup("OFFICE.home.arpa.","TXT")) == [
                     (16,0,'"Second"'),(16,0,'"first  text"')]
                 assert sorted(lookup("office.home.arpa","MX")) == [
@@ -661,6 +682,7 @@ def local_rr_check(core, trusted, root, contexts):
                     assert not answers(port,tcp,name,kind,rcode), (name,kind)
             assert not local.peers and not remote.peers and not relay.targets
             check_pair(port,"regular.remote.example",remote.ip)
+    print("PASS local A/AAAA: UDP/TCP, per-family TTL 0/86400, alias, manual PTR, NODATA, no upstream",flush=True)
     print("PASS local TXT/MX: UDP/TCP, exact TTL, multi-value, alias, PTR, filter, NODATA and no upstream leak",flush=True)
 
 

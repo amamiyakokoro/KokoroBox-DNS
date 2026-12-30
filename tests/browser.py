@@ -981,9 +981,16 @@ def check_local_rr(tab,lang):
         const box = el('local_rr');
         box.focus();
         return document.activeElement===box && box.labels.length===1 &&
-            box.getAttribute('aria-describedby')==='local_rr_hint srv_hint';
+            box.getAttribute('aria-describedby')==='local_rr_hint address_rr_hint srv_hint';
     })()""")
-    label = {"en":"Local TXT / MX / SRV","zh-Hans":"本地 TXT／MX／SRV","zh-Hant":"本地 TXT／MX／SRV"}[lang]
+    label = {"en":"Local A / AAAA / TXT / MX / SRV","zh-Hans":"本地 A／AAAA／TXT／MX／SRV","zh-Hant":"本地 A／AAAA／TXT／MX／SRV"}[lang]
+    assert all(k in tab.text("address_rr_hint") for k in ("IPv4","IPv6","PTR"))
+    assert "local_count=2" in tab.text("route_rr_options")
+    assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_rr_options')")
+    tab.fill("local_rr","mail.home.arpa 60 AAAA 192.0.2.33")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert "records.local_rr[0]" in tab.text("notice") and "192.0.2.33" not in tab.text("notice")
     assert "65535" in tab.text("srv_hint") and "srv=targets" in tab.text("route_srv_options")
     assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_srv_options')")
     tab.fill("local_rr","_sip._tcp.home.arpa 0 SRV 2 5 65536 private.test")
@@ -996,12 +1003,26 @@ def check_local_rr(tab,lang):
     tab.wait("!el('workspace').inert")
     assert "records.local_rr[0]" in tab.text("notice") and "private.test" not in tab.text("notice")
     tab.fill("local_rr","mail.home.arpa 0 TXT hidden-text\nmail.home.arpa 20 MX 10 mail.test\n"
+             "edge.home.arpa 0 A 192.0.2.33\nedge.home.arpa 0 A 192.0.2.34\n"
+             "edge.home.arpa 86400 AAAA 2001:db8::33\n"
              "_sip._tcp.home.arpa 90 SRV 2 5 5060 private.test\n_sip._udp.home.arpa 0 SRV 0 0 0 .")
     tab.click("#preview")
     tab.wait("!el('workspace').inert")
     assert label in tab.text("notice") and "hidden-text" not in tab.text("notice"), tab.text("notice")
     tab.click("[data-view=routing]")
     tab.click("#show_route_test")
+    tab.fill("test_name","edge.home.arpa")
+    for kind, phrase in [("A","TTL 0 "),("AAAA","TTL 86400 "),("MX","NODATA")]:
+        tab.fill("test_qtype",kind)
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert label in text and phrase in text and "192.0.2." not in text and "2001:db8" not in text,text
+    tab.fill("route_cases","edge.home.arpa A static local_rr=0s local_count=0")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    expected = {"en":"Expected 0 local records, configured 2","zh-Hans":"本地条数预期 0，配置为 2","zh-Hant":"本地筆數預期 0，設定為 2"}
+    assert expected[lang] in tab.text("batch_result"),tab.text("batch_result")
     tab.fill("test_name","mail.home.arpa")
     for qtype, phrase in [("TXT","TTL 0 "),("MX","TTL 20 "),("AAAA","NODATA")]:
         tab.fill("test_qtype",qtype)
@@ -1030,7 +1051,7 @@ def check_local_rr(tab,lang):
     tab.fill("local_rr","")
     tab.js("el('local_rr').dispatchEvent(new Event('input',{bubbles:true}))")
     assert not tab.text("test_result") and not tab.text("batch_result")
-    print("PASS local TXT/MX/SRV editor, TTL zero, NODATA and redacted preview",lang,flush=True)
+    print("PASS local A/AAAA and TXT/MX/SRV editor, count mismatch, TTL zero, NODATA and redacted preview",lang,flush=True)
 
 
 def check_required_proxy(tab, lang, summary):

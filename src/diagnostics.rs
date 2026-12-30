@@ -200,9 +200,17 @@ impl Language {
                 "請檢查上游數量、並行數與回退門檻",
                 "请检查上游数量、并发数与回退阈值",
             ),
-            "expected name TTL and TXT, MX or SRV data" => (
-                "請填寫名稱、TTL（0–86400 秒）與 TXT、MX 或 SRV 資料",
-                "请填写名称、TTL（0–86400 秒）与 TXT、MX 或 SRV 数据",
+            "A requires IPv4 and AAAA requires IPv6" => (
+                "A 須填 IPv4，AAAA 須填 IPv6",
+                "A 须填 IPv4，AAAA 须填 IPv6",
+            ),
+            "local address conflicts with exact Hosts name" => (
+                "本地 A／AAAA 與精確 Hosts 同名，請將該名稱的位址集中在一處",
+                "本地 A／AAAA 与精确 Hosts 同名，请将该名称的地址集中在一处",
+            ),
+            "expected name TTL and A, AAAA, TXT, MX or SRV data" => (
+                "請填寫名稱、TTL（0–86400 秒）與 A、AAAA、TXT、MX 或 SRV 資料",
+                "请填写名称、TTL（0–86400 秒）与 A、AAAA、TXT、MX 或 SRV 数据",
             ),
             "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 ." => (
                 "SRV 名稱須以 _服務._tcp 或 _服務._udp 開頭，資料為優先值、權重、連接埠及主機名，或 0 0 0 .",
