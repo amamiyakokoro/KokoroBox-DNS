@@ -1732,6 +1732,46 @@ class Native(unittest.TestCase):
                 self.assertNotIn("cache_bypass_type_match", f.api("explain-active", q)["lookup"])
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_ddns_limits_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        q = dict(name="child.fast.test", qtype="AAAA")
+        with f.running():
+            for bad in (None, "fast.test 1", [False], ["fast.test 0"], ["fast.test 1", "Fast.test 2"]):
+                body = dict(revision=0, settings=dict(resolution=dict(ddns_limits=bad)))
+                for action in ("/api/preview", "/api/save"):
+                    status, _, error = f.request(action, body)
+                    self.assertEqual(status, 400)
+                    self.assertNotIn("fast.test", str(error))
+                    with self.assertRaises(ValueError):
+                        reference.request(action, body)
+            rows = ["Fast.Test 3600", "child.fast.test 1"]
+            for revision, limits in enumerate((rows, [])):
+                body = dict(revision=revision, settings=dict(resolution=dict(ddns_limits=limits, cache_entries=128)))
+                preview = f.api("preview", body)
+                self.assertEqual(preview, reference.request("/api/preview", body))
+                self.assertIn(dict(field="resolution.ddns_limits", added=0 if revision else 2,
+                                   removed=2 if revision else 0), preview["diff"]["changes"])
+                self.assertNotIn("fast.test", json.dumps(preview["diff"]).lower())
+                plan = f.api("explain", dict(body, **q))
+                self.assertEqual(plan, reference.request("/api/explain", dict(body, **q)))
+                self.assertEqual(plan["lookup"]["ddns_ttl"], 1 if limits else None)
+                self.assertEqual(plan["lookup"]["cache_eligible"], not limits)
+                cases = "child.fast.test AAAA remote " + ("cache=bypass ddns=1s" if limits else "cache=eligible ddns=off")
+                batch = f.api("route-check", dict(body, cases=cases))
+                self.assertEqual(batch, reference.request("/api/route-check", dict(body, cases=cases)))
+                self.assertEqual(batch["passed"], 1)
+                saved = f.api("save", body)
+                legacy = reference.request("/api/save", body)
+                left = f.workspace/saved["folder"]
+                right = reference.workspace/legacy["folder"]
+                self.assertEqual((left/"mosdns.json").read_bytes(), (right/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"), reference.request("/api/state", {}))
+                self.assertEqual(f.api("state")["settings"]["resolution"].get("ddns_limits", []), limits)
+                self.assertFalse(f.api("explain-active", q)["lookup"]["ddns_enabled"])
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_cache_bypass_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

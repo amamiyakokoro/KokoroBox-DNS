@@ -377,6 +377,8 @@ fn localized_help_keeps_the_same_syntax() {
             "cache=eligible",
             "entries=0..1000000|none",
             "ddns=1s..3600s",
+            "ddns_limits",
+            "ddns_domains",
             "standby=always|ondemand|none",
             "group_path=direct|remote|require_socks5|none",
             "group_ips=allow|deny|both|off|none",

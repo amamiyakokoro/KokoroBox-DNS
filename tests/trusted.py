@@ -1589,6 +1589,46 @@ def cache_ttl_checks(core, trusted, root, contexts):
     print("PASS cache TTL: gray both legs, fallback, group, bypass, DDNS, NODATA refresh, NXDOMAIN/SERVFAIL retained",flush=True)
 
 
+def ddns_limit_checks(core, trusted, root, contexts):
+    """Distinguish per-suffix bypass from short cache writes by changing answers immediately."""
+    opts = dict(cache_entries=512, cache_ttl_max=1, response_ttl_max=12,
+                ddns_domains=["dyn.remote.example"], ddns_ttl=8,
+                ddns_limits=["Fast.Dyn.Remote.Example 2", "slow.dyn.remote.example 15",
+                             "group.test 7", "local.test 3", "gray.test 4"],
+                gray_domains=["gray.test"], local_ips=["192.0.2.0/24"])
+    with tempfile.TemporaryDirectory(dir=root) as tmp, Upstream(contexts[0], "dot", "192.0.2.17") as local, \
+            Upstream(contexts[1], "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        node = dict(transport="doh", server_name="resolver.test", dial_ip=HOST, port=remote.addr[1])
+        group = dict(name="media", path="require_socks5", response_ttl_max=5, upstreams=[node])
+        with start(Path(tmp), core, trusted, local, remote, relay, True, "resolver.test", opts,
+                   groups=[group], ordered=["group:media domain:group.test"]) as port:
+            for name, server, kind, ttl, cap in [
+                    ("x.fast.dyn.remote.example", remote, 1, 30, 2),
+                    ("slow.dyn.remote.example", remote, 28, 30, 8),
+                    ("notfast.dyn.remote.example", remote, 1, 30, 8),
+                    ("x.local.test", local, 1, 30, 3),
+                    ("short.local.test", local, 1, 1, 1),
+                    ("zero.local.test", local, 28, 0, 0),
+                    ("x.gray.test", local, 1, 30, 4),
+                    ("group.test", remote, 28, 30, 5)]:
+                key = name, kind
+                for tcp, n in [(False, 1), (True, 2)]:
+                    ip = f"192.0.2.{n}" if kind == 1 else f"2001:db8::{n}"
+                    server.records[key] = (0, ttl, [ip])
+                    got = answers(port, tcp, *key)
+                    assert got == [(kind, cap, ip_address(ip).packed)], (name, got)
+                    assert server.questions.count(key) == n, (name, server.questions)
+                assert key not in (local if server is remote else remote).questions
+            key = "missing.group.test", 1
+            remote.records[key] = (3, 30, [])
+            assert not answers(port, False, *key, rcode=3)
+            remote.records[key] = (0, 30, [remote.ip])
+            assert answers(port, True, *key) == [(1, 5, ip_address(remote.ip).packed)]
+            assert remote.questions.count(key) == 2
+    check_connections(local, remote, relay, True)
+    print("PASS DDNS suffix caps: UDP/TCP, A/AAAA, overlap, zero, gray, SOCKS5 group and NXDOMAIN refresh", flush=True)
+
+
 def response_ttl_checks(core, trusted, root, contexts):
     """A downstream TTL ceiling must not expire the MosDNS cache early."""
     # v5.3.4 hashes keys into 64 shards with a per-process seed. At 64
@@ -1693,6 +1733,7 @@ def run(core, openssl, root, expiry):
     group_ttl_checks(core, trusted, root, (local, remote))
     group_cache_checks(core, trusted, root, (local, remote))
     cache_ttl_checks(core, trusted, root, (local, remote))
+    ddns_limit_checks(core, trusted, root, (local, remote))
     response_ttl_checks(core, trusted, root, (local, remote))
     for transport in ("dot", "doh"):
         for proxied in (False, True):

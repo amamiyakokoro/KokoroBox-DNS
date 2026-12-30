@@ -12,7 +12,7 @@ pub struct Policy {
     #[serde(default)]
     pub(crate) records: crate::records::Records,
     #[serde(default)]
-    resolution: crate::resolution::Resolution,
+    pub(crate) resolution: crate::resolution::Resolution,
     filter: Option<crate::filter::Filter>,
     #[serde(default)]
     query_log: bool,
@@ -610,8 +610,9 @@ impl Policy {
             .upstream_groups
             .iter()
             .any(|g| g.cache_entries.is_some_and(|n| n > 0));
-        self.resolution
-            .prepare(&mut plugins, gray, fallback, self.query_log, group_cache)?;
+        let ddns =
+            self.resolution
+                .prepare(&mut plugins, gray, fallback, self.query_log, group_cache)?;
         if fallback {
             self.resolution.route(
                 "fallback",
@@ -619,6 +620,7 @@ impl Policy {
                 self.checks_cname(),
                 None,
                 base_cache,
+                &ddns,
             );
         }
         let mut simple = Vec::new();
@@ -631,8 +633,14 @@ impl Policy {
                 continue;
             }
             let chain = format!("{name}_route");
-            self.resolution
-                .route(name, &mut plugins, self.checks_cname(), None, base_cache);
+            self.resolution.route(
+                name,
+                &mut plugins,
+                self.checks_cname(),
+                None,
+                base_cache,
+                &ddns,
+            );
             if !domains.is_empty() {
                 let set = format!("{name}_domains");
                 plugins
@@ -664,6 +672,7 @@ impl Policy {
                 self.checks_cname(),
                 guard,
                 cache,
+                &ddns,
             );
         }
         ordered(&self.ordered_rules, &names, &mut plugins, &mut rules)?;

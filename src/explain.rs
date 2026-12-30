@@ -13,6 +13,7 @@ struct Plugins<'a> {
     policy: &'a Policy,
     ordered: &'a [String],
     check_cname: bool,
+    ddns: crate::resolution::DdnsPlan,
     ptrs: std::cell::OnceCell<Option<crate::records::PtrIndex>>,
     tags: BTreeMap<&'a str, &'a Value>,
     regex: BTreeMap<&'a str, regex::bytes::Regex>,
@@ -42,7 +43,18 @@ impl<'a> Plugins<'a> {
                 }
             }
         }
+        let ddns = policy
+            .resolution
+            .ddns_plan()
+            .map_err(|_| "invalid DDNS policy")?;
+        for set in &ddns.sets {
+            let tag = set["tag"].as_str().ok_or("invalid DDNS set")?;
+            if tags.get(tag).copied() != Some(&set["args"]) {
+                return Err("inconsistent DDNS suffixes");
+            }
+        }
         Ok(Self {
+            ddns,
             policy,
             tags,
             regex,
@@ -192,28 +204,41 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     } else {
         outer.as_slice()
     };
-    let mut ttl_rules = outer
-        .iter()
-        .filter(|step| step["exec"].as_str().is_some_and(|s| s.starts_with("ttl ")));
-    let ttl_rule = ttl_rules.next();
-    if ttl_rules.next().is_some() {
+    // Verify the full tail, even for a name that matches none of the limits.
+    let caps = &p.ddns.steps;
+    let split = outer.len().checked_sub(caps.len())?;
+    // An early accept or a changed guard must not make a valid-looking
+    // cap unreachable. The optional CNAME guard is checked in lookup().
+    if ddns_enabled
+        && (split != 2 + usize::from(p.check_cname)
+            || outer[0] != json!({"exec":format!("${route}_lookup")})
+            || outer[1] != json!({"matches":["!has_resp"],"exec":"reject 2"}))
+    {
         return None;
     }
-    let ttl = match (ddns_enabled, ttl_rule) {
-        (false, None) => None,
-        (true, Some(step)) if step["matches"] == json!(["qname $dynamic_names"]) => {
+    if ddns_enabled == caps.is_empty()
+        || &outer[split..] != caps.as_slice()
+        || outer[..split]
+            .iter()
+            .any(|s| s["exec"].as_str().is_some_and(|v| v.starts_with("ttl ")))
+    {
+        return None;
+    }
+    let mut ttl: Option<u32> = None;
+    for step in &outer[split..] {
+        let expr = step["matches"][0].as_str()?.strip_prefix("qname ")?;
+        if matches_name(p, name, expr)? {
             let seconds = step["exec"]
                 .as_str()?
                 .strip_prefix("ttl 0-")?
                 .parse::<u32>()
                 .ok()?;
-            if !(1..=3600).contains(&seconds) {
-                return None;
-            }
-            dynamic.then_some(seconds)
+            ttl = Some(ttl.map_or(seconds, |prev| prev.min(seconds)));
         }
-        _ => return None,
-    };
+    }
+    if dynamic != ttl.is_some() {
+        return None;
+    }
     // A missing or inconsistent cache call is not evidence of an intentional bypass.
     let lookup_tag = format!("{route}_lookup");
     let chain = match p.tags.get(lookup_tag.as_str()) {
@@ -2056,6 +2081,46 @@ mod tests {
         let allowed = example("allowed.ads.test", "A");
         assert_eq!(allowed["filter_exception"], true);
         assert_eq!(allowed["reason"], "default");
+    }
+
+    #[test]
+    fn ddns_limits_require_complete_sets_and_caps() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["resolution"] =
+            json!({"ddns_limits":["one.test 1","two.test 2"],"cache_entries":128});
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        let cfg = policy.compile().unwrap();
+        let mut plugins = Plugins::load(&cfg, &policy).unwrap();
+        let mut early = (*plugins.tags["remote_route"]).clone();
+        early[1] = json!({"exec":"accept"});
+        plugins.tags.insert("remote_route", &early);
+        assert!(lookup(&plugins, "remote", "one.test", 1).is_none());
+        for tag in [
+            "dynamic_names",
+            "dynamic_ttl_1",
+            "dynamic_ttl_2",
+            "remote_route",
+            "remote_lookup",
+        ] {
+            let mut cfg = policy.compile().unwrap();
+            let args = &mut cfg["plugins"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|v| v["tag"] == tag)
+                .unwrap()["args"];
+            match tag {
+                "remote_route" => {
+                    args.as_array_mut().unwrap().last_mut().unwrap()["exec"] = json!("ttl 0-3")
+                }
+                "remote_lookup" => args[0]["matches"] = json!([]),
+                _ => args["exps"] = json!(["domain:other.test"]),
+            }
+            if let Ok(plugins) = Plugins::load(&cfg, &policy) {
+                assert!(lookup(&plugins, "remote", "one.test", 1).is_none(), "{tag}");
+            }
+        }
     }
 
     #[test]

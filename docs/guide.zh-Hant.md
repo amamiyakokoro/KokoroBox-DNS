@@ -888,6 +888,37 @@ localhost A loopback cache=none cache_ttl=none ttl=none
 - 寫入前會縮短記錄本身，客戶端看到的 TTL 也可能變短。`explain` 的 `lookup.cache_ttl_max` 顯示此路徑對新 NOERROR 回答的上限，不適用時為 `null`。`ttl=` 和 `lookup.effective_ttl_max` 只描述後續一般回覆與 DDNS 的限制。試算不知道實際回覆碼、儲存結果或剩餘秒數。AGH 和客戶端可另設快取規則。
 - [雙核心回環案例](../tests/agh.py) 比較上游 30 秒記錄只限制回覆為 3 秒，以及同時將寫入限制為 3 秒的差異。以 AGH 到期後的 A／AAAA 內容和實際上游查詢次數辨別來源。
 
+### 分網域 DDNS 上限
+
+**0.4.0 之後的開發版**。在 Web「解析策略 → 快取與 DDNS → 分網域 DDNS 上限」每行填一個網域後綴、空格和整數秒數。可單獨使用，也可保留原來共用上限的網域清單。以下片段可合併至 `examples/policy.json` 的副本。
+
+```json
+{
+  "resolution": {
+    "cache_entries": 256,
+    "response_ttl_max": 60,
+    "ddns_domains": ["dyn.example"],
+    "ddns_ttl": 30,
+    "ddns_limits": ["vpn.dyn.example 5", "nas.example 120"]
+  }
+}
+```
+
+- 後綴包含自身和子網域，至少兩個標籤，不加萬用字元或尾點。秒數為 1–3600，不加單位或前導零。新清單最多 256 行，連同共用上限最多 32 種秒數。新清單內或與共用清單完全重複的後綴會被拒絕，忽略大小寫。
+- 轉址後按目標名稱比對。父子規則同時命中時取最短上限，順序不影響結果。若要讓子網域保留更久，請縮小父規則範圍。所有命中項目都略過 MosDNS 路徑快取，仍會套用更短的全域或群組回覆上限。上游原有的短 TTL 或零秒不會延長。本地紀錄與過濾先處理。
+- 省略 `ddns_limits` 或填空陣列沿用舊行為。舊版不認得新欄位。預覽和儲存只更新草稿。試算不發查詢，不能證明實際回覆或快取命中。
+
+用 Web 批次試算或 `route-check` 核對。欄位 `ddns=` 表示命中的最短 DDNS 上限，`ttl=` 另計一般回覆上限。
+
+```text
+x.vpn.dyn.example AAAA remote cache=bypass ddns=5s ttl=5s
+notvpn.dyn.example A remote cache=bypass ddns=30s ttl=30s
+nas.example A remote cache=bypass ddns=120s ttl=60s
+other.example A remote cache=eligible ddns=unmatched ttl=60s
+```
+
+在無外網的 MosDNS v5.3.4 和 AGH v1.0.3 回環測試中，設定 2 秒 DDNS 上限後，更換合成上游答案，直查後端立即取得新位址。AGH 在前端快取到期前仍回舊位址，到期後才重新查詢。若要求快速更新，請分開驗收前端、後端與客戶端的快取行為。
+
 ### 轉送回覆 TTL 上限
 
 **0.4.0 之後的開發版**。在 Web「解析策略 → 快取與 DDNS」填入上限，或把下列欄位合併至既有的 `resolution`。預設留白。需要恢復舊行為時清空欄位並另存草稿。儲存不會套用至正在運行的核心。0.4.0 不支援新欄位。
@@ -1172,6 +1203,7 @@ notv4.test AAAA remote - via=socks5
 | `local_ips`、`remote_ips` | 適用於灰名單、gray 及 fallback 預設路徑。前者必填，後者可選，重疊時優先向境外重查。接受單一 IP 或網路位址對齊的 IPv4／IPv6 CIDR。IPv4 請直接用點分十進位。 |
 | `cache_ttl_max` | 選填 1 至 86400 秒。[限制後端快取 TTL](#限制後端快取-ttl)，僅適用於可快取的 NOERROR 回覆。 |
 | `cache_entries` | 各分支的預設快取筆數，0 或省略為停用，最多 1,000,000 筆／分支。建議正數用 64 的倍數，詳見[群組覆寫及小容量限制](#群組快取筆數)。預設不寫入磁碟，不使用過期答覆。核心也可能快取負面結果。 |
+| `ddns_limits` | 開發版選填後綴和 TTL 秒數清單，與共用清單重疊取最短值。詳見[分網域 DDNS 上限](#分網域-ddns-上限)。 |
 | `ddns_domains`、`ddns_ttl` | 動態網域後綴與 1–3600 秒上限需一起提供。跳過本服務的路由快取，只縮短較長的上游 TTL。客戶端或前端仍可另行快取。 |
 
 **灰名單會向本地上游透露查詢名稱。** 需保密的名稱請在優先規則最前方指定 remote，或確認 `remote_domains` 未被更早的規則覆蓋。灰名單僅在本地回覆 NOERROR、有要求的記錄類型，且 Answer 內全部 A／AAAA 都屬於 `local_ips`、都未命中 `remote_ips` 或 `deny_ips` 時採用。其餘回覆（含混合 IP、空答案和 NXDOMAIN）丟棄後由境外重新查詢，境外結果仍套用 `deny_ips`。本地 TLS 失敗時停止，不以境外重查掩蓋連線錯誤。境外失敗也不回用已丟棄的答案。

@@ -177,6 +177,7 @@ fn normalized(policy: &Value, network: bool) -> Value {
         }
     }
     for field in [
+        "ddns_limits",
         "cache_bypass_domains",
         "cache_bypass_types",
         "suppress_aaaa_domains",
@@ -276,6 +277,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "cache_ttl_max",
                     "ddns_ttl",
                     "ddns_domains",
+                    "ddns_limits",
                     "deny_ips",
                     "gray_domains",
                     "local_ips",
@@ -298,6 +300,7 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                 if matches!(
                     sub,
                     "local_rr"
+                        | "ddns_limits"
                         | "cache_bypass_domains"
                         | "cache_bypass_types"
                         | "cname_domains"

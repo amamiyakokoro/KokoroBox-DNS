@@ -320,6 +320,13 @@ impl Language {
                 "轉送回覆的 TTL 上限須為 1 至 86400 秒",
                 "转发响应的 TTL 上限须为 1 至 86400 秒",
             ),
+            "expected unique suffix and 1..3600 seconds" => (
+                "請填入不重複的網域後綴、空格和 1–3600 整數秒",
+                "请填入不重复的域名后缀、空格和 1–3600 整数秒",
+            ),
+            "DDNS allows at most 32 distinct TTLs" => ("DDNS 最多可用 32 種秒數","DDNS 最多可用 32 种秒数"),
+            "ddns_limits allows at most 256 rows" => ("分網域 DDNS 上限最多 256 筆","分域名 DDNS 上限最多 256 条"),
+            "ddns_limits duplicates a ddns_domains suffix" => ("分網域 DDNS 後綴與共用清單重複","分域名 DDNS 后缀与共用列表重复"),
             "DDNS requires valid domain suffixes and ddns_ttl in 1..3600" => (
                 "DDNS 須指定有效網域後綴和 1..3600 的 ddns_ttl",
                 "DDNS 须指定有效域名后缀和 1..3600 的 ddns_ttl",

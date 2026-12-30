@@ -19,6 +19,78 @@ fn plugin<'a>(config: &'a Value, tag: &str) -> &'a Value {
 }
 
 #[test]
+fn ddns_limits_validate_boundaries_and_preserve_legacy_output() {
+    let mut p = policy();
+    p["resolution"] = json!({"ddns_domains":["Dyn.Test"],"ddns_ttl":30});
+    let original = compile(p.clone()).unwrap();
+    p["resolution"]["ddns_limits"] = json!([]);
+    assert_eq!(compile(p.clone()).unwrap(), original);
+    p["resolution"] = json!({"ddns_limits":["dyn.test 30"]});
+    assert_eq!(compile(p.clone()).unwrap(), original);
+    for bad in [
+        json!(null),
+        json!("a.test 1"),
+        json!([1]),
+        json!(["private.test 1", "Private.test 1"]),
+        json!(["private.test 1", "PRIVATE.TEST 2"]),
+        json!(["private.test 0"]),
+        json!(["private.test 3601"]),
+        json!(["private.test 01"]),
+        json!(["private.test +1"]),
+        json!(["private.test 1s"]),
+        json!(["private.test  1"]),
+        json!(["private.test\t1"]),
+        json!(["private.test 1 2"]),
+        json!(["private.test. 1"]),
+        json!(["private.test 1\n"]),
+        json!(["*.test 1"]),
+        json!(["single 1"]),
+    ] {
+        p["resolution"]["ddns_limits"] = bad;
+        assert!(!compile(p.clone()).unwrap_err().contains("private.test"));
+    }
+    p["resolution"] =
+        json!({"ddns_domains":["Dyn.Test"],"ddns_ttl":30,"ddns_limits":["dyn.test 10"]});
+    assert!(compile(p.clone()).is_err());
+    for (n, distinct, ok) in [(256, 32, true), (257, 1, false), (33, 33, false)] {
+        let rows: Vec<_> = (0..n)
+            .map(|i| format!("d{i}.test {}", 1 + i % distinct))
+            .collect();
+        p["resolution"] = json!({"ddns_limits":rows});
+        assert_eq!(compile(p.clone()).is_ok(), ok);
+    }
+}
+
+#[test]
+fn ddns_limits_take_minimum_after_redirect_and_bypass_storage() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":128,"cache_ttl_max":2,"ddns_domains":["dyn.test"],"ddns_ttl":20,
+        "ddns_limits":["Fast.Dyn.test 1","slow.dyn.test 3600","other.test 3600","x.cn 1"],
+        "cache_bypass_types":["TXT"],"response_ttl_max":10});
+    p["records"] =
+        json!({"redirects":["alias.test fast.dyn.test"],"hosts":["desk.dyn.test 192.0.2.9"]});
+    p["ordered_rules"] = json!(["local domain:fast.dyn.test"]);
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let cases = "fast.dyn.test A local 1 cache=bypass cache_ttl=off ddns=1s ttl=1s
+        v.fast.DYN.test AAAA local cache=bypass ddns=1s ttl=1s
+        alias.test A local cache=bypass ddns=1s ttl=1s
+        slow.dyn.test TXT remote cache=bypass ddns=20s ttl=10s
+        notfast.dyn.test A remote cache=bypass ddns=20s ttl=10s
+        other.test AAAA remote cache=bypass ddns=3600s ttl=10s
+        desk.dyn.test A static cache=none ddns=none ttl=none
+        notdyn.test A remote cache=eligible cache_ttl=2s ddns=unmatched ttl=10s
+        x.cn AAAA local cache=bypass ddns=1s ttl=1s";
+    let report = crate::explain::checks::check(&model, cases).unwrap();
+    assert_eq!(report["passed"], 9, "{report}");
+    p["resolution"] = json!({"ddns_limits":["fast.dyn.test 1","dyn.test 20"]});
+    let model = serde_json::from_value(p).unwrap();
+    let report =
+        crate::explain::checks::check(&model, "fast.dyn.test A local cache=off ddns=1s ttl=1s")
+            .unwrap();
+    assert_eq!(report["passed"], 1, "{report}");
+}
+
+#[test]
 fn srv_records_and_forwarding_preserve_service_semantics() {
     let mut p = policy();
     p["records"] = json!({"local_rr":[

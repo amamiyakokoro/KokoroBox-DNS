@@ -510,7 +510,7 @@ def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
         node = dict(server_name="resolver.test",transport="doh",dial_ip=HOST,port=server.addr[1])
         return dict(name="media",path="remote",upstreams=[node],cache_entries=0 if stacked else 128)
     opts = dict(cache_entries=128 if stacked else 0, response_ttl_max=3,
-                ddns_domains=[dynamic], ddns_ttl=1)
+                ddns_domains=[dynamic], ddns_ttl=1, ddns_limits=["tier.remote.example 2"])
     if storage:
         assert stacked
         opts["cache_ttl_max"] = 3
@@ -576,6 +576,17 @@ def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
         probe(warm, old if retained else new, 3, True, layer)
         probe(warm, old6 if retained else new6, 3, False, layer)
         probe(warm, old if retained else new, 3, False, "agh")
+        # Independent of the legacy 1s DDNS list. AGH can retain an answer
+        # even though direct queries immediately see the changed record.
+        tier = "child.tier.remote.example"
+        assert probe(tier, old, 2, True, "upstream") == 2
+        remote.records[tier, 1] = (0, 30, [new])
+        probe(tier, old, 2, False, "agh")
+        assert answers(backend, True, tier) == [(1, 2, ip_address(new).packed)]
+        assert remote.questions.count((tier, 1)) == 2
+        time.sleep(2.2)
+        assert probe(tier, new, 2, False, "upstream") == 2
+        print("PASS AGH holds per-suffix DDNS until expiry, backend bypasses", stacked, storage, flush=True)
         assert not local.questions
         # Exercise direct DoT separately so both SNI and relay checks are meaningful.
         assert answers(port, True, "cap.local.example") == [(1, 3, ip_address(local.ip).packed)]

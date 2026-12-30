@@ -611,6 +611,8 @@ const messages = new Map([
   ["略過 MosDNS 快取的網域", ["Domains that bypass the MosDNS cache","跳过 MosDNS 缓存的域名"]],
   ["每行一個後綴，含子網域。只略過後端快取，不改寫 TTL。AGH 仍可快取。", ["One suffix per line, including subdomains. Bypass the backend cache without changing TTLs. AGH can still cache responses.","每行一个后缀，含子域名。只跳过后端缓存，不改写 TTL。AGH 仍可缓存。"]],
   ["清單命中，略過 MosDNS 快取", ["List matched, bypassing the MosDNS cache","列表命中，跳过 MosDNS 缓存"]],
+  ["分網域 DDNS 上限", ["DDNS caps by domain","分域名 DDNS 上限"]],
+  ["每行填後綴和秒數（1–3600），可單獨使用。包含子網域，重疊時取最短上限。略過 MosDNS 快取，AGH 仍可快取。", ["Enter a suffix and seconds (1–3600) per line. Works on its own. Includes subdomains. The lowest matching cap wins. MosDNS skips its cache, but AGH can still cache replies.","每行填后缀和秒数（1–3600），可单独使用。包含子域名，重叠时取最短上限。跳过 MosDNS 缓存，AGH 仍可缓存。"]],
   ["動態 DNS 網域", ["Dynamic DNS domains","动态 DNS 域名"]],
   ["每行一個後綴，略過快取。指定網域時須一併設定 TTL 上限。", ["One suffix per line. Bypasses the MosDNS cache. Set a TTL cap when using this list.","每行一个后缀，跳过缓存。指定域名时须设置 TTL 上限。"]],
   ["MosDNS 快取 TTL 上限（秒）",["MosDNS cache TTL cap (seconds)","MosDNS 缓存 TTL 上限（秒）"]],

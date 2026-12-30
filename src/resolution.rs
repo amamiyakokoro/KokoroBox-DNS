@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -23,6 +23,7 @@ pub struct Resolution {
     pub cache_ttl_max: Option<u32>,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
+    ddns_limits: Vec<String>,
     pub cache_bypass_domains: Vec<String>,
     cache_bypass_types: Vec<String>,
     deny_ips: Vec<String>,
@@ -57,7 +58,86 @@ pub(crate) fn bypass_matchers(ddns: bool, listed: bool, types: &[u16]) -> Vec<St
     tests
 }
 
+// The cache guard needs one union. The response path needs one ceiling
+// per distinct TTL. Overlapping suffixes only shorten, never extend, TTLs.
+#[derive(Default)]
+pub(crate) struct DdnsPlan {
+    pub sets: Vec<Value>,
+    pub steps: Vec<Value>,
+}
+
 impl Resolution {
+    pub(crate) fn ddns_plan(&self) -> Result<DdnsPlan, String> {
+        if self.ddns_domains.is_empty() != self.ddns_ttl.is_none()
+            || self.ddns_ttl.is_some_and(|n| !(1..=3600).contains(&n))
+            || self
+                .ddns_domains
+                .iter()
+                .any(|s| !valid_name(s) || !s.contains('.'))
+        {
+            return Err("DDNS requires valid domain suffixes and ddns_ttl in 1..3600".into());
+        }
+        if self.ddns_limits.len() > 256 {
+            return Err("ddns_limits allows at most 256 rows".into());
+        }
+        let mut by_ttl = BTreeMap::new();
+        if let Some(ttl) = self.ddns_ttl {
+            by_ttl.insert(ttl, suffixes(&self.ddns_domains));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, line) in self.ddns_limits.iter().enumerate() {
+            let invalid = || {
+                format!("resolution.ddns_limits[{i}]: expected unique suffix and 1..3600 seconds")
+            };
+            let (name, value) = line.split_once(' ').ok_or_else(invalid)?;
+            let ttl = value.parse::<u32>().map_err(|_| invalid())?;
+            if !valid_name(name)
+                || !name.contains('.')
+                || !(1..=3600).contains(&ttl)
+                || ttl.to_string() != value
+                || !seen.insert(name.to_ascii_lowercase())
+            {
+                return Err(invalid());
+            }
+            by_ttl
+                .entry(ttl)
+                .or_default()
+                .push(format!("domain:{}", name.to_ascii_lowercase()));
+        }
+        if by_ttl.len() > 32 {
+            return Err("DDNS allows at most 32 distinct TTLs".into());
+        }
+        if !seen.is_empty()
+            && self
+                .ddns_domains
+                .iter()
+                .any(|s| seen.contains(&s.to_ascii_lowercase()))
+        {
+            return Err("ddns_limits duplicates a ddns_domains suffix".into());
+        }
+        let mut plan = DdnsPlan::default();
+        if by_ttl.is_empty() {
+            return Ok(plan);
+        }
+        let union: Vec<_> = by_ttl.values().flatten().collect();
+        plan.sets
+            .push(json!({"tag":"dynamic_names","type":"domain_set","args":{"exps":union}}));
+        let multiple = by_ttl.len() > 1;
+        for (ttl, names) in by_ttl {
+            let tag = if multiple {
+                let tag = format!("dynamic_ttl_{ttl}");
+                plan.sets
+                    .push(json!({"tag":tag,"type":"domain_set","args":{"exps":names}}));
+                tag
+            } else {
+                "dynamic_names".to_owned()
+            };
+            plan.steps
+                .push(json!({"matches":[format!("qname ${tag}")],"exec":format!("ttl 0-{ttl}")}));
+        }
+        Ok(plan)
+    }
+
     pub fn bypass_types(&self) -> Option<Vec<u16>> {
         let mut types = BTreeSet::new();
         for token in &self.cache_bypass_types {
@@ -135,7 +215,7 @@ impl Resolution {
         fallback: bool,
         query_log: bool,
         group_cache: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Value>, String> {
         if self
             .fallback_threshold_ms
             .is_some_and(|ms| !(1..=5000).contains(&ms))
@@ -166,15 +246,7 @@ impl Resolution {
         {
             return Err("response_ttl_max must be in 1..86400 seconds".into());
         }
-        if self.ddns_domains.is_empty() != self.ddns_ttl.is_none()
-            || self.ddns_ttl.is_some_and(|n| !(1..=3600).contains(&n))
-            || self
-                .ddns_domains
-                .iter()
-                .any(|s| !valid_name(s) || !s.contains('.'))
-        {
-            return Err("DDNS requires valid domain suffixes and ddns_ttl in 1..3600".into());
-        }
+        let ddns = self.ddns_plan()?;
         if self
             .cache_bypass_domains
             .iter()
@@ -192,9 +264,7 @@ impl Resolution {
             plugins.push(json!({"tag":"uncached_names","type":"domain_set",
                 "args":{"exps":suffixes(&self.cache_bypass_domains)}}));
         }
-        if !self.ddns_domains.is_empty() {
-            plugins.push(json!({"tag":"dynamic_names","type":"domain_set","args":{"exps":suffixes(&self.ddns_domains)}}));
-        }
+        plugins.extend(ddns.sets);
         ip_set(
             plugins,
             "unsafe_ips",
@@ -254,7 +324,7 @@ impl Resolution {
                 "threshold":self.fallback_threshold_ms.unwrap_or(500),
                 "always_standby":self.fallback_always_standby.unwrap_or(true)}}));
         }
-        Ok(())
+        Ok(ddns.steps)
     }
 
     pub fn route(
@@ -264,11 +334,12 @@ impl Resolution {
         check_cname: bool,
         group_guard: Option<Value>,
         cache: crate::policy::RouteCache,
+        ddns_steps: &[Value],
     ) {
         let cache_entries = cache.entries;
         let mut steps = Vec::new();
         let bypass = bypass_matchers(
-            self.ddns_ttl.is_some(),
+            !ddns_steps.is_empty(),
             !self.cache_bypass_domains.is_empty(),
             &self.bypass_types().expect("validated in prepare"),
         );
@@ -344,7 +415,7 @@ impl Resolution {
         if check_cname
             || capped
             || restricted
-            || self.ddns_ttl.is_some()
+            || !ddns_steps.is_empty()
             || cache.response.is_some()
             || !self.deny_ips.is_empty()
         {
@@ -359,11 +430,7 @@ impl Resolution {
             if check_cname {
                 steps.push(json!({"matches":["cname $cname_targets"],"exec":"goto blocked"}));
             }
-            if let Some(max) = self.ddns_ttl {
-                steps.push(
-                    json!({"matches":["qname $dynamic_names"],"exec":format!("ttl 0-{max}")}),
-                );
-            }
+            steps.extend_from_slice(ddns_steps);
             // Keep the client cap outside the cache continuation. Both cache
             // hits and misses are clamped, without shortening stored entries.
             if let Some(max) = cache.response {
