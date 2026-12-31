@@ -938,7 +938,7 @@ def check_typed_routes(tab, lang):
     assert tab.js("""(() => {
         const c=el('rule_qtype'); c.focus();
         return document.activeElement===c && c.labels.length===1 && !c.value &&
-            c.getAttribute('aria-describedby')==='rule_scope_hint' && c.options.length===9;
+            c.getAttribute('aria-describedby')==='rule_scope_hint' && c.options.length===10 && [...c.options].some(o=>o.value==='CAA');
     })()""")
     assert tab.js("el('rule_qtype').labels[0].textContent") == {
         "en":"Record type constraint", "zh-Hans":"限定记录类型","zh-Hant":"限定記錄類型"}[lang]
@@ -1283,11 +1283,15 @@ def check_languages(tab, editor, tmp):
         check_overview(tab, lang, hasattr(editor, "pid"))
         assert tab.js("el('live_kind').getAttribute('aria-describedby')==='live_binding_hint' && el('live_kind').labels.length===1")
         assert {"en":"Connectivity is untested","zh-Hant":"未測試連線","zh-Hans":"未测试连接"}[lang] in tab.text("live_binding_hint")
+        assert "CAA" in tab.text("live_binding_hint")
+        assert tab.js("""['live_kind','typed_kind','test_qtype'].every(id=>el(id).labels.length===1 &&
+            [...el(id).options].some(o=>o.value==='CAA'))""")
         assert tab.js("el('live_result').getAttribute('aria-atomic')==='true'")
         alias_only = dict(transport="udp", listen_port=15353, status="NOERROR", rcode=0, elapsed_us=0,
                           qtype=64, answers=[dict(owner="a.test.",type=5,value="b.test.",ttl=1)], answer_count=1)
         marker = {"en":"contains no SVCB", "zh-Hant":"未包含所查的 SVCB", "zh-Hans":"没有所查的 SVCB"}[lang]
         assert marker in tab.js(f"describeAnswer({json.dumps(alias_only)})")
+        assert marker.replace("SVCB","CAA") in tab.js(f"describeAnswer({json.dumps(dict(alias_only,qtype=257))})")
         for partial in [dict(answer_count=65), dict(truncated=True), dict(status="REFUSED",rcode=5)]:
             assert marker not in tab.js(f"describeAnswer({json.dumps(dict(alias_only,**partial))})")
         assert tab.text("show_route_test") == {"en":"Test routing","zh-Hant":"分流試算","zh-Hans":"分流试算"}[lang]
@@ -1382,6 +1386,22 @@ def check_languages(tab, editor, tmp):
         label = {"en":"Bypass cache by domain and type","zh-Hant":"按網域和類型略過快取",
                  "zh-Hans":"按域名和类型跳过缓存"}[lang]
         assert label in tab.js("el('cache_bypass_rules').labels[0].textContent")
+        assert "CAA" in tab.text("bypass_type_hint")
+        tab.fill("test_qtype","CAA")
+        tab.fill("test_name","verify.test")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert {"en":"Type number above 255","zh-Hans":"类型编号大于 255",
+                "zh-Hant":"類型編號大於 255"}[lang] in tab.text("test_result"),tab.text("test_result")
+        assert tab.js("""[undefined,null,1,false,true].every(high=>describeRoute({route:'remote',qtype:257,
+            lookup:{upstreams:[],cache_source:'resolution',cache_entries:64,cache_enabled:true,
+            cache_eligible:true,cache_ttl_max:null,ddns_enabled:false,ddns_ttl:null,cache_bypass_high_type:high}
+            }).includes(t("無法判定快取或 DDNS 設定")))""")
+        tab.fill("route_cases","verify.test CAA remote cache=bypass cache_ttl=off")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary + " 1 / 1" in tab.text("batch_result"),tab.text("batch_result")
+        print("PASS CAA cache bypass, unknown evidence and batch routing",lang,flush=True)
         tab.fill("cache_bypass_rules", "TXT verify.test")
         tab.fill("test_qtype", "TXT")
         tab.fill("test_name", "x.verify.test")
@@ -2458,6 +2478,7 @@ def live_lookup(tab, root):
             assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
             for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example."),
                                             ("SRV",33,b"\x00\x01\x00\x02\x01\xbb\x03api\x04test\x00","1 2 443 api.test."),
+                                            ("CAA",257,b"\x80\x05issue<b>\n",'128 issue "<b>\\010"'),
                                             ("SVCB",64,b"\0\0\x03api\x04test\0","0 api.test."),
                                             ("HTTPS",65,b"\0\1\0\0\1\0\4\3<b>\0\3\0\2\1\xbb","1 . alpn=<b> port=443")]:
                 tab.fill("live_kind",kind)
@@ -2465,7 +2486,7 @@ def live_lookup(tab, root):
                 packet, peer = udp.recvfrom(512)
                 assert packet[12:] == question("isolated.example",code)[12:]
                 wire = (packet[:2]+b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00"+packet[12:] +
-                        b"\xc0\x0c"+bytes([0,code,0,1,0,0,0,0,0,len(rdata)])+rdata)
+                        b"\xc0\x0c"+code.to_bytes(2,"big")+bytes([0,1,0,0,0,0,0,len(rdata)])+rdata)
                 udp.sendto(wire,peer)
                 tab.wait("el('live_result').textContent.includes('TTL 0 s')")
                 assert shown in tab.text("live_result") and kind in tab.text("live_result")

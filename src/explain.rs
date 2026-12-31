@@ -226,10 +226,12 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     let types = p.policy.cache_bypass_types()?;
     let type_match = (entries > 0 && !types.is_empty()).then(|| types.contains(&kind));
     let scoped = entries > 0 && !p.scoped.steps.is_empty();
-    let guards: Vec<_> = crate::resolution::bypass_matchers(ddns_enabled, has_list, &types, scoped)
-        .iter()
-        .map(|expr| format!("!{expr}"))
-        .collect();
+    let guards = crate::resolution::cache_guards(&crate::resolution::bypass_matchers(
+        ddns_enabled,
+        has_list,
+        &types,
+        scoped,
+    ));
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
     let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
     let outer = if let Some(max) = settings.response {
@@ -332,7 +334,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
                 || args["size"] != entries
                 || args["lazy_cache_ttl"] != 0
                 || first_step["exec"] != format!("${cache_tag}")
-                || first_step.get("matches") != (!guards.is_empty()).then(|| json!(guards)).as_ref()
+                || first_step["matches"] != json!(guards)
             {
                 return None;
             }
@@ -440,7 +442,12 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     } = cache_plan(p, route, name, kind)?;
     let entries = settings.entries;
     let cache_enabled = entries > 0;
-    let bypass = ttl.is_some() || listed || type_match == Some(true) || rule_match == Some(true);
+    let high_type = cache_enabled && kind > u8::MAX.into();
+    let bypass = high_type
+        || ttl.is_some()
+        || listed
+        || type_match == Some(true)
+        || rule_match == Some(true);
     let cache = !bypass && cache_enabled;
     let first = if cache { "cache_miss" } else { "lookup" };
     let group_plan = route
@@ -544,6 +551,9 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     });
     if (1..64).contains(&entries) {
         info["cache_size_warning"] = json!("below_shard_count");
+    }
+    if high_type {
+        info["cache_bypass_high_type"] = json!(true);
     }
     if let Some(hit) = rule_match {
         info["cache_bypass_rule_match"] = json!(hit);
@@ -972,8 +982,8 @@ fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
     if !valid_name(&query) && !crate::records::valid_rr_owner(&query) {
         return Err("invalid query name");
     }
-    let kind =
-        qtype(kind).ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS or 1..65535")?;
+    let kind = qtype(kind)
+        .ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS, CAA or 1..65535")?;
     Ok((query, kind))
 }
 
@@ -1437,6 +1447,8 @@ mod tests {
         for (index, replacement) in [
             (0, json!([])),
             (0, json!(["!qtype 1"])),
+            (0, json!(["!qtype 16"])),
+            (3, json!(["rcode 0", "!qtype 16"])),
             (3, json!(["rcode 0"])),
         ] {
             let mut chain = original.tags["remote_lookup"].clone();
@@ -1445,6 +1457,7 @@ mod tests {
             let mut plugins = Plugins::load(&config, &policy).unwrap();
             plugins.tags.insert("remote_lookup", &chain);
             assert!(dispatch(&plugins, "x.test", 16).is_none());
+            assert!(dispatch(&plugins, "x.test", 257).is_none());
         }
     }
 

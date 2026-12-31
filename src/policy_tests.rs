@@ -1,4 +1,5 @@
 use super::*;
+use crate::resolution::CACHE_QTYPES;
 
 const EXAMPLE: &str = include_str!("../examples/policy.json");
 
@@ -961,7 +962,11 @@ fn cache_markers_are_opt_in_and_separate_ddns_from_misses() {
     assert_eq!(steps[2]["matches"], json!(["qname $dynamic_names"]));
     assert_eq!(
         steps[3]["matches"],
-        json!(["!has_resp", "!qname $dynamic_names"])
+        json!(["!qname $dynamic_names", format!("!{}", *CACHE_QTYPES)])
+    );
+    assert_eq!(
+        steps[4]["matches"],
+        json!(["!has_resp", "!qname $dynamic_names", *CACHE_QTYPES])
     );
     let model = serde_json::from_value(p.clone()).unwrap();
     for (name, expected) in [("dynamic.example", "bypass"), ("other.example", "lookup")] {
@@ -2573,7 +2578,7 @@ fn cache_is_per_route_and_ddns_bypasses_cache_before_ttl_cap() {
         let inner = plugin(&cfg, &lookup)["args"].as_array().unwrap();
         assert_eq!(
             inner[0],
-            json!({"matches":["!qname $dynamic_names"],"exec":format!("${cache}")})
+            json!({"matches":["!qname $dynamic_names",*CACHE_QTYPES],"exec":format!("${cache}")})
         );
         assert_eq!(inner[1], json!({"matches":["has_resp"],"exec":"accept"}));
         assert_eq!(
@@ -2637,6 +2642,66 @@ fn scoped_bypass_pairs_are_strict_and_legacy_defaults_are_stable() {
 }
 
 #[test]
+fn caa_routes_filters_and_cache_type_boundaries() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":128,"cache_ttl_max":2,"cache_log":true,
+        "response_ttl_max":10,"cache_bypass_domains":["fresh.test"],"local_ips":["192.0.2.0/24"]});
+    p["query_log"] = json!(true);
+    p["filter"] = json!({"enabled":true,"response":"nodata","rules":["||ads.test^$dnstype=CAA","@@||ok.ads.test^$dnstype=CAA"]});
+    p["upstream_groups"] = json!([{"name":"edge","path":"direct","upstreams":[p["local"]]},
+        {"name":"off","path":"direct","cache_entries":0,"upstreams":[p["local"]]}]);
+    p["ordered_rules"] = json!([
+        "local qtype:CAA domain:split.test",
+        "group:edge domain:edge.test",
+        "group:off domain:off.test",
+        "gray domain:gray.test",
+        "fallback domain:fallback.test",
+        "refused qtype:CAA domain:reject.test"
+    ]);
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    let cases = "split.test CAA local 1 cache=bypass cache_ttl=off ttl=10s
+        split.test A remote cache=eligible cache_ttl=2s
+        edge.test 257 group:edge cache=bypass
+        off.test caa group:off cache=off
+        gray.test CAA gray cache=bypass
+        fallback.test CAA fallback cache=bypass
+        ads.test CAA blocked cache=none
+        ads.test A remote cache=eligible
+        ok.ads.test CAA remote cache=bypass
+        reject.test CAA refused cache=none
+        x.test 255 remote cache=eligible
+        x.test 256 remote cache=bypass
+        x.test 65535 remote cache=bypass";
+    assert_eq!(
+        crate::explain::checks::check(&model, cases).unwrap()["passed"],
+        13
+    );
+    let r = crate::explain::predict(&model, "fresh.test", "CAA").unwrap();
+    assert_eq!(r["qtype"], 257);
+    assert_eq!(r["lookup"]["cache_bypass_high_type"], true);
+    assert_eq!(r["lookup"]["cache_bypass_match"], true);
+    assert_eq!(r["lookup"]["cache_log"], "bypass");
+    let cfg = model.compile().unwrap();
+    let types = plugin(&cfg, "remote_lookup")["args"][0]["matches"][1]
+        .as_str()
+        .unwrap()
+        .strip_prefix("qtype ")
+        .unwrap();
+    assert!(types
+        .split_whitespace()
+        .map(|s| s.parse::<u16>().unwrap())
+        .eq(1..=255));
+    for (field, bad) in [
+        ("cache_bypass_rules", "CAA x.test"),
+        ("cache_bypass_types", "CAA"),
+    ] {
+        let mut copy = p.clone();
+        copy["resolution"][field] = json!([bad]);
+        assert!(compile(copy).is_err());
+    }
+}
+
+#[test]
 fn cache_type_bypass_is_optional_validated_and_disjoint_in_logs() {
     let mut p = policy();
     p["resolution"] = json!({"cache_entries":128});
@@ -2665,7 +2730,11 @@ fn cache_type_bypass_is_optional_validated_and_disjoint_in_logs() {
     ] {
         let plan = crate::explain::predict(&model, "x.test", kind).unwrap();
         assert_eq!(plan["lookup"]["cache_bypass_type_match"], kind != "65535");
-        assert_eq!(plan["lookup"]["cache_eligible"], kind == "65535");
+        assert_eq!(plan["lookup"]["cache_eligible"], false);
+        assert_eq!(
+            plan["lookup"].get("cache_bypass_high_type").is_some(),
+            kind == "65535"
+        );
     }
     p["query_log"] = json!(true);
     p["resolution"] = json!({"cache_entries":128,"cache_bypass_types":["AAAA","TXT"],
@@ -2674,14 +2743,17 @@ fn cache_type_bypass_is_optional_validated_and_disjoint_in_logs() {
     let cfg = compile(p.clone()).unwrap();
     let seq = &plugin(&cfg, "remote_lookup")["args"];
     let names = "!qname $dynamic_names $uncached_names";
-    assert_eq!(seq[0]["matches"], json!([names, "!qtype 16 28"]));
+    assert_eq!(
+        seq[0]["matches"],
+        json!([names, "!qtype 16 28", *CACHE_QTYPES])
+    );
     assert_eq!(
         seq[3],
         json!({"matches":[names,"qtype 16 28"],"exec":"query_summary kbox_cache_bypass"})
     );
     assert_eq!(
-        seq[4]["matches"],
-        json!(["!has_resp", names, "!qtype 16 28"])
+        seq[5]["matches"],
+        json!(["!has_resp", names, "!qtype 16 28", *CACHE_QTYPES])
     );
     let model = serde_json::from_value(p).unwrap();
     let report = crate::explain::predict(&model, "x.fresh.test", "AAAA").unwrap();
@@ -2723,7 +2795,10 @@ fn bypass_without_ddns_preserves_ttl_and_rejects_invalid_suffixes() {
     );
     for tag in ["local_route", "remote_route"] {
         let seq = &plugin(&cfg, tag)["args"];
-        assert_eq!(seq[0]["matches"], json!(["!qname $uncached_names"]));
+        assert_eq!(
+            seq[0]["matches"],
+            json!(["!qname $uncached_names", *CACHE_QTYPES])
+        );
         assert!(!seq.to_string().contains("ttl "));
     }
     let model = serde_json::from_value(p).unwrap();
@@ -2843,8 +2918,8 @@ fn cache_ttl_requires_storage_and_preserves_unset_behaviour() {
         assert_eq!(
             plugin(&cfg, "group_edge_lookup")["args"],
             json!([
-              {"exec":"$group_edge_cache"},{"matches":["has_resp"],"exec":"accept"},
-              {"exec":"$group_edge_tls"},{"matches":["rcode 0"],"exec":format!("ttl 0-{max}")}
+              {"matches":[*CACHE_QTYPES],"exec":"$group_edge_cache"},{"matches":["has_resp"],"exec":"accept"},
+              {"exec":"$group_edge_tls"},{"matches":["rcode 0",*CACHE_QTYPES],"exec":format!("ttl 0-{max}")}
             ])
         );
     }
@@ -2908,7 +2983,7 @@ fn ttl_cap_and_caching_are_independent() {
     assert_eq!(
         plugin(&cfg, "local_route")["args"],
         json!([
-            {"exec":"$local_cache"},{"matches":["has_resp"],"exec":"accept"},{"exec":"$local_tls"}
+            {"matches":[*CACHE_QTYPES],"exec":"$local_cache"},{"matches":["has_resp"],"exec":"accept"},{"exec":"$local_tls"}
         ])
     );
     for ttl in [1, 3600] {

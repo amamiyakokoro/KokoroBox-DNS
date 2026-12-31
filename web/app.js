@@ -555,7 +555,7 @@ function updateField(field, value) {
 }
 function splitRule(line) {
   if (line === "nxdomain qtype:65") return {action:"nxdomain", kind:"qtype", value:"65"};
-  const match = /^(local|remote|gray|fallback|nodata|refused|nxdomain|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT|SRV) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
+  const match = /^(local|remote|gray|fallback|nodata|refused|nxdomain|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT|SRV|CAA) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
   if (!match) return null;
   const [,action,qtype,kind,value] = match;
   return {action,qtype,kind,value};
@@ -1159,7 +1159,7 @@ async function cacheNext(mode) {
 }
 el("skip_snapshot").onclick = () => cacheNext("cold");
 el("keep_snapshot").onclick = () => cacheNext("save");
-const recordTypes = {1:"A", 5:"CNAME", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA", 33:"SRV", 64:"SVCB", 65:"HTTPS"};
+const recordTypes = {1:"A", 5:"CNAME", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA", 33:"SRV", 64:"SVCB", 65:"HTTPS", 257:"CAA"};
 function describeAnswer(result) {
   const lines = [result.transport.toUpperCase() + " · 127.0.0.1:" + result.listen_port +
     " · " + result.status + " (" + result.rcode + ") · " + (result.elapsed_us / 1000).toFixed(2) + " ms"];
@@ -1169,7 +1169,7 @@ function describeAnswer(result) {
       lines.push([r.owner, recordTypes[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
     }
     if (result.answer_count > result.answers.length) lines.push(t("只顯示前 64 筆回答。"));
-    else if ([64,65].includes(result.qtype) && result.rcode === 0 &&
+    else if ([64,65,257].includes(result.qtype) && result.rcode === 0 &&
              !result.answers.some(r => r.type === result.qtype)) {
       lines.push(t("回覆未包含所查的 {0} 記錄。",recordTypes[result.qtype]));
     }
@@ -2095,7 +2095,7 @@ function describeRoute(result) {
   const reasons = {suppress_aaaa_domains:"命中 AAAA 停用清單", suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
     hosts:"Hosts", local_rr:"本地 A／AAAA／TXT／MX／SRV", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
-  const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason);
+  const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason || "情境資料缺漏或矛盾，無法判定。");
   const title = result.route === "group"
     ? (result.lookup?.group ? "group:" + result.lookup.group : t("無法判定上游路徑"))
     : t(routes[result.route] || result.route);
@@ -2147,6 +2147,7 @@ function describeRoute(result) {
     const hasMax = max !== undefined || lookup.effective_ttl_max !== undefined;
     const listed = lookup.cache_bypass_match;
     const typed = lookup.cache_bypass_type_match;
+    const high = lookup.cache_bypass_high_type;
     const scoped = lookup.cache_bypass_rule_match;
     const storage = lookup.cache_ttl_max;
     const size = lookup.cache_entries;
@@ -2158,6 +2159,8 @@ function describeRoute(result) {
           (lookup.cache_eligible && (storage === null || storage > groupStorage)))) ||
         (groupResponse !== undefined && (!validGroupCap(groupResponse) || !hasMax || max > groupResponse)) ||
         (custom ? result.route !== "group" || size % 64 !== 0 : lookup.cache_source !== "resolution") ||
+        !Number.isInteger(result.qtype) || result.qtype < 1 || result.qtype > 65535 ||
+        high !== (lookup.cache_enabled && result.qtype > 255 ? true : undefined) ||
         [listed,typed,scoped].some(hit => hit !== undefined && (!lookup.cache_enabled || typeof hit !== "boolean")) ||
         (storage !== null && (!lookup.cache_eligible || !Number.isInteger(storage) || storage < 1 || storage > 86400)) ||
         (suffix != null && (!Number.isInteger(suffix) || suffix < 1 || suffix > 86400 || !hasMax || max > suffix)) ||
@@ -2165,12 +2168,13 @@ function describeRoute(result) {
         lookup.effective_ttl_max !== (capped ? Math.min(cap, max) : max))) ||
         typeof lookup.cache_enabled !== "boolean" || typeof lookup.ddns_enabled !== "boolean" ||
         (cap !== null && (!capped || !lookup.ddns_enabled)) ||
-        lookup.cache_eligible !== (lookup.cache_enabled && !capped && !listed && !typed && !scoped)) {
+        lookup.cache_eligible !== (lookup.cache_enabled && !capped && !listed && !typed && !scoped && !high)) {
       lines.push(t("無法判定快取或 DDNS 設定"));
     } else {
       if (!lookup.cache_enabled) lines.push(t("未啟用路徑快取"));
       else if (lookup.cache_eligible) lines.push(t("符合快取條件"));
       else {
+        if (high) lines.push(t("類型編號大於 255，略過 MosDNS 快取"));
         if (typed) lines.push(t("查詢類型命中，略過 MosDNS 快取"));
         if (listed) lines.push(t("清單命中，略過 MosDNS 快取"));
         if (capped) lines.push(t("動態 DNS 略過快取"));

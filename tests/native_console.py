@@ -1270,6 +1270,35 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_caa_routing_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        settings = dict(ordered_rules=["local qtype:CAA domain:split.test"],
+                        resolution=dict(cache_entries=128,cache_ttl_max=2),
+                        filter=dict(enabled=True,response="nodata",rules=["||blocked.split.test^$dnstype=CAA"]))
+        body = dict(revision=0, settings=settings)
+        with f.running():
+            trial = dict(body,name="split.test",qtype="CAA")
+            result = f.api("explain",trial)
+            self.assertEqual(result,reference.request("/api/explain",trial))
+            self.assertEqual((result["qtype"],result["rule"],result["route"]),(257,1,"local"))
+            self.assertTrue(result["lookup"]["cache_bypass_high_type"])
+            batch = dict(body,cases="split.test 257 local 1 cache=bypass cache_ttl=off\n"
+                         "split.test A remote cache=eligible cache_ttl=2s\nblocked.split.test CAA blocked")
+            report = f.api("route-check",batch)
+            self.assertEqual(report["passed"],3)
+            self.assertEqual(report,reference.request("/api/route-check",batch))
+            preview = f.api("preview",body)
+            self.assertEqual(preview,reference.request("/api/preview",body))
+            self.assertEqual(preview["counts"]["deny_257"],1)
+            a,b = f.api("save",body),reference.request("/api/save",body)
+            self.assertEqual((f.workspace/a["folder"]/"mosdns.json").read_bytes(),
+                             (reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+            self.assertEqual(f.api("explain-active",dict(name="split.test",qtype="CAA"))["route"],"remote")
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_typed_filters_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

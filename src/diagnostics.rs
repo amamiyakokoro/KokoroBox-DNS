@@ -113,9 +113,9 @@ impl Language {
             crate::explain::INVALID_ANSWER => ("請輸入 1 至 32 個與 A 或 AAAA 相符的回覆 IP，限 2048 位元組","请输入 1 至 32 个与 A 或 AAAA 匹配的响应 IP，限 2048 字节"),
             "--answer-ips and --proxy on both require stdin" => ("--answer-ips 和 --proxy on 都需要標準輸入，無法併用","--answer-ips 和 --proxy on 都需要标准输入，无法同时使用"),
             "invalid query name" => ("查詢名稱無效", "查询名称无效"),
-            "expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS or 1..65535" => (
-                "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS 或 1..65535",
-                "查询类型须为 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS 或 1..65535",
+            "expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS, CAA or 1..65535" => (
+                "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS、CAA 或 1..65535",
+                "查询类型须为 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS、CAA 或 1..65535",
             ),
             "missing plugins" => ("缺少外掛清單", "缺少插件清单"),
             "missing tag" => ("缺少外掛標籤", "缺少插件标签"),

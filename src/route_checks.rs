@@ -58,6 +58,7 @@ fn cache_settings(lookup: &Value) -> Option<(&'static str, String, String, Strin
     };
     let mut bypass = !ttl.is_null();
     for key in [
+        "cache_bypass_high_type",
         "cache_bypass_match",
         "cache_bypass_type_match",
         "cache_bypass_rule_match",
@@ -444,7 +445,12 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let (cache_mode, ddns_cap, effective_cap, storage) = if path.via == "none" {
             ("none", "none".into(), "none".into(), "none".into())
         } else {
-            cache_settings(&result["lookup"]).ok_or("unsupported compiled policy")?
+            let lookup = &result["lookup"];
+            let high = kind > u8::MAX.into() && lookup["cache_enabled"] == true;
+            if lookup.get("cache_bypass_high_type") != high.then_some(&Value::Bool(true)) {
+                return Err("unsupported compiled policy".into());
+            }
+            cache_settings(lookup).ok_or("unsupported compiled policy")?
         };
         let suffix_cap = match (
             path.via,

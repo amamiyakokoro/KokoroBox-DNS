@@ -475,6 +475,55 @@ def group_cname_checks(root, core, agh, openssl):
     print("PASS group CNAME: A/AAAA backup, AGH + MosDNS cache, final SERVFAIL, recovery, IP and global controls", flush=True)
 
 
+def caa_checks(root, core, agh, openssl):
+    """Same-owner A and CAA must remain independent in either query order."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    opts = dict(cache_entries=4096, cache_log=True, cache_ttl_max=5, response_ttl_max=20,
+                cache_bypass_domains=["fresh.test"])
+    filtering = dict(enabled=True, response="nodata", rules=["||filtered.test^$dnstype=CAA"])
+    rules = ["remote qtype:CAA full:split.test", "remote domain:proxy.test"]
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  opts, ordered=rules, filtering=filtering) as backend, \
+            frontend(root, agh, backend, cache=False) as front:
+        session = root / "policy.web" / "session.json"
+        def ask(name, transport):
+            return json.loads(subprocess.check_output(
+                [CLI, "query", session, name, "CAA", transport], timeout=10))
+        initial = b"\0\x05issueca.test"
+        changed = b"\x80\x09issuewild;"
+        for server, name, order in [(local,"office.test",(1,257)), (remote,"proxy.test",(257,1))]:
+            server.records[name,257] = (0,60,[initial])
+            for kind in order:
+                row, = answers(backend, False, name, kind)
+                assert row == ((1,5,ip_address(server.ip).packed) if kind == 1 else (257,20,initial)), row
+            server.records[name,257] = (0,60,[changed])
+            result = ask(name, "tcp")
+            assert result["qtype"] == 257 and not result["truncated"]
+            assert result["answers"] == [dict(owner=name+".", type=257, ttl=20, value='128 issuewild ";"')], result
+            assert answers(front, False, name, 257) == [(257,20,changed)]
+            assert answers(front, True, name, 257) == [(257,20,changed)]
+            row, = answers(backend, True, name, 1)
+            assert row[0] == 1 and row[2] == ip_address(server.ip).packed
+            assert server.questions.count((name,1)) == 1 and server.questions.count((name,257)) == 4
+        # Overlap with an explicit bypass must only log one bypass.
+        assert ask("fresh.test", "udp")["answer_count"] == 0
+        counts = json.loads(subprocess.check_output([CLI, "metrics", session]))["cache"]
+        assert (counts["hit"],counts["miss"],counts["bypass"]) == (2,2,9), counts
+        remote.records["split.test",257] = (0,60,[initial])
+        assert ask("split.test","udp")["answers"][0]["value"] == '0 issue "ca.test"'
+        assert answers(backend,True,"split.test")[0][2] == ip_address(local.ip).packed
+        assert ("split.test",257) not in local.questions and ("split.test",1) not in remote.questions
+        assert not answers(backend,False,"filtered.test",257)
+        assert not any(("filtered.test",257) in s.questions for s in (local,remote))
+    check_connections(local, remote, relay, True)
+    print("PASS CAA: managed CLI, AGH UDP/TCP, A cache isolation, bypass counts, TTL, typed filter and DoT/proxied DoH split", flush=True)
+
+
 def binding_checks(root, core, agh, openssl):
     """Query real managed DNS by type. No client should follow targets or hints."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -953,6 +1002,8 @@ if __name__ == "__main__":
         suffix_response_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         group_cname_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        caa_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         binding_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

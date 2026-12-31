@@ -59,6 +59,31 @@ fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
 // Reserved for our per-query, in-core cache decision. No socket or packet marks.
 const BYPASS_MARK: &str = "mark 1";
 
+// MosDNS v5.3.4 cache keys retain only the low byte of QTYPE.
+// The qtype matcher accepts an explicit set of integers, not ranges.
+// Only let 1..=255 enter the cache or its storage TTL path.
+pub(crate) static CACHE_QTYPES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    use std::fmt::Write;
+    let mut expr = String::from("qtype");
+    for n in 1..=u8::MAX {
+        write!(expr, " {n}").unwrap();
+    }
+    expr
+});
+
+pub(crate) fn cache_guards(bypass: &[String]) -> Vec<String> {
+    bypass
+        .iter()
+        .map(|expr| format!("!{expr}"))
+        .chain(std::iter::once(CACHE_QTYPES.clone()))
+        .collect()
+}
+
+// The optional bypass controls only apply to types that can enter the cache.
+fn selectable_type(name: &str) -> Option<u16> {
+    crate::policy::record_type(name).filter(|&n| n <= u8::MAX.into())
+}
+
 // Each matcher is an independent reason to skip the cache.
 pub(crate) fn bypass_matchers(
     ddns: bool,
@@ -158,7 +183,7 @@ impl Resolution {
                 format!("resolution.cache_bypass_rules[{i}]: expected unique query type and suffix")
             };
             let (kind, suffix) = row.split_once(' ').ok_or_else(invalid)?;
-            let code = crate::policy::record_type(kind).ok_or_else(invalid)?;
+            let code = selectable_type(kind).ok_or_else(invalid)?;
             let suffix = suffix.to_ascii_lowercase();
             if !crate::records::valid_rr_owner(&suffix)
                 || !by_type
@@ -235,7 +260,7 @@ impl Resolution {
     pub fn bypass_types(&self) -> Option<Vec<u16>> {
         let mut types = BTreeSet::new();
         for token in &self.cache_bypass_types {
-            if !types.insert(crate::policy::record_type(token)?) {
+            if !types.insert(selectable_type(token)?) {
                 return None;
             }
         }
@@ -448,7 +473,7 @@ impl Resolution {
             &self.bypass_types().expect("validated in prepare"),
             scoped,
         );
-        let guards: Vec<_> = bypass.iter().map(|expr| format!("!{expr}")).collect();
+        let guards = cache_guards(&bypass);
         if cache_entries > 0 {
             if scoped {
                 steps.push(json!({"exec":"$scoped_bypass"}));
@@ -456,11 +481,7 @@ impl Resolution {
             let cache = format!("{name}_cache");
             plugins.push(json!({"tag":cache,"type":"cache",
                 "args":{"size":cache_entries,"lazy_cache_ttl":0}}));
-            let mut call = json!({"exec":format!("${cache}")});
-            if !guards.is_empty() {
-                call["matches"] = json!(guards);
-            }
-            steps.push(call);
+            steps.push(json!({"exec":format!("${cache}"),"matches":guards}));
             // Observe the response before any forwarding. A miss only means
             // the continuation needs a lookup, not that a record will be stored.
             if self.cache_log {
@@ -472,6 +493,10 @@ impl Resolution {
                     matches.push(expr.clone());
                     steps.push(json!({"matches":matches,"exec":"query_summary kbox_cache_bypass"}));
                 }
+                // Count a high type only if no earlier bypass reason fired.
+                let mut high = guards[..bypass.len()].to_vec();
+                high.push(format!("!{}", *CACHE_QTYPES));
+                steps.push(json!({"matches":high,"exec":"query_summary kbox_cache_bypass"}));
                 miss.extend(guards.iter().cloned());
                 steps.push(json!({"matches":miss,"exec":"query_summary kbox_cache_miss"}));
             }

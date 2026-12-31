@@ -374,6 +374,7 @@ pub(crate) fn record_type(token: &str) -> Option<u16> {
         "SRV" => Some(33),
         "SVCB" => Some(64),
         "HTTPS" => Some(65),
+        "CAA" => Some(257),
         _ => None,
     }
 }

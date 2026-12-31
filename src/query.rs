@@ -80,28 +80,46 @@ fn read_name(data: &[u8], pos: &mut usize, compressed: bool) -> Option<String> {
 // TXT is a list of opaque character-strings. Keep segment boundaries
 // and never insert control bytes or lossy UTF-8 into a terminal or browser.
 fn txt(mut data: &[u8]) -> Option<String> {
-    use std::fmt::Write;
     let mut out = String::new();
     while let Some((&len, rest)) = data.split_first() {
         let (part, tail) = rest.split_at_checked(len as usize)?;
         if !out.is_empty() {
             out.push(' ');
         }
-        out.push('"');
-        for &byte in part {
-            match byte {
-                b'"' | b'\\' => {
-                    out.push('\\');
-                    out.push(byte as char);
-                }
-                32..=126 => out.push(byte as char),
-                _ => write!(out, "\\{byte:03}").ok()?,
-            }
-        }
-        out.push('"');
+        quoted(&mut out, part);
         data = tail;
     }
     (!out.is_empty()).then_some(out)
+}
+
+fn quoted(out: &mut String, part: &[u8]) {
+    use std::fmt::Write;
+    out.push('"');
+    for &byte in part {
+        match byte {
+            b'"' | b'\\' => {
+                out.push('\\');
+                out.push(byte as char);
+            }
+            32..=126 => out.push(byte as char),
+            _ => write!(out, "\\{byte:03}").unwrap(),
+        }
+    }
+    out.push('"');
+}
+
+// Preserve the raw flags and the entire value, including unknown tags.
+// A CAA value is not an array of TXT character-strings.
+fn caa(data: &[u8]) -> Option<String> {
+    let (&flags, rest) = data.split_first()?;
+    let (&len, rest) = rest.split_first()?;
+    let (tag, value) = rest.split_at_checked(usize::from(len))?;
+    if tag.is_empty() || !tag.iter().all(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    let mut out = format!("{flags} {} ", std::str::from_utf8(tag).ok()?);
+    quoted(&mut out, value);
+    Some(out)
 }
 
 // RFC 9460 diagnostic presentation only. Never follow an alias, use an
@@ -241,6 +259,7 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
                     28 => Some(Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?).to_string()),
                     16 => Some(txt(bytes)?),
                     64 | 65 => Some(service_binding(bytes)?),
+                    257 => Some(caa(bytes)?),
                     33 => {
                         let priority = number(bytes, 0)?;
                         let weight = number(bytes, 2)?;
@@ -481,11 +500,36 @@ mod tests {
             let mut p = q.clone();
             p[2] = 0x81;
             p[7] = 1;
-            p.extend_from_slice(&[192, 12, 0, kind as u8, 0, 1, 0, 0, 0, 0]);
+            p.extend_from_slice(&[192, 12]);
+            p.extend_from_slice(&kind.to_be_bytes());
+            p.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
             p.extend_from_slice(&(value.len() as u16).to_be_bytes());
             p.extend_from_slice(value);
             parse(&q, &p)
         };
+        assert_eq!(
+            record(257, b"\x80\x05issueca.test; a=1").unwrap()["answers"][0]["value"],
+            r#"128 issue "ca.test; a=1""#
+        );
+        assert_eq!(
+            caa(b"\xff\x02X1\xff\n\"\\").unwrap(),
+            r#"255 X1 "\255\010\"\\""#
+        );
+        assert_eq!(caa(b"\0\x05iodef").unwrap(), r#"0 iodef """#);
+        let mut long = vec![0, 255];
+        long.extend([b'z'; 255]);
+        long.extend([b'v'; 300]);
+        assert!(caa(&long).unwrap().contains(&"v".repeat(300)));
+        for invalid in [
+            &b""[..],
+            b"\0",
+            b"\0\0",
+            b"\0\x02a",
+            b"\0\x01-",
+            b"\0\x01\xff",
+        ] {
+            assert!(record(257, invalid).is_none());
+        }
         assert_eq!(
             record(15, &[0, 10, 2, b'm', b'x', 192, 12]).unwrap()["answers"][0]["value"],
             "10 mx.office.test."
