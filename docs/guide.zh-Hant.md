@@ -668,9 +668,27 @@ kokorobox-dns query runtime/policy.web/session.json localhost A udp
 kokorobox-dns query runtime/policy.web/session.json localhost AAAA tcp
 ```
 
-支援 A、AAAA、CNAME 和反向名稱 PTR。開發版另支援 TXT、MX 及 SRV。SRV 顯示優先值、權重、連接埠及目標名稱。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
+支援 A、AAAA、CNAME 和反向名稱 PTR。開發版另支援 TXT、MX、SRV、[HTTPS 與 SVCB](#查詢-https-與-svcb-記錄)。SRV 顯示優先值、權重、連接埠及目標名稱。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
 
 不使用系統解析器或額外代理，無 EDNS，單次時限約兩秒。UDP 截斷時明示 TRUNCATED，請自行用 TCP 重查。傳輸失敗不改走其他路徑。查詢結果不能證明實際勝出的上游、代理出口、快取命中或 DNSSEC 驗證。
+
+#### 查詢 HTTPS 與 SVCB 記錄
+
+**0.4.0 之後的開發版**。若要確認[優先規則直接回覆](#優先規則直接回覆)有沒有保留同名的其他類型，可先用 `status` 離線試算啟動策略。再於受管測試實例的「運行狀態 → 實際查詢」手動選 HTTPS（65）或 SVCB（64），或使用下列命令。請換成受控測試名稱。後兩行會發送 DNS 查詢。
+
+```sh
+session=runtime/policy.web/session.json
+kokorobox-dns status "$session" service.test HTTPS
+kokorobox-dns query "$session" service.test HTTPS udp
+kokorobox-dns query "$session" service.test SVCB tcp
+```
+
+HTTPS 在此表示記錄類型。查詢仍使用所選的 UDP 或 TCP，實際上游由分流策略決定。CLI 和 Web 僅查詢受管 MosDNS，前置 AGH 的改寫或快取可能讓客戶端看到不同結果。獨立編輯器無受管實例，不能發送實際查詢。
+
+- 回答沿用 JSON 的 `answers[].value`。例如 `0 api.test.` 表示別名模式，只列目標，不追查別名。正優先值為服務模式，例如 `1 . alpn=h2,h3 port=443 ipv4hint=192.0.2.5 ipv6hint=2001:db8::5`。服務模式的 `.` 表示記錄擁有者本身。
+- `mandatory` 列必要參數的編號。ALPN 內的分隔符與不可列印位元組以反斜線和三位十進位數顯示。ECH 及其他未解碼參數只列長度，例如 `ech=128B`、`key7=12B`。這是診斷摘要，無法還原原始記錄，也未確認客戶端支援必要參數。
+- 若完整回覆是 NOERROR，但沒有要求的記錄，Web 會提示缺少該類型。只剩 CNAME 也可能發生此情況。沒有 SOA 時不推斷負快取期限。截斷、顯示上限或錯誤回覆均不據此判定缺少記錄。
+- 參數鍵重複或亂序、目標壓縮、服務模式的必要參數缺失或位址提示長度異常會回報無效。服務提示不等於 A／AAAA 回答。工具不連接目標，也不驗證 HTTPS、QUIC、ECH、實際代理出口或服務可用性。
 
 ### 雙棧回覆診斷
 

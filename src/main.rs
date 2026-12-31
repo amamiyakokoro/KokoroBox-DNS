@@ -46,7 +46,7 @@ kokorobox-dns plan SESSION.json
 kokorobox-dns prepare SESSION.json REVISION
 kokorobox-dns metrics SESSION.json
 kokorobox-dns upstream-stats < LOG_WINDOW
-kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR|MX|TXT|SRV udp|tcp
+kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR|MX|TXT|SRV|SVCB|HTTPS udp|tcp
 kokorobox-dns diagnose SESSION.json NAME
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns status SESSION.json NAME A|AAAA --answer-ips < IPS.txt
@@ -81,6 +81,7 @@ plan compares startup and saved policy. prepare writes candidate and rollback fi
 metrics summarizes queries, cache and forwards from --web-log. upstream-stats reads up to 512 KiB on stdin.
 diagnose sends four live A/AAAA queries over UDP and TCP. Inspect each result.
 query sends one real lookup to the managed DNS listener. It may contact upstreams.
+SVCB and HTTPS show advertised targets and service hints only. No service connection is tested.
 status shows the managed child and saved draft, or predicts a route using the startup policy.
 doctor sends localhost A and AAAA queries over UDP and TCP to the policy's loopback listener.
 --wait retries startup connection refusals and timeouts for 1 to 60 seconds.
@@ -128,6 +129,7 @@ plan 比較啟動策略與已儲存草稿。prepare 只產生候選和回退檔�
 metrics 彙整 --web-log 中的查詢、快取與轉送。upstream-stats 從標準輸入讀取最多 512 KiB。
 diagnose 透過 UDP、TCP 實際查詢 A 和 AAAA，共四次。請核對各項結果。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
+SVCB 與 HTTPS 只顯示回覆中的目標與服務提示，不測試服務連線。
 status 顯示受管程序及已儲存草稿，或依啟動策略試算分流。
 doctor 透過 UDP 和 TCP 向策略指定的回環監聽埠查詢 localhost 的 A 和 AAAA 記錄。
 --wait 可設定 1 至 60 秒的等候時間，啟動期間連線被拒或逾時會重試。
@@ -174,6 +176,7 @@ plan 比较启动策略与已保存草稿。prepare 只生成候选和回退文�
 metrics 汇总 --web-log 中的查询、缓存和转发。upstream-stats 从标准输入读取最多 512 KiB。
 diagnose 通过 UDP、TCP 实际查询 A 和 AAAA，共四次。请核对各项结果。
 query 对受管 DNS 执行一次实际查询，可能连接上游。
+SVCB 和 HTTPS 只显示响应中的目标和服务提示，不测试服务连接。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。
 doctor 通过 UDP 和 TCP 向策略指定的回环监听端口查询 localhost 的 A 和 AAAA 记录。
 --wait 可设置 1 至 60 秒的等待时间，启动期间连接被拒或超时会重试。

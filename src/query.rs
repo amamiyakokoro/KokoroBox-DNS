@@ -104,6 +104,95 @@ fn txt(mut data: &[u8]) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+// RFC 9460 diagnostic presentation only. Never follow an alias, use an
+// address hint as an answer, or act on service parameters.
+fn service_binding(data: &[u8]) -> Option<String> {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+
+    let priority = number(data, 0)?;
+    let mut at = 2;
+    let target = read_name(data, &mut at, false)?;
+    let mut out = format!("{priority} {target}");
+    let mut params = BTreeMap::new();
+    while at < data.len() {
+        let key = number(data, at)?;
+        let len = number(data, at + 2)? as usize;
+        if key == u16::MAX || params.last_key_value().is_some_and(|(&k, _)| k >= key) {
+            return None;
+        }
+        at += 4;
+        params.insert(key, data.get(at..at + len)?);
+        at += len;
+    }
+    // AliasMode ignores SvcParams. Only show the advertised alias.
+    if priority == 0 {
+        return Some(out);
+    }
+    for (&key, &value) in &params {
+        match key {
+            0 if !value.is_empty() && value.len() % 2 == 0 => {
+                out.push_str(" mandatory=");
+                let mut last = 0;
+                for pair in value.chunks_exact(2) {
+                    let id = number(pair, 0)?;
+                    if id <= last || !params.contains_key(&id) {
+                        return None;
+                    }
+                    if last != 0 {
+                        out.push(',');
+                    }
+                    write!(out, "{id}").ok()?;
+                    last = id;
+                }
+            }
+            1 if !value.is_empty() => {
+                out.push_str(" alpn=");
+                let mut rest = value;
+                while let Some((&len, tail)) = rest.split_first() {
+                    if len == 0 {
+                        return None;
+                    }
+                    let (id, next) = tail.split_at_checked(len as usize)?;
+                    for &b in id {
+                        if b.is_ascii_graphic() && !matches!(b, b',' | b'\\' | b'"' | b'=') {
+                            out.push(b as char);
+                        } else {
+                            write!(out, "\\{b:03}").ok()?;
+                        }
+                    }
+                    rest = next;
+                    if !rest.is_empty() {
+                        out.push(',');
+                    }
+                }
+            }
+            2 if value.is_empty() && params.contains_key(&1) => out.push_str(" no-default-alpn"),
+            3 if value.len() == 2 => write!(out, " port={}", number(value, 0)?).ok()?,
+            4 | 6 if !value.is_empty() => {
+                let width = if key == 4 { 4 } else { 16 };
+                out.push_str(if key == 4 { " ipv4hint=" } else { " ipv6hint=" });
+                for (i, chunk) in value.chunks(width).enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    if key == 4 {
+                        write!(out, "{}", Ipv4Addr::from(<[u8; 4]>::try_from(chunk).ok()?)).ok()?;
+                    } else {
+                        write!(out, "{}", Ipv6Addr::from(<[u8; 16]>::try_from(chunk).ok()?))
+                            .ok()?;
+                    }
+                }
+            }
+            0..=4 | 6 => return None,
+            // Opaque diagnostics: no decoding or publishing ECH or extension bytes.
+            5 => write!(out, " ech={}B", value.len()).ok()?,
+            _ => write!(out, " key{key}={}B", value.len()).ok()?,
+        }
+    }
+    Some(out)
+}
+
 fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
     if data.len() < q.len()
         || q[..2] != data[..2]
@@ -151,6 +240,7 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
                     1 => Some(Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?).to_string()),
                     28 => Some(Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?).to_string()),
                     16 => Some(txt(bytes)?),
+                    64 | 65 => Some(service_binding(bytes)?),
                     33 => {
                         let priority = number(bytes, 0)?;
                         let weight = number(bytes, 2)?;
@@ -211,14 +301,8 @@ pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
     let query: Query = serde_json::from_slice(body).map_err(|_| "invalid DNS query")?;
     let domain = normalize(&query.name)?;
     let kind = match query.qtype.to_ascii_uppercase().as_str() {
-        "A" => 1,
-        "AAAA" => 28,
-        "CNAME" => 5,
         "PTR" => 12,
-        "MX" => 15,
-        "TXT" => 16,
-        "SRV" => 33,
-        _ => return Err("invalid DNS query"),
+        token => crate::policy::record_type(token).ok_or("invalid DNS query")?,
     };
     let tcp = match query.transport.as_str() {
         "udp" => false,
@@ -432,6 +516,99 @@ mod tests {
         }
         for bad in [&[][..], &[1], &[0, 2, 65]] {
             assert!(record(16, bad).is_none());
+        }
+    }
+
+    #[test]
+    fn service_parameters_preserve_boundaries_and_hide_opaque_data() {
+        let mut rr = b"\0\x01\0".to_vec();
+        for (key, bytes) in [
+            (0u16, &b"\0\x01\0\x03"[..]),
+            (1, b"\x02h2\x02h3\x04x,\n\xff"),
+            (2, b""),
+            (3, b"\x01\xbb"),
+            (4, b"\xc0\0\x02\x01\xc0\0\x02\x02"),
+            (5, b"opaque"),
+            (6, &Ipv6Addr::LOCALHOST.octets()),
+            (65400, b"private"),
+        ] {
+            rr.extend(key.to_be_bytes());
+            rr.extend((bytes.len() as u16).to_be_bytes());
+            rr.extend(bytes);
+        }
+        assert_eq!(
+            service_binding(&rr).unwrap(),
+            r"1 . mandatory=1,3 alpn=h2,h3,x\044\010\255 no-default-alpn port=443 ipv4hint=192.0.2.1,192.0.2.2 ech=6B ipv6hint=::1 key65400=7B"
+        );
+        // AliasMode never publishes service parameters.
+        assert_eq!(
+            service_binding(b"\0\0\x03api\x04test\0\0\x03\0\x02\0\x50").unwrap(),
+            "0 api.test."
+        );
+        assert_eq!(
+            service_binding(b"\xff\xff\0\0\x03\0\x02\xff\xff").unwrap(),
+            "65535 . port=65535"
+        );
+    }
+
+    #[test]
+    fn service_binding_rejects_malformed_parameters_and_names() {
+        for bytes in [
+            &b""[..],
+            b"\0\x01",
+            b"\0\0\xc0\x0c",
+            b"\0\x01\x03xy",
+            b"\0\x01\x40",
+            b"\0\0\0\x00",
+        ] {
+            assert!(service_binding(bytes).is_none(), "{bytes:?}");
+        }
+        for bad in [
+            &b"\0\x01\0"[..],
+            b"\0\x01\0\x02\x02h",
+            b"\0\x01\0\x01\0",
+            b"\0\x02\0\0",
+            b"\0\x01\0\x02\x01x\0\x02\0\x01a",
+            b"\0\x03\0\x01x",
+            b"\0\x04\0\0",
+            b"\0\x04\0\x05abcde",
+            b"\0\x06\0\x01x",
+            b"\0\x03\0\x02ab\0\x03\0\x02cd",
+            b"\0\x07\0\0\0\x05\0\0",
+            b"\xff\xff\0\0",
+            b"\0\0\0\0",
+            b"\0\0\0\x01a",
+            b"\0\0\0\x02\0\0",
+            b"\0\0\0\x02\0\x03",
+            b"\0\0\0\x04\0\x07\0\x07\0\x07\0\0",
+        ] {
+            let data = [&b"\0\x01\0"[..], bad].concat();
+            assert!(service_binding(&data).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn service_query_distinguishes_empty_truncated_and_invalid() {
+        for kind in [64, 65] {
+            let q = question("svc.test", kind);
+            let mut p = q.clone();
+            p[2] = 0x81;
+            let empty = parse(&q, &p).unwrap();
+            assert_eq!(empty["status"], "NOERROR");
+            assert_eq!(empty["answer_count"], 0);
+            p[7] = 1;
+            p.extend([192, 12, 0, kind as u8, 0, 1, 0, 0, 0, 0, 0, 3, 0, 1, 0]);
+            let r = parse(&q, &p).unwrap();
+            assert_eq!(
+                r["answers"][0],
+                json!({"owner":"svc.test.","type":kind,"value":"1 .","ttl":0})
+            );
+            p.pop();
+            assert!(parse(&q, &p).is_none());
+            p[2] |= 2;
+            let tc = parse(&q, &p).unwrap();
+            assert_eq!(tc["status"], "TRUNCATED");
+            assert_eq!(tc["answers"], json!([]));
         }
     }
 

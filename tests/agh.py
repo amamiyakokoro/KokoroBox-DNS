@@ -418,6 +418,53 @@ def typed_filter_checks(root, core, agh, openssl):
     print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, CNAME target, frontend priority and block metrics", flush=True)
 
 
+def binding_checks(root, core, agh, openssl):
+    """Query real managed DNS by type. No client should follow targets or hints."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    name = "service.test"
+    alias = b"\0\0\x03api\x04test\0"
+    service = (b"\0\x01\0\0\x01\0\x06\x02h2\x02h3\0\x03\0\x02\x01\xbb" +
+               b"\0\x04\0\x04\xc0\0\x02\x05\0\x06\0\x10" + ip_address("2001:db8::5").packed)
+    expected = "1 . alpn=h2,h3 port=443 ipv4hint=192.0.2.5 ipv6hint=2001:db8::5"
+    rules = ["nodata qtype:HTTPS full:empty.test", "refused qtype:SVCB full:empty.test",
+             "remote qtype:HTTPS full:service.test", "local qtype:SVCB full:service.test"]
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  dict(cache_entries=0, response_ttl_max=12), ordered=rules) as backend:
+        session = root / "policy.web" / "session.json"
+        local.records[name, 64] = (0, 60, [alias])
+        remote.records[name, 65] = (0, 60, [service])
+
+        def query(owner, kind, transport):
+            result = json.loads(subprocess.check_output(
+                [CLI, "query", session, owner, kind, transport], timeout=10))
+            assert result["listen_port"] == backend and result["transport"] == transport
+            assert result["qtype"] == {"https":65, "SVCB":64}[kind] and not result["truncated"]
+            return result
+
+        for transport in ("udp", "tcp"):
+            for kind, rcode in (("https", 0), ("SVCB", 5)):
+                result = query("empty.test", kind, transport)
+                assert result["rcode"] == rcode and result["answer_count"] == 0, result
+        assert not local.peers and not remote.peers and not relay.targets
+        with frontend(root, agh, backend, cache=False) as front:
+            for transport in ("udp", "tcp"):
+                for kind, code, data, text in [("SVCB", 64, alias, "0 api.test."),
+                                               ("https", 65, service, expected)]:
+                    result = query(name.upper()+".", kind, transport)
+                    assert result["status"] == "NOERROR" and result["answer_count"] == 1
+                    assert result["answers"] == [dict(owner=name+".", type=code, ttl=12, value=text)], result
+                    assert answers(front, transport=="tcp", name, code) == [(code, 12, data)]
+        assert remote.questions == [(name,65)] * 4 and local.questions == [(name,64)] * 4, (
+            remote.questions, local.questions)
+    check_connections(local, remote, relay, True)
+    print("PASS live HTTPS/SVCB: managed CLI, AGH UDP/TCP, DoT and proxied DoH, TTL, no target lookup", flush=True)
+
+
 def ordered_reply_checks(root, core, agh, openssl):
     """Observe terminal answers on both hops before allowing any TLS connection."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -799,6 +846,8 @@ if __name__ == "__main__":
         rollback(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        binding_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         ordered_reply_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

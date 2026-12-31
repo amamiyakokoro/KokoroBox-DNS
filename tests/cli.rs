@@ -395,7 +395,7 @@ fn localized_help_keeps_the_same_syntax() {
             "ptr_source=manual|hosts|local_rr|none",
             "ptr_ttl=0s..86400s|none",
             "srv=targets|unavailable|none",
-            "A|AAAA|CNAME|PTR|MX|TXT|SRV",
+            "A|AAAA|CNAME|PTR|MX|TXT|SRV|SVCB|HTTPS",
             "threshold=1ms..5000ms|none",
             "cache_ttl=1s..86400s",
             "ttl=1s..86400s",

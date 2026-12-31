@@ -1281,6 +1281,15 @@ def check_languages(tab, editor, tmp):
         assert tab.js("el('listen_port').value") == port and not tab.text("edit_state")
         assert original in tab.text("notice")
         check_overview(tab, lang, hasattr(editor, "pid"))
+        assert tab.js("el('live_kind').getAttribute('aria-describedby')==='live_binding_hint' && el('live_kind').labels.length===1")
+        assert {"en":"Connectivity is untested","zh-Hant":"未測試連線","zh-Hans":"未测试连接"}[lang] in tab.text("live_binding_hint")
+        assert tab.js("el('live_result').getAttribute('aria-atomic')==='true'")
+        alias_only = dict(transport="udp", listen_port=15353, status="NOERROR", rcode=0, elapsed_us=0,
+                          qtype=64, answers=[dict(owner="a.test.",type=5,value="b.test.",ttl=1)], answer_count=1)
+        marker = {"en":"contains no SVCB", "zh-Hant":"未包含所查的 SVCB", "zh-Hans":"没有所查的 SVCB"}[lang]
+        assert marker in tab.js(f"describeAnswer({json.dumps(alias_only)})")
+        for partial in [dict(answer_count=65), dict(truncated=True), dict(status="REFUSED",rcode=5)]:
+            assert marker not in tab.js(f"describeAnswer({json.dumps(dict(alias_only,**partial))})")
         assert tab.text("show_route_test") == {"en":"Test routing","zh-Hant":"分流試算","zh-Hans":"分流试算"}[lang]
         tab.click("#show_ad_import")
         assert tab.js("el('expectedHash').checkVisibility() && !el('rules').checkVisibility()")
@@ -2391,7 +2400,9 @@ def live_lookup(tab, root):
             tab.wait("document.getElementById('live_result').textContent.includes('NOERROR')")
             assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
             for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example."),
-                                            ("SRV",33,b"\x00\x01\x00\x02\x01\xbb\x03api\x04test\x00","1 2 443 api.test.")]:
+                                            ("SRV",33,b"\x00\x01\x00\x02\x01\xbb\x03api\x04test\x00","1 2 443 api.test."),
+                                            ("SVCB",64,b"\0\0\x03api\x04test\0","0 api.test."),
+                                            ("HTTPS",65,b"\0\1\0\0\1\0\4\3<b>\0\3\0\2\1\xbb","1 . alpn=<b> port=443")]:
                 tab.fill("live_kind",kind)
                 tab.click("#live_send")
                 packet, peer = udp.recvfrom(512)
@@ -2402,6 +2413,25 @@ def live_lookup(tab, root):
                 tab.wait("el('live_result').textContent.includes('TTL 0 s')")
                 assert shown in tab.text("live_result") and kind in tab.text("live_result")
                 assert tab.js("!el('live_result').children.length")
+            # Do not mistake an empty response, truncation or a malformed
+            # parameter for a usable service. No automatic TCP retries.
+            for flags, data, marker in [(b"\x81\x80", None, "未包含所查的 HTTPS"),
+                                        (b"\x83\x80", None, "TRUNCATED"),
+                                        (b"\x81\x80", b"\0\1\0\0\3\0\1x", None)]:
+                tab.click("#live_send")
+                packet, peer = udp.recvfrom(512)
+                assert packet[12:] == question("isolated.example",65)[12:]
+                wire = packet[:2] + flags + packet[4:]
+                if data:
+                    wire = wire[:7] + b"\1" + wire[8:] + b"\xc0\x0c\0A\0\1\0\0\0\0\0" + bytes([len(data)]) + data
+                udp.sendto(wire, peer)
+                tab.wait("!el('workspace').inert")
+                result = tab.text("live_result")
+                assert "alpn=" not in result and ("未包含" in result) == (flags==b"\x81\x80" and not data)
+                if marker:
+                    assert marker in result, result
+                else:
+                    assert tab.js("el('live_result').classList.contains('bad')")
             tab.fill("live_kind","A")
             tab.click("#live_diagnose")
             for kind in (1,28):

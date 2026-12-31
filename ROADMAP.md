@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [查詢 HTTPS 與 SVCB 記錄](docs/guide.zh-Hant.md#查詢-https-與-svcb-記錄)（0.4.0 之後的開發版）CLI 和受管 Web 可檢視別名、ALPN、連接埠和雙棧位址提示。 | [雙核心回環](tests/agh.py) 核對同名分流、UDP／TCP、直連 DoT、代理 DoH、TTL 上限、空答案與拒絕。[瀏覽器測試](tests/browser.py) 區分截斷、缺少記錄和格式錯誤。未測試提示所指的服務或實際出口。 |
 | P1 | [優先規則直接回覆](docs/guide.zh-Hant.md#優先規則直接回覆)（0.4.0 之後的開發版）按名稱回空答案、REFUSED 或 NXDOMAIN，前兩者可限記錄類型。 | CLI、雙 Web、試算定位、批次驗收及本機清單版本共用規則。[雙核心回環](tests/agh.py) 核對 UDP／TCP、轉址、舊 HTTPS 特例、AGH 重寫、無轉送與同名 A 快取。未驗證正式客戶端的負快取或重試行為。 |
 | P1 | [按網域和類型略過快取](docs/guide.zh-Hant.md#按網域和類型略過快取)（0.4.0 之後的開發版）只對指定後綴的特定查詢類型略過 MosDNS 快取。 | CLI、雙 Web 支援 `cache_rule=`，另以 `cache=` 驗收合併結果。[雙核心回環](tests/agh.py) 核對 TXT 負回答更新、同名 AAAA、灰名單、SOCKS5 群組、重疊計數及 AGH 獨立命中。未驗證正式流量。 |
 | P1 | [分網域 DDNS 上限](docs/guide.zh-Hant.md#分網域-ddns-上限)（0.4.0 之後的開發版）後綴可分別指定秒數，重疊取最短上限，略過 MosDNS 快取。 | CLI、雙 Web 以 `ddns=`、`ttl=` 核對。[快取核心回環](tests/trusted.py) 覆蓋雙棧、灰名單、SOCKS5 群組與負回答更新。[AGH](tests/agh.py) 仍可獨立快取，正式環境未驗證。 |

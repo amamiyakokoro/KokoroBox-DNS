@@ -364,6 +364,8 @@ const messages = new Map([
   ["未記錄",["Unknown","未记录"]],
   ["快取命中 {0}　未命中 {1}　略過 {2}　未記錄 {3}",["Cache hits {0} · misses {1} · bypassed {2} · unknown {3}","缓存命中 {0}　未命中 {1}　跳过 {2}　未记录 {3}"]],
   ["實際 DNS 查詢",["Live DNS lookup","实际 DNS 查询"]],
+  ["HTTPS／SVCB 是 DNS 記錄類型。目標、協定與位址是服務提示，未測試連線。",["HTTPS and SVCB are DNS record types. Targets, protocols and addresses are service hints. Connectivity is untested.","HTTPS／SVCB 是 DNS 记录类型。目标、协议和地址是服务提示，未测试连接。"]],
+  ["回覆未包含所查的 {0} 記錄。",["The response contains no {0} record.","响应中没有所查的 {0} 记录。"]],
   ["查詢運行中服務，可能聯絡上游、寫入快取及日誌。請勿輸入敏感名稱。",["A live lookup can contact upstreams, populate caches and appear in logs. Avoid sensitive names.","查询运行中服务，可能连接上游、写入缓存及日志。请勿输入敏感名称。"]],
   ["比較 A／AAAA（UDP、TCP 共四次查詢）",["Compare A/AAAA (four UDP and TCP queries)","比较 A／AAAA（UDP、TCP 共四次查询）"]],
   ["回覆相同",["Matching replies","响应相同"]],

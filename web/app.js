@@ -1167,6 +1167,10 @@ function describeAnswer(result) {
       lines.push([r.owner, recordTypes[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
     }
     if (result.answer_count > result.answers.length) lines.push(t("只顯示前 64 筆回答。"));
+    else if ([64,65].includes(result.qtype) && result.rcode === 0 &&
+             !result.answers.some(r => r.type === result.qtype)) {
+      lines.push(t("回覆未包含所查的 {0} 記錄。",recordTypes[result.qtype]));
+    }
     if (result.soa_ttl != null) lines.push("SOA TTL ≤ " + result.soa_ttl + " s");
   }
   return lines.join("\n");

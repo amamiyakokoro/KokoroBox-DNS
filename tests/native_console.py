@@ -653,7 +653,8 @@ class Native(unittest.TestCase):
         with f.running(standalone=True):
             self.assertEqual(f.request("/api/query",req)[0],400)
         with f.running():
-            for field in ({"port":53},{"name":"bad name"},{"transport":"http"},{"qtype":"ANY"}):
+            for field in ({"port":53},{"name":"bad name"},{"transport":"http"},{"qtype":"ANY"},
+                          {"qtype":"65"},{"qtype":"SVCB","transport":"https"},{"qtype":"HTTPS","port":53}):
                 self.assertEqual(f.request("/api/query",{**req,**field})[0],400)
             self.assertEqual(f.request("/api/query",req,Origin="http://example.org")[0],403)
 

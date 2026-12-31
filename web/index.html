@@ -169,13 +169,14 @@
         <input id="live_name" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
         <div class="fields">
           <div><label for="live_kind">記錄類型</label>
-            <select id="live_kind" autocomplete="off"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option><option>TXT</option><option>MX</option><option>SRV</option></select></div>
+            <select id="live_kind" autocomplete="off" aria-describedby="live_binding_hint"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option><option>TXT</option><option>MX</option><option>SRV</option><option>HTTPS</option><option>SVCB</option></select></div>
           <div><label for="live_transport">傳輸協定</label>
             <select id="live_transport" autocomplete="off"><option value="udp">UDP</option><option value="tcp">TCP</option></select></div>
         </div>
+        <p id="live_binding_hint">HTTPS／SVCB 是 DNS 記錄類型。目標、協定與位址是服務提示，未測試連線。</p>
         <button class="primary" id="live_send" type="button">送出查詢</button>
         <button id="live_diagnose" type="button">比較 A／AAAA（UDP、TCP 共四次查詢）</button>
-        <output id="live_result" aria-live="polite"></output>
+        <output id="live_result" aria-live="polite" aria-atomic="true"></output>
       </div>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="series" aria-labelledby="show_series" hidden>
