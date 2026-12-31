@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [按群組拒絕 CNAME 目標](docs/guide.zh-Hant.md#按群組拒絕-cname-目標)（0.4.0 之後的開發版）在寫入快取前捨棄命中的回答並使用備援，保留全域過濾順序。 | CLI、雙 Web 支援目標試算與 `group_cname=`。[雙核心回環](tests/agh.py) 核對中間目標、A／AAAA 備援、雙層快取、並行單批、末批 SERVFAIL 與恢復。未驗證正式清單或真實出口。 |
 | P1 | [分網域回覆 TTL 上限](docs/guide.zh-Hant.md#分網域回覆-ttl-上限)（0.4.0 之後的開發版）可縮短指定後綴的下游 TTL，保留原本的 MosDNS 快取資格及寫入上限。 | CLI、雙 Web 與批次驗收區分 `suffix_ttl=`、`ttl=` 和 `cache_ttl=`。[雙核心回環](tests/agh.py) 核對 AGH 到期後 MosDNS 仍命中 A／AAAA、DDNS 回源、群組與灰名單。未驗證正式客戶端快取。 |
 | P1 | [查詢 HTTPS 與 SVCB 記錄](docs/guide.zh-Hant.md#查詢-https-與-svcb-記錄)（0.4.0 之後的開發版）CLI 和受管 Web 可檢視別名、ALPN、連接埠和雙棧位址提示。 | [雙核心回環](tests/agh.py) 核對同名分流、UDP／TCP、直連 DoT、代理 DoH、TTL 上限、空答案與拒絕。[瀏覽器測試](tests/browser.py) 區分截斷、缺少記錄和格式錯誤。未測試提示所指的服務或實際出口。 |
 | P1 | [優先規則直接回覆](docs/guide.zh-Hant.md#優先規則直接回覆)（0.4.0 之後的開發版）按名稱回空答案、REFUSED 或 NXDOMAIN，前兩者可限記錄類型。 | CLI、雙 Web、試算定位、批次驗收及本機清單版本共用規則。[雙核心回環](tests/agh.py) 核對 UDP／TCP、轉址、舊 HTTPS 特例、AGH 重寫、無轉送與同名 A 快取。未驗證正式客戶端的負快取或重試行為。 |

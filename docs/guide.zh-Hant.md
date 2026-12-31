@@ -487,6 +487,26 @@ printf 'IP=192.0.2.7,198.51.100.8 TIMEOUT\nIP=192.0.2.9\n' |
 
 啟用的群組顯示 `lookup.answer_allow_check=true`。首批混合回答有一筆超出範圍，`checks.outside=1`，判定 `next_batch`。假設備援回傳範例中的允許位址，則為 `eligible`。單筆 `--answer-ips` 也會顯示 `answer_sample.outside`。試算只提供筆數，不回顯輸入位址，不預測實際競速。
 
+#### 按群組拒絕 CNAME 目標
+
+**0.4.0 之後的開發版，預設關閉**。若特定解析器把查詢導向不希望使用的別名，可在「分流與代理 → 上游群組」展開該組，開啟「拒絕指定的群組 CNAME 目標」，每行填一個網域。例如在兩批上游的 `media` 群組加上以下欄位。
+
+```json
+"answer_deny_cnames": ["redirect.example", "tracker.example"]
+```
+
+- 清單限 1–64 筆，每筆至少兩段 ASCII 標籤，不加尾點或萬用字元。比對網域本身和子網域，忽略大小寫。拒絕重複值、空陣列及 `null`。省略欄位即可停用，Web 關閉並儲存會從草稿移除此欄位。
+- MosDNS 在快取未命中或略過快取時，檢查每批選定回答的 Answer 區。任一 CNAME 目標命中（含中間目標），或違反回覆 IP 條件，即捨棄整份回答。非末批可改查下一批，末批仍命中則回 SERVFAIL。被拒絕的回答不寫入後端快取。並行上游只檢查該批選定的回答，無法指定同批另一份答案。計時門檻或同步待命可能已讓備援收到查詢。
+- 不需開啟廣告過濾。若另設[全域 CNAME 過濾](#過濾上游-cname-目標)，它在選定最終答案後才檢查，含後端快取命中，封鎖時不再觸發備援。群組清單不重查快取命中，不影響 AGH 既有快取或其他群組。直接查詢目標名稱仍須另設分流或過濾規則。
+- 在分流試算輸入假設的 CNAME 目標，或執行下列離線試算。假設快取未命中、首批選定回答通過其他檢查。範例中 `lookup.group_cname_suffixes` 為 2，`cname_sample.group_matched` 為 1。兩批時得到 `next_batch`，只剩一批時得到 `drop`。遭捨棄的樣本沒有全域 `matched`。未命中群組清單時，才試算全域清單。
+
+```sh
+printf 'cdn.example img.tracker.example end.example\n' |
+  kokorobox-dns explain POLICY.json play.video.example A --cname-targets
+```
+
+批次驗收可填 `play.video.example A group:media group_cname=deny`。IP 與故障情境樣本不含別名資訊，無法據此判定目標是否命中。試算不查 DNS、不預測備援結果、實際出口或健康狀態。目標比對不驗證別名鏈、DNSSEC 或回答真偽，也不檢查 DNAME、HTTPS／SVCB 或其他區段。
+
 #### 按群組拒絕回覆 IP
 
 **0.4.0 之後的開發版，預設關閉**。例如境外群組不應回覆內網位址，但辦公室群組需要解析相同網段，可只在境外群組設定 `answer_deny_ips`。在「分流與代理 → 上游群組」展開該組，開啟「拒絕指定的群組回覆 IP」，每行填一個 IP 或 CIDR。關閉後儲存會移除這份清單。儲存只產生草稿，不會改變運行中的服務。
@@ -865,6 +885,7 @@ CASES
 - `local_count=` 核對 `records.local_rr` 中所查類型的配置筆數。1–4 表示有紀錄，0 表示名稱已匹配但該類型沒有紀錄，`none` 表示未使用這條路徑（含 Hosts）。不計轉址的 CNAME，不核對位址內容。
 - `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx) 或 [SRV](#本地-srv-服務探索) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
+- `group_cname=` 核對[群組 CNAME 拒絕清單](#按群組拒絕-cname-目標)。啟用填 `deny`，群組未啟用填 `off`，未選用群組填 `none`。不核對清單內容或全域過濾。
 - `group_ips=` 核對[群組回覆 IP 清單](#按群組拒絕回覆-ip)的啟用狀態。只啟用允許或拒絕清單分別填 `allow` 或 `deny`，同時啟用填 `both`，選中群組但兩者都停用填 `off`，未選用群組填 `none`。不包含全域拒絕清單，也不核對網段內容。
 - `group_path=` 核對具名群組的 `direct`、`remote` 或 `require_socks5` 模式。未選用群組填 `none`，包含一般境外轉送。指定後，失敗項列出 `expected_group_path` 和 `group_path`。
 - 未填 `via=` 的舊樣本維持原本判定。若有指定且案例失敗，報告另列 `expected_via` 和 `via`。未知方式、缺少必要的上游設定或無法判讀的轉送資料都會拒絕整批。此處只核對配置，不建立連線，也不代表每個上游都曾收到查詢。
@@ -1508,7 +1529,7 @@ ok.media.example SVCB blocked via=none
 printf 'safe.test cdn.tracker.example end.test\n' | kokorobox-dns explain POLICY.json shop.example A --cname-targets
 ```
 
-樣本限 1 至 16 個以空白分隔的目標，共 4096 位元組以內，可帶一個尾點。不可與 `--answer-ips`、`--outcomes` 或 `--proxy on` 共用標準輸入。`route` 仍顯示查詢的分流，`lookup.cname_filter` 列出啟用的後綴數量與封鎖回覆碼。`cname_sample.decision` 分為命中 `block`、樣本未命中 `no_match`、停用 `disabled` 和未轉送 `not_forwarded`。試算只根據提供的目標判斷，不發 DNS 查詢，無法確認實際回答、競速或快取命中。
+樣本限 1 至 16 個以空白分隔的目標，共 4096 位元組以內，可帶一個尾點。不可與 `--answer-ips`、`--outcomes` 或 `--proxy on` 共用標準輸入。`route` 仍顯示查詢的分流，`lookup.cname_filter` 列出啟用的後綴數量與封鎖回覆碼。若啟用[群組拒絕清單](#按群組拒絕-cname-目標)，首批回答命中時 `cname_sample.decision` 先回報 `next_batch` 或 `drop`。其餘情況分為全域命中 `block`、樣本未命中 `no_match`、停用 `disabled` 和未轉送 `not_forwarded`。試算只根據提供的目標判斷，不發 DNS 查詢，無法確認實際回答、競速或快取命中。
 
 ### 上游轉送統計
 

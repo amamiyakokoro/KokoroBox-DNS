@@ -418,6 +418,63 @@ def typed_filter_checks(root, core, agh, openssl):
     print("PASS AGH + MosDNS dnstype: NODATA, cached A, AAAA exception, CNAME target, frontend priority and block metrics", flush=True)
 
 
+def group_cname_checks(root, core, agh, openssl):
+    """Discard a batch answer before backend caching. Global blocks do not retry."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
+                 for s,n in [(local,"local.test"),(remote,"resolver.test")]]
+        group = dict(name="edge", path="direct", upstreams=nodes, threshold_ms=2500,
+                     answer_deny_cnames=["Bad.Test"], answer_deny_ips=["192.0.2.55"])
+        pair = dict(name="pair", path="direct", upstreams=nodes, concurrent=2,
+                    answer_deny_cnames=["bad.test"])
+        with start(root, core, trusted, local, remote, relay, False, "resolver.test",
+                   dict(cache_entries=128, response_ttl_max=15),
+                   ordered=["group:edge domain:edge.test","group:pair domain:pair.test"],
+                   groups=[group,pair], filtering=dict(enabled=True, rules=[], response="nxdomain",
+                                                       cname_domains=["ads.test"])) as backend, \
+                frontend(root, agh, backend, cache=True) as front:
+            for kind, first, last in [(1,local.ip,remote.ip),(28,"2001:db8::17","2001:db8::29")]:
+                key = ("alias.edge.test",kind)
+                local.records[key] = (0,60,[first],["hop.test","sub.BAD.test","end.test"])
+                remote.records[key] = (0,60,[last])
+                for port, tcp in [(front,False),(front,True),(backend,True)]:
+                    sent = udp_sent()
+                    row, = answers(port,tcp,*key)
+                    assert row[0] == kind and row[2] == ip_address(last).packed
+                    if tcp and port == front:
+                        assert sent == udp_sent()
+                assert all(s.questions.count(key) == 1 for s in (local,remote))
+            key = ("retry.edge.test",1)
+            local.records[key] = remote.records[key] = (0,60,[local.ip],["bad.test"])
+            assert not answers(backend,False,*key,rcode=2)
+            remote.records[key] = (0,60,[remote.ip])
+            assert answers(backend,True,*key)[0][2] == ip_address(remote.ip).packed
+            assert all(s.questions.count(key) == 2 for s in (local,remote))
+            # One concurrent batch. Both candidate answers violate the same guard.
+            key = ("race.pair.test",1)
+            local.records[key] = remote.records[key] = (0,60,[local.ip],["bad.test"])
+            assert not answers(backend,True,*key,rcode=2)
+            for name, target in [("ok.edge.test","notbad.test"),("other.test","bad.test")]:
+                key = (name,1)
+                local.records[key] = (0,60,[local.ip],[target])
+                assert answers(backend,False,*key)[-1][2] == ip_address(local.ip).packed
+                assert key not in remote.questions
+            key = ("blocked.edge.test",1)
+            local.records[key] = (0,60,[local.ip],["ads.test"])
+            assert not answers(backend,True,*key,rcode=3)
+            assert key in local.questions and key not in remote.questions
+            key = ("ip.edge.test",1)
+            local.records[key] = (0,60,["192.0.2.55"])
+            assert answers(backend,False,*key)[0][2] == ip_address(remote.ip).packed
+        check_connections(local, remote, relay, False)
+    print("PASS group CNAME: A/AAAA backup, AGH + MosDNS cache, final SERVFAIL, recovery, IP and global controls", flush=True)
+
+
 def binding_checks(root, core, agh, openssl):
     """Query real managed DNS by type. No client should follow targets or hints."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -894,6 +951,8 @@ if __name__ == "__main__":
         typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         suffix_response_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        group_cname_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         binding_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

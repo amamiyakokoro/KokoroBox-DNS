@@ -435,7 +435,7 @@ impl Resolution {
         name: &str,
         plugins: &mut Vec<Value>,
         check_cname: bool,
-        group_guard: Option<Value>,
+        group_guards: Vec<Value>,
         cache: crate::policy::RouteCache,
         ttl_steps: &[Value],
     ) {
@@ -518,8 +518,8 @@ impl Resolution {
             steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
         }
 
-        let restricted = group_guard.is_some();
-        steps.extend(group_guard);
+        let restricted = !group_guards.is_empty();
+        steps.extend(group_guards);
         if check_cname
             || capped
             || restricted

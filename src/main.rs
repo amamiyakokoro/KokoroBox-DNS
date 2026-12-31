@@ -91,6 +91,7 @@ import-set checks a local text list from stdin and prints JSON. No policy is cha
 Ordered replies use nodata (route empty), refused or nxdomain (all types only).
 route-check compares up to 32 offline cases (NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]). A mismatch exits nonzero.
 transport=SET requires the exact configured set (doh, doh3, dot, doq joined with +, or none). No handshake or egress test.
+Use group_cname=deny|off|none to check group CNAME target rejection.
 Use group_ips=allow|deny|both|off|none to check group answer IP lists.
 Use group_path=direct|remote|require_socks5|none to check the group policy. require_socks5 rejects --proxy off.
 Use local_rr=0s..86400s|nodata|none to check local A/AAAA/TXT/MX/SRV record TTLs or missing types.
@@ -106,7 +107,7 @@ Use standby=always|ondemand|none and threshold=1ms..5000ms|none for timed backup
 Use cache_ttl=1s..86400s|off|none for the NOERROR cache write cap.
 Group and global TTL caps use the lower value for each stage.
 Use ttl=1s..86400s|off|none for the effective forwarded response cap.
---cname-targets tests 1..16 whitespace-separated CNAME targets in a hypothetical selected answer. No lookups or chain validation.
+--cname-targets tests 1..16 whitespace-separated CNAME targets in the first selected answer on a cache miss, assuming other checks pass. No lookups or chain validation.
 --outcomes simulates a cache miss. One line per batch, one IP=..., NXDOMAIN, NODATA, SERVFAIL, REFUSED or TIMEOUT per member. No live results.
 --answer-ips tests a hypothetical first answer against IP rules (1..32 whitespace-separated IPs, no DNS). Cannot share stdin with --proxy on.
 explain predicts one IN query offline. It does not observe a live route or a cache hit.
@@ -140,6 +141,7 @@ import-set 從標準輸入核對本機清單，輸出 JSON，不變更策略。
 優先規則可用 nodata（路徑 empty）、refused 或 nxdomain（僅所有類型）。
 route-check 離線核對至多 32 筆 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符時退出碼非零。
 transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + 連接，或 none）。不驗證握手或實際出口。
+用 group_cname=deny|off|none 核對群組 CNAME 目標拒絕設定。
 用 group_ips=allow|deny|both|off|none 核對群組回覆 IP 清單。
 用 group_path=direct|remote|require_socks5|none 核對群組路徑。require_socks5 拒絕 --proxy off。
 用 local_rr=0s..86400s|nodata|none 核對本地 A／AAAA／TXT／MX／SRV 的 TTL 或缺少的類型。
@@ -155,7 +157,7 @@ ddns= 核對 ddns_limits 和 ddns_domains 命中的最短上限。
 可用 cache_ttl=1s..86400s|off|none 核對 NOERROR 快取寫入上限。
 寫入與回覆各取群組和全域 TTL 上限的較小值。
 可用 ttl=1s..86400s|off|none 核對轉送回覆適用的上限。
---cname-targets 以空白分隔的 1 至 16 個 CNAME 目標試算選定回覆。不查 DNS 或驗證別名鏈。
+--cname-targets 以空白分隔的 1 至 16 個 CNAME 目標試算快取未命中且其他檢查通過時的首批選定回覆。不查 DNS 或驗證別名鏈。
 --outcomes 假設快取未命中。每批一行，每個成員填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。僅供試算。
 --answer-ips 以 1 至 32 個空白分隔的 IP 試算首批回覆，不查 DNS。無法與 --proxy on 共用標準輸入。
 explain 離線預測單筆 IN 查詢的處理方式，無法確認實際出口或快取命中。
@@ -188,6 +190,7 @@ import-set 从标准输入核对本机列表，输出 JSON，不更改策略。
 优先规则可用 nodata（路径 empty）、refused 或 nxdomain（仅所有类型）。
 route-check 离线核对最多 32 条 NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET]，不符时退出码非零。
 transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + 连接，或 none）。不验证握手或实际出口。
+用 group_cname=deny|off|none 核对组内 CNAME 目标拒绝设置。
 用 group_ips=allow|deny|both|off|none 核对组响应 IP 列表。
 用 group_path=direct|remote|require_socks5|none 核对组路径。require_socks5 拒绝 --proxy off。
 用 local_rr=0s..86400s|nodata|none 核对本地 A／AAAA／TXT／MX／SRV 的 TTL 或缺少的类型。
@@ -203,7 +206,7 @@ ddns= 核对 ddns_limits 和 ddns_domains 命中的最短上限。
 可用 cache_ttl=1s..86400s|off|none 核对 NOERROR 缓存写入上限。
 写入与响应各取组和全局 TTL 上限的较小值。
 可用 ttl=1s..86400s|off|none 核对转发响应适用的上限。
---cname-targets 用空白分隔的 1 至 16 个 CNAME 目标试算选定响应。不查 DNS 或验证别名链。
+--cname-targets 用空白分隔的 1 至 16 个 CNAME 目标试算缓存未命中且其他检查通过时的首批选定响应。不查 DNS 或验证别名链。
 --outcomes 假设缓存未命中。每批一行，每个成员填 IP=...、NXDOMAIN、NODATA、SERVFAIL、REFUSED 或 TIMEOUT。仅供试算。
 --answer-ips 用 1 至 32 个空白分隔的 IP 试算首批响应，不查 DNS。无法与 --proxy on 共用标准输入。
 explain 离线预测单条 IN 查询的处理方式，无法确认实际出口或缓存命中。

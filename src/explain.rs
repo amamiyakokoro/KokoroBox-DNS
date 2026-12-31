@@ -365,7 +365,7 @@ fn group_retries(
     p: &Plugins,
     route: &str,
     count: usize,
-    guard: Option<&Value>,
+    guards: &[Value],
 ) -> Option<(Vec<&'static str>, bool)> {
     let mut expected = None;
     for i in 0..count - 1 {
@@ -375,13 +375,7 @@ fn group_retries(
         if forward["exec"] != format!("${tag}_tls") {
             return None;
         }
-        if let Some(guard) = guard {
-            let (last, rest) = filters.split_last()?;
-            if last != guard {
-                return None;
-            }
-            filters = rest;
-        }
+        filters = filters.strip_suffix(guards)?;
         if p.tags.contains_key("unsafe_ips") {
             let (deny, rest) = filters.split_last()?;
             if deny != &json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}) {
@@ -600,26 +594,37 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
                 info[flag] = json!(true);
             }
         }
-        let guard = if !sets.is_empty() {
+        let mut guards = Vec::new();
+        if !sets.is_empty() {
+            guards.push(
+                json!({"matches":[format!("resp_ip {}", sets.join(" "))],"exec":"drop_resp"}),
+            );
+        }
+        let tag = format!("{route}_denied_cnames");
+        if let Some(names) = plan.deny_cnames {
+            if names.is_empty() || **p.tags.get(tag.as_str())? != json!({"exps":names}) {
+                return None;
+            }
+            info["group_cname_suffixes"] = json!(names.len());
+            guards.push(json!({"matches":[format!("cname ${tag}")],"exec":"drop_resp"}));
+        } else if p.tags.contains_key(tag.as_str()) {
+            return None;
+        }
+        if !guards.is_empty() {
             let steps = p.tags.get(format!("{route}_lookup").as_str())?.as_array()?;
-            let expected =
-                json!({"matches":[format!("resp_ip {}", sets.join(" "))],"exec":"drop_resp"});
             let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
-            if steps.last()? != &expected
+            if !steps.ends_with(&guards)
                 || outer.get(1)? != &json!({"matches":["!has_resp"],"exec":"reject 2"})
             {
                 return None;
             }
-            Some(expected)
-        } else {
-            None
-        };
+        }
         let count = info["upstreams"].as_array()?.len();
         if count > 1 {
             let root = p.tags.get(format!("{route}_tls").as_str())?;
             info["threshold_ms"] = root.get("threshold")?.clone();
             info["always_standby"] = root.get("always_standby")?.clone();
-            let (codes, empty) = group_retries(p, route, count, guard.as_ref())?;
+            let (codes, empty) = group_retries(p, route, count, &guards)?;
             info["retry_rcodes"] = json!(codes);
             info["retry_empty_address"] = json!(empty);
         }
@@ -1151,19 +1156,49 @@ pub fn predict_cnames(
     let plugins = Plugins::load(&compiled, policy)?;
     let mut report = dispatch(&plugins, &query, kind).ok_or("unsupported compiled policy")?;
     let mut sample = json!({"count":targets.len()});
-    let decision = if report.get("lookup").is_none() {
-        "not_forwarded"
-    } else if !plugins.check_cname {
-        "disabled"
-    } else {
+    let count_matches = |set: &str| -> Result<usize, &'static str> {
         let mut hits = 0;
-        for target in targets {
-            if matches_name(&plugins, &target, "$cname_targets")
-                .ok_or("unsupported compiled policy")?
-            {
+        for target in &targets {
+            if matches_name(&plugins, target, set).ok_or("unsupported compiled policy")? {
                 hits += 1;
             }
         }
+        Ok(hits)
+    };
+    // Assume a cold lookup and the first batch's selected answer. A rejected
+    // answer cannot also be the one inspected by the final global filter.
+    let lookup = &report["lookup"];
+    let group_check = lookup.get("group_cname_suffixes").is_some();
+    let mut rejected = false;
+    if group_check {
+        let group = lookup["group"]
+            .as_str()
+            .ok_or("unsupported compiled policy")?;
+        let hits = count_matches(&format!("$group_{group}_denied_cnames"))?;
+        sample["group_matched"] = json!(hits);
+        rejected = hits > 0;
+    }
+    let decision = if report.get("lookup").is_none() {
+        "not_forwarded"
+    } else if rejected {
+        if lookup["upstreams"]
+            .as_array()
+            .ok_or("unsupported compiled policy")?
+            .len()
+            > 1
+        {
+            "next_batch"
+        } else {
+            "drop"
+        }
+    } else if !plugins.check_cname {
+        if group_check {
+            "no_match"
+        } else {
+            "disabled"
+        }
+    } else {
+        let hits = count_matches("$cname_targets")?;
         sample["matched"] = json!(hits);
         if hits > 0 {
             "block"
@@ -1791,6 +1826,95 @@ mod tests {
             .compile()
             .unwrap_err()
             .contains("retry_empty_address requires a backup batch"));
+    }
+
+    #[test]
+    fn group_cname_guards_and_fallback() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["upstream_groups"] = json!([
+            {"name":"edge","path":"direct","upstreams":[p["local"],p["remote"]],"answer_deny_cnames":["Bad.Test"],"answer_deny_ips":["192.0.2.7"],"cache_entries":128},
+            {"name":"pair","path":"direct","upstreams":[p["local"],p["remote"]],"concurrent":2,"answer_deny_cnames":["bad.test"]},
+            {"name":"plain","path":"remote","upstreams":[p["remote"]]}
+        ]);
+        p["ordered_rules"] = json!([
+            "group:edge domain:edge.test",
+            "group:pair domain:pair.test",
+            "group:plain domain:plain.test"
+        ]);
+        p["filter"] =
+            json!({"enabled":true,"cname_domains":["ads.test"],"rules":[],"response":"nodata"});
+        let policy: Policy = serde_json::from_value(p.clone()).unwrap();
+        for (name, decision) in [("edge.test", "next_batch"), ("pair.test", "drop")] {
+            let r =
+                predict_cnames(&policy, name, "AAAA", "safe.test sub.Bad.test. ads.test").unwrap();
+            assert_eq!(r["lookup"]["group_cname_suffixes"], 1);
+            assert_eq!(
+                r["cname_sample"],
+                json!({"count":3,"group_matched":1,"decision":decision})
+            );
+            assert!(!r.to_string().contains("bad.test"));
+        }
+        let r = predict_cnames(&policy, "edge.test", "A", "notbad.test ads.test").unwrap();
+        assert_eq!(
+            r["cname_sample"],
+            json!({"count":2,"group_matched":0,"matched":1,"decision":"block"})
+        );
+        let cases = "edge.test A group:edge group_ips=deny group_cname=deny
+            pair.test AAAA group:pair group_cname=deny
+            plain.test A group:plain group_cname=off
+            localhost A loopback group_cname=none
+            other.test A remote group_cname=none";
+        assert_eq!(checks::check(&policy, cases).unwrap()["passed"], 5);
+        let bad = checks::check(&policy, "edge.test A group:edge group_cname=off").unwrap();
+        assert_eq!(bad["failures"][0]["group_cname"], "deny");
+        let cfg = policy.compile().unwrap();
+        for slot in [
+            "group_edge_denied_cnames",
+            "group_edge_batch0",
+            "group_edge_lookup",
+        ] {
+            let mut plugins = Plugins::load(&cfg, &policy).unwrap();
+            let mut wrong = plugins.tags.remove(slot).unwrap().clone();
+            assert!(dispatch(&plugins, "edge.test", 1).is_none());
+            if slot.ends_with("cnames") {
+                wrong["exps"] = json!(["domain:other.test"]);
+            } else {
+                wrong.as_array_mut().unwrap().pop();
+            }
+            plugins.tags.insert(slot, &wrong);
+            assert!(dispatch(&plugins, "edge.test", 1).is_none());
+        }
+        p.as_object_mut().unwrap().remove("filter");
+        let policy: Policy = serde_json::from_value(p.clone()).unwrap();
+        for (name, target, decision) in [
+            ("edge.test", "bad.test", "next_batch"),
+            ("edge.test", "notbad.test", "no_match"),
+            ("plain.test", "bad.test", "disabled"),
+        ] {
+            let r = predict_cnames(&policy, name, "A", target).unwrap();
+            assert_eq!(r["cname_sample"]["decision"], decision);
+        }
+        let names: Vec<_> = (0..65).map(|i| format!("n{i}.test")).collect();
+        for bad in [
+            json!(null),
+            json!([]),
+            json!("bad.test"),
+            json!(["test"]),
+            json!(["bad.test."]),
+            json!(["*.bad.test"]),
+            json!(["Bad.test", "bad.TEST"]),
+            json!(names),
+        ] {
+            p["upstream_groups"][0]["answer_deny_cnames"] = bad;
+            assert!(
+                serde_json::from_value::<Policy>(p.clone()).map_or(true, |m| m.compile().is_err())
+            );
+        }
+        p["upstream_groups"][0]["answer_deny_cnames"] = json!(names[..64]);
+        serde_json::from_value::<Policy>(p)
+            .unwrap()
+            .compile()
+            .unwrap();
     }
 
     #[test]

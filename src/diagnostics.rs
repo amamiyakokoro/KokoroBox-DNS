@@ -172,6 +172,9 @@ impl Language {
                 "群組允許的回覆 IP 須為 1 至 64 筆",
                 "组内允许的响应 IP 须为 1 至 64 条",
             ),
+            "answer_deny_cnames requires 1..64 entries" => ("群組拒絕的 CNAME 後綴須為 1 至 64 筆","组内拒绝的 CNAME 后缀须为 1 至 64 条"),
+            "invalid or duplicate CNAME suffix" => ("CNAME 後綴無效或重複","CNAME 后缀无效或重复"),
+            "answer_deny_cnames requires a list of suffixes" => ("answer_deny_cnames 須為後綴清單","answer_deny_cnames 须为后缀列表"),
             "answer_deny_ips requires 1..64 entries" => (
                 "群組拒絕的回覆 IP 須為 1 至 64 筆",
                 "组内拒绝的响应 IP 须为 1 至 64 条",

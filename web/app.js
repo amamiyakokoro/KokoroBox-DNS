@@ -232,25 +232,31 @@ function retryFields(row, codes, emptyAddress, always) {
   empty.setAttribute("aria-describedby","empty_address_hint");
   if (emptyAddress === false) empty.dataset.explicit = "false";
 }
-function groupAnswerScope(row, ips, deny = false) {
-  const hint = deny ? "group_deny_hint" : "group_ips_hint";
-  const enabled = groupControl(row,deny ? "deny_answers" : "limit_answers",
-    deny ? "拒絕指定的群組回覆 IP" : "限制群組回覆 IP");
+const groupAnswerLists = [
+  {control:"limit_answers", key:"answer_allow_ips", hint:"group_ips_hint", title:"限制群組回覆 IP",
+    label:"允許的回覆 IP 或網段", placeholder:"192.0.2.0/24\n2001:db8::/32", error:"群組允許的回覆 IP 須為 1 至 64 筆"},
+  {control:"deny_answers", key:"answer_deny_ips", hint:"group_deny_hint", title:"拒絕指定的群組回覆 IP",
+    label:"本組拒絕的回覆 IP 或網段", placeholder:"192.0.2.7\n2001:db8:1::/48", error:"群組拒絕的回覆 IP 須為 1 至 64 筆"},
+  {control:"deny_cnames", key:"answer_deny_cnames", hint:"group_cname_hint", title:"拒絕指定的群組 CNAME 目標",
+    label:"本組拒絕的 CNAME 目標後綴", placeholder:"blocked.example", error:"群組拒絕的 CNAME 後綴須為 1 至 64 筆"}
+];
+function groupAnswerScope(row, values, {control,key,hint,title,label:text,placeholder}) {
+  const enabled = groupControl(row,control,title);
   enabled.type = "checkbox";
-  enabled.checked = ips !== undefined;
+  enabled.checked = values !== undefined;
   enabled.setAttribute("role","switch");
   enabled.setAttribute("aria-describedby",hint);
   enabled.parentElement.className = "switch";
   const label = document.createElement("label");
-  label.textContent = t(deny ? "本組拒絕的回覆 IP 或網段" : "允許的回覆 IP 或網段");
+  label.textContent = t(text);
   const field = document.createElement("textarea");
-  field.dataset.field = deny ? "answer_deny_ips" : "answer_allow_ips";
+  field.dataset.field = key;
   field.setAttribute("aria-describedby",hint);
   field.autocomplete = "off";
   field.spellcheck = false;
   field.rows = 3;
-  field.placeholder = deny ? "192.0.2.7\n2001:db8:1::/48" : "192.0.2.0/24\n2001:db8::/32";
-  field.value = (ips ?? []).join("\n");
+  field.placeholder = placeholder;
+  field.value = (values ?? []).join("\n");
   label.append(field);
   row.append(label);
   enabled.onchange = () => { label.hidden = field.disabled = !enabled.checked; };
@@ -271,8 +277,8 @@ function describeGroup(row) {
     + (standby.checked ? " · " + t("同步待命") : "")
     + (value("cache_entries") ? " · " + t("群組快取筆數") + " " + value("cache_entries") : "")
     + groupCaps.map(([key,label]) => value(key) ? " · " + t(label) + " " + value(key) : "").join("")
-    + (row.querySelector('[data-field="limit_answers"]').checked ? " · " + t("限制群組回覆 IP") : "")
-    + (row.querySelector('[data-field="deny_answers"]').checked ? " · " + t("拒絕指定的群組回覆 IP") : "");
+    + groupAnswerLists.map(({control,title}) =>
+      row.querySelector('[data-field="' + control + '"]').checked ? " · " + t(title) : "").join("");
   const n = Number(value("concurrent") || 1);
   const batch = Number.isInteger(n) && n >= 1 && n <= 3;
   const custom = row.querySelector('[data-field="custom_retries"]');
@@ -386,8 +392,7 @@ function addGroup(group = {}) {
   groupButton(actions, "delete", "移除群組", () => row.remove());
   row.append(fields);
   retryFields(row, group.retry_rcodes, group.retry_empty_address, group.always_standby);
-  groupAnswerScope(row, group.answer_allow_ips);
-  groupAnswerScope(row, group.answer_deny_ips, true);
+  for (const list of groupAnswerLists) groupAnswerScope(row, group[list.key], list);
   row.append(list, actions);
   groupList.append(row);
   return name;
@@ -448,14 +453,11 @@ function readGroups() {
     if (standby.checked && group.upstreams.length <= (group.concurrent ?? 1))
       throw Error(t("同步待命需要至少兩批上游"));
     if (standby.checked || standby.dataset.explicit === "false") group.always_standby = standby.checked;
-    for (const [control, key, message] of [
-      ["limit_answers","answer_allow_ips","群組允許的回覆 IP 須為 1 至 64 筆"],
-      ["deny_answers","answer_deny_ips","群組拒絕的回覆 IP 須為 1 至 64 筆"]
-    ]) {
+    for (const {control,key,error} of groupAnswerLists) {
       if (!row.querySelector('[data-field="' + control + '"]').checked) continue;
-      const ips = read(row,key).split("\n").map(line => line.trim()).filter(Boolean);
-      if (!ips.length || ips.length > 64) throw Error(t(message));
-      group[key] = ips;
+      const entries = read(row,key).split("\n").map(line => line.trim()).filter(Boolean);
+      if (!entries.length || entries.length > 64) throw Error(t(error));
+      group[key] = entries;
     }
     return group;
   });
@@ -2050,10 +2052,28 @@ function describeSample(result, member = false, more = false) {
 function validCnameFilter(check) {
   return Number.isInteger(check?.suffixes) && check.suffixes > 0 && [0,3,5].includes(check.block_rcode);
 }
+function validGroupCnames(result) {
+  const n = result.lookup?.group_cname_suffixes;
+  return result.route === "group" && Number.isInteger(n) && n >= 1 && n <= 64;
+}
 function describeCnames(result) {
   const sample = result.cname_sample, check = result.lookup?.cname_filter;
   const unknown = t("情境資料缺漏或矛盾，無法判定。");
   if (!Number.isInteger(sample?.count) || sample.count < 1 || sample.count > 16) return unknown;
+  const hits = sample.group_matched;
+  if (result.lookup?.group_cname_suffixes !== undefined) {
+    const batches = result.lookup.upstreams;
+    if (!validGroupCnames(result) || !Array.isArray(batches) || !batches.length || batches.length > 6 ||
+        !Number.isInteger(hits) || hits < 0 || hits > sample.count ||
+        (check !== undefined && !validCnameFilter(check))) return unknown;
+    if (hits > 0) {
+      if (sample.matched !== undefined || sample.decision !== (batches.length > 1 ? "next_batch" : "drop"))
+        return unknown;
+      return t(batches.length > 1 ? "群組 CNAME 命中 {0} 個目標，捨棄首批回答，下一批結果未知" : "群組 CNAME 命中 {0} 個目標，僅一批，捨棄回答並回 SERVFAIL", hits);
+    }
+    if (check === undefined) return sample.decision === "no_match" && sample.matched === undefined
+      ? t("假設目標均未命中，實際回答未知") : unknown;
+  } else if (hits !== undefined) return unknown;
   if (!result.lookup) {
     return sample.decision === "not_forwarded" && sample.matched === undefined &&
       ["blocked","loopback","static","static_ptr","refused","nxdomain","empty"].includes(result.route)
@@ -2232,6 +2252,8 @@ function describeRoute(result) {
       ? t("限制群組回覆 IP") : t("無法判定回覆 IP 條件"));
     if (lookup.answer_deny_check !== undefined) lines.push(result.route === "group" && lookup.answer_deny_check === true
       ? t("拒絕指定的群組回覆 IP") : t("無法判定回覆 IP 條件"));
+    if (lookup.group_cname_suffixes !== undefined) lines.push(validGroupCnames(result)
+      ? t("本組拒絕 {0} 個 CNAME 後綴，未提供目標時無法判定命中",lookup.group_cname_suffixes) : t("情境資料缺漏或矛盾，無法判定。"));
     if (lookup.deny_ip_check) lines.push(t("檢查拒絕 IP"));
     if (lookup.cname_filter !== undefined) lines.push(validCnameFilter(lookup.cname_filter)
       ? t("選定回答後檢查 CNAME 目標，含快取命中") : t("情境資料缺漏或矛盾，無法判定。"));
@@ -2316,6 +2338,7 @@ async function explain(active, batch = false) {
           (r.expected_ptr_ttl && r.expected_ptr_ttl !== r.ptr_ttl ? " · " + t("反查 TTL 預期 {0}，設定為 {1}",r.expected_ptr_ttl,r.ptr_ttl) : "") +
           (r.expected_local_count !== undefined && r.expected_local_count !== r.local_count ? " · " + t("本地筆數預期 {0}，設定為 {1}",r.expected_local_count,r.local_count) : "") +
           (r.expected_local_rr && r.expected_local_rr !== r.local_rr ? " · " + t("本地紀錄預期 {0}，設定為 {1}",r.expected_local_rr,r.local_rr) : "") +
+          (r.expected_group_cname && r.expected_group_cname !== r.group_cname ? " · " + t("群組 CNAME 清單預期 {0}，設定為 {1}",r.expected_group_cname,r.group_cname) : "") +
           (r.expected_group_ips && r.expected_group_ips !== r.group_ips ? " · " + t("群組 IP 清單預期 {0}，設定為 {1}",r.expected_group_ips,r.group_ips) : "") +
           (r.expected_group_path && r.expected_group_path !== r.group_path ? " · " + t("群組路徑預期 {0}，設定為 {1}",r.expected_group_path,r.group_path) : "") +
           (r.expected_standby && r.expected_standby !== r.standby ? " · " + t("待命模式預期 {0}，設定為 {1}",r.expected_standby,r.standby) : "") +

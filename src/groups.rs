@@ -34,6 +34,8 @@ pub(super) struct Group {
     answer_allow_ips: Option<Vec<String>>,
     #[serde(default, deserialize_with = "explicit")]
     answer_deny_ips: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "read_cnames")]
+    answer_deny_cnames: Option<Vec<String>>,
     pub upstreams: Vec<Upstream>,
 }
 
@@ -43,6 +45,14 @@ fn explicit<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
+}
+
+fn read_cnames<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::<String>::deserialize(input)
+        .map(Some)
+        .map_err(|_| serde::de::Error::custom("answer_deny_cnames requires a list of suffixes"))
 }
 
 pub(super) fn target(action: &str, names: &HashSet<&str>) -> Option<String> {
@@ -66,6 +76,7 @@ pub(crate) struct GroupPlan {
     pub standby: bool,
     pub answer_allow: bool,
     pub answer_deny: bool,
+    pub deny_cnames: Option<Vec<String>>,
 }
 
 impl super::Policy {
@@ -87,6 +98,7 @@ impl super::Policy {
             standby: group.always_standby,
             answer_allow: group.answer_allow_ips.is_some(),
             answer_deny: group.answer_deny_ips.is_some(),
+            deny_cnames: group.answer_deny_cnames.as_deref().map(super::suffixes),
         })
     }
 }
@@ -99,7 +111,7 @@ impl Group {
         proxy: Option<SocketAddr>,
         deny: bool,
         observed_group: Option<usize>,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Vec<Value>, String> {
         let width = self.concurrent.unwrap_or(1);
         let threshold = self.threshold_ms.unwrap_or(500);
         if !(1..=6).contains(&self.upstreams.len())
@@ -186,8 +198,35 @@ impl Group {
         }
         // MosDNS combines multiple resp_ip sets with OR. Keep both exclusions
         // in the same guard in every batch and before a final answer is cached.
-        let guard = (!sets.is_empty())
-            .then(|| json!({"matches":[format!("resp_ip {}", sets.join(" "))],"exec":"drop_resp"}));
+        let mut guards = Vec::new();
+        if !sets.is_empty() {
+            guards.push(
+                json!({"matches":[format!("resp_ip {}", sets.join(" "))],"exec":"drop_resp"}),
+            );
+        }
+        // Separate predicates: a rejected IP OR any denied CNAME invalidates
+        // the selected batch answer. A single matches array would require both.
+        if let Some(names) = &self.answer_deny_cnames {
+            if !(1..=64).contains(&names.len()) {
+                return Err("answer_deny_cnames requires 1..64 entries".into());
+            }
+            let mut seen = HashSet::new();
+            for (i, name) in names.iter().enumerate() {
+                if !super::valid_name(name)
+                    || !name.contains('.')
+                    || !seen.insert(name.to_ascii_lowercase())
+                {
+                    return Err(format!(
+                        "answer_deny_cnames[{i}]: invalid or duplicate CNAME suffix"
+                    ));
+                }
+            }
+            let tag = format!("{base}_denied_cnames");
+            plugins.push(
+                json!({"tag":tag,"type":"domain_set","args":{"exps":super::suffixes(names)}}),
+            );
+            guards.push(json!({"matches":[format!("cname ${tag}")],"exec":"drop_resp"}));
+        }
         let mut sockets = HashSet::new();
         let mut endpoints = Vec::new();
         for (i, server) in self.upstreams.iter().enumerate() {
@@ -230,14 +269,14 @@ impl Group {
             if deny {
                 steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));
             }
-            steps.extend(guard.iter().cloned());
+            steps.extend_from_slice(&guards);
             plugins.push(json!({"tag":id,"type":"sequence","args":steps}));
             plugins.push(json!({"tag":tag,"type":"fallback","args":{"primary":id,
                 "secondary":format!("{base}_batch{}_next",i+1),
                 "threshold":threshold,"always_standby":self.always_standby}}));
         }
         // The route also checks the final selection inside its cache continuation.
-        Ok(guard)
+        Ok(guards)
     }
 }
 

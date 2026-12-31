@@ -1564,6 +1564,41 @@ class Native(unittest.TestCase):
                 self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",folder/"policy.json"],input=cases.encode())),batch)
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_group_cname_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        def draft(names):
+            group = dict(name="edge", path="direct", upstreams=[p["local"],p["remote"]],
+                         answer_deny_cnames=names)
+            return dict(revision=0, settings=dict(default="group:edge", upstream_groups=[group]))
+        with f.running():
+            for bad in [None, [], ["bad.test","Bad.Test"], ["*.bad.test"], ["bad.test."], ["test"]]:
+                for action in ("/api/preview","/api/save"):
+                    self.assertEqual(f.request(action,draft(bad))[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(action,draft(bad))
+            body = draft(["Bad.Test"])
+            q = dict(name="other.test",qtype="A",cname_targets="edge.bad.test.")
+            plan = f.api("explain",dict(body,**q))
+            self.assertEqual(plan,reference.request("/api/explain",dict(body,**q)))
+            self.assertEqual(plan["cname_sample"],dict(count=1,group_matched=1,decision="next_batch"))
+            batch = dict(body,cases="other.test A group:edge group_cname=deny")
+            self.assertEqual(f.api("route-check",batch)["passed"],1)
+            self.assertEqual(f.api("route-check",batch),reference.request("/api/route-check",batch))
+            preview = f.api("preview",body)
+            self.assertEqual(preview,reference.request("/api/preview",body))
+            self.assertNotIn("bad.test",json.dumps([preview["diff"],plan]).lower())
+            a,b = f.api("save",body),reference.request("/api/save",body)
+            folder = f.workspace/a["folder"]
+            self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.policy["upstream_groups"],body["settings"]["upstream_groups"])
+            cmd = [f.cli,"explain",folder/"policy.json",q["name"],"A","--cname-targets"]
+            self.assertEqual(json.loads(subprocess.check_output(cmd,input=q["cname_targets"].encode())),plan)
+            self.assertNotIn("group_cname_suffixes",f.api("explain-active",q)["lookup"])
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_group_denied_answers_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

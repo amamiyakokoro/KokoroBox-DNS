@@ -1362,7 +1362,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1681,6 +1681,40 @@ def check_languages(tab, editor, tmp):
         assert "64" in tab.text("notice"),tab.text("notice")
         tab.click('[data-field="deny_answers"]')
         assert tab.js("!('answer_deny_ips' in settings().upstream_groups[0])")
+        assert "group_cname=deny" in tab.text("route_group_cname")
+        assert {"en":"Reject selected CNAME targets in this group","zh-Hant":"拒絕指定的群組 CNAME 目標",
+                "zh-Hans":"拒绝指定的组内 CNAME 目标"}[lang] in tab.text("group_list")
+        assert tab.js("""(() => {
+            const box=el('group_list').querySelector('[data-field=deny_cnames]');
+            box.focus();
+            return document.activeElement===box && box.labels.length===1 && !box.checked &&
+              box.getAttribute('role')==='switch' && box.getAttribute('aria-describedby')==='group_cname_hint';
+        })()""")
+        for phase in ("keyDown","keyUp"):
+            tab.call("Input.dispatchKeyEvent", type=phase, key=" ", code="Space", windowsVirtualKeyCode=32)
+        assert tab.js("""(() => {
+            const field=el('group_list').querySelector('[data-field=answer_deny_cnames]');
+            field.focus();
+            return document.activeElement===field && field.labels.length===1 &&
+              field.getAttribute('aria-describedby')==='group_cname_hint';
+        })()""")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "64" in tab.text("notice"),tab.text("notice")
+        assert tab.js("""(() => {
+            const field=el('group_list').querySelector('[data-field=answer_deny_cnames]');
+            field.value='bad.test';
+            const check=(hits,decision,n=1,matched=undefined,count=1)=>describeCnames({route:'group',
+              lookup:{group_cname_suffixes:n,upstreams:[{}]},cname_sample:{count,decision,group_matched:hits,matched}});
+            const unknown=t("情境資料缺漏或矛盾，無法判定。");
+            return settings().upstream_groups[0].answer_deny_cnames[0]==='bad.test' &&
+              check(1,'drop').includes('SERVFAIL') && check(0,'no_match')!==unknown &&
+              [check(1,'next_batch'),check(1,'drop',1,0),check(1,'drop',65),check(0,'disabled'),
+               check(1,'no_match'),check(0,'drop'),check(undefined,'no_match'),check(2,'drop'),
+               check(null,'no_match'),check('1','drop')].every(message=>message===unknown);
+        })()""")
+        tab.click('[data-field="deny_cnames"]')
+        assert tab.js("!('answer_deny_cnames' in settings().upstream_groups[0])")
         assert tab.js("""(() => {
             const lookup={answer_deny_check:true,deny_ip_check:false,upstreams:[{}]};
             const test=group_denied=>describeSample({route:'group',lookup,answer_sample:{count:1,decision:'eligible',group_denied}});
@@ -3006,10 +3040,19 @@ def exercise(tab, tmp):
         tab.wait("!el('workspace').inert")
         text = tab.text("test_result")
         assert "群組拒絕清單命中 1 / 2" in text and "群組拒絕清單命中 0 / 1" in text and "本批回覆遭拒" in text,text
-        tab.fill("route_cases","play.group.test A group:media group_ips=allow")
+        tab.click('[data-field="deny_cnames"]')
+        group_field("answer_deny_cnames","bad.test")
+        tab.fill("outcomes","")
+        tab.fill("cname_targets","safe.test sub.bad.test")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        assert "捨棄首批回答，下一批結果未知" in tab.text("test_result"),tab.text("test_result")
+        tab.fill("cname_targets","")
+        tab.fill("route_cases","play.group.test A group:media group_ips=allow group_cname=off")
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert "群組 IP 清單預期 allow，設定為 both" in tab.text("batch_result")
+        assert "群組 CNAME 清單預期 off，設定為 deny" in tab.text("batch_result")
         group_field("answer_deny_ips","192.0.2.7")
         assert not tab.text("test_result") and not tab.text("batch_result")
         tab.click('[data-field="NXDOMAIN"]')
@@ -3034,6 +3077,8 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('fallback').value") == "group:media"
         assert native.policy["upstream_groups"][0]["upstreams"][0]["transport"] == "doq"
         assert native.policy["upstream_groups"][0]["retry_rcodes"] == ["NXDOMAIN"]
+        assert native.policy["upstream_groups"][0]["answer_deny_cnames"] == ["bad.test"]
+        assert tab.js("settings().upstream_groups[0].answer_deny_cnames[0]==='bad.test'")
         assert native.policy["upstream_groups"][0]["cache_entries"] == 128
         assert tab.js("settings().upstream_groups[0].cache_entries===128")
         assert native.policy["upstream_groups"][0]["cache_ttl_max"] == 5

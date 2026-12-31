@@ -641,7 +641,7 @@ impl Policy {
                 "fallback",
                 &mut plugins,
                 self.checks_cname(),
-                None,
+                Vec::new(),
                 base_cache,
                 &ttl_steps,
             );
@@ -660,7 +660,7 @@ impl Policy {
                 name,
                 &mut plugins,
                 self.checks_cname(),
-                None,
+                Vec::new(),
                 base_cache,
                 &ttl_steps,
             );
@@ -674,7 +674,7 @@ impl Policy {
             }
         }
         for (i, group) in self.upstream_groups.iter().enumerate() {
-            let guard = group
+            let guards = group
                 .append(
                     &mut plugins,
                     listen,
@@ -693,7 +693,7 @@ impl Policy {
                 &format!("group_{}", group.name),
                 &mut plugins,
                 self.checks_cname(),
-                guard,
+                guards,
                 cache,
                 &ttl_steps,
             );

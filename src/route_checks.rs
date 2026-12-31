@@ -286,6 +286,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut via = None;
         let mut group_path = None;
         let mut group_ips = None;
+        let mut group_cname = None;
         let mut local_rr = None;
         let mut local_count = None;
         let mut ptr_source = None;
@@ -335,6 +336,9 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                 }
                 Some(("via", v @ ("direct" | "socks5" | "mixed" | "none"))) if via.is_none() => {
                     via = Some(v)
+                }
+                Some(("group_cname", v @ ("deny" | "off" | "none"))) if group_cname.is_none() => {
+                    group_cname = Some(v)
                 }
                 Some(("group_ips", v @ ("allow" | "deny" | "both" | "off" | "none")))
                     if group_ips.is_none() =>
@@ -416,6 +420,13 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             (Some("group"), Some("remote"), "direct" | "socks5") => "remote",
             (Some("group"), _, _) => return Err("unsupported compiled policy".into()),
             _ => "none",
+        };
+        let cname = match (mode, result["lookup"].get("group_cname_suffixes")) {
+            ("none", None) => "none",
+            ("none", _) => return Err("unsupported compiled policy".into()),
+            (_, None) => "off",
+            (_, Some(n)) if n.as_u64().is_some_and(|v| (1..=64).contains(&v)) => "deny",
+            _ => return Err("unsupported compiled policy".into()),
         };
         let scope = match (
             mode,
@@ -514,6 +525,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || ptr_ttl.is_some_and(|v| v != seconds)
             || wanted.is_some_and(|n| n != result["rule"])
             || via.is_some_and(|v| v != path.via)
+            || group_cname.is_some_and(|v| v != cname)
             || group_ips.is_some_and(|v| v != scope)
             || group_path.is_some_and(|v| v != mode)
             || standby.is_some_and(|v| v != path.standby)
@@ -555,6 +567,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = local_rr {
                 failure["local_rr"] = json!(local);
                 failure["expected_local_rr"] = json!(v);
+            }
+            if let Some(v) = group_cname {
+                failure["group_cname"] = json!(cname);
+                failure["expected_group_cname"] = json!(v);
             }
             if let Some(v) = group_ips {
                 failure["group_ips"] = json!(scope);
