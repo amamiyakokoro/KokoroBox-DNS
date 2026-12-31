@@ -271,6 +271,10 @@ fn diff(old: &Value, new: &Value, network: bool) -> Value {
                     "suppress_aaaa_domains",
                     "aaaa_exceptions",
                     "cache_entries",
+                    "local_cache_entries",
+                    "remote_cache_entries",
+                    "gray_cache_entries",
+                    "fallback_cache_entries",
                     "cache_bypass_domains",
                     "cache_bypass_types",
                     "cache_bypass_rules",
@@ -699,6 +703,10 @@ impl Editor {
                                     | "response_ttl_max"
                                     | "cache_ttl_max"
                                     | "cache_entries"
+                                    | "local_cache_entries"
+                                    | "remote_cache_entries"
+                                    | "gray_cache_entries"
+                                    | "fallback_cache_entries"
                                     | "suppress_upstream_aaaa"
                                     | "cache_log"
                                     | "upstream_log"

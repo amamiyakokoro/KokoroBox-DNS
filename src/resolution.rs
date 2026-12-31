@@ -14,6 +14,14 @@ pub struct Resolution {
     suppress_aaaa_domains: Vec<String>,
     aaaa_exceptions: Vec<String>,
     pub cache_entries: u32,
+    #[serde(deserialize_with = "read_route_size")]
+    pub local_cache_entries: Option<u32>,
+    #[serde(deserialize_with = "read_route_size")]
+    pub remote_cache_entries: Option<u32>,
+    #[serde(deserialize_with = "read_route_size")]
+    pub gray_cache_entries: Option<u32>,
+    #[serde(deserialize_with = "read_route_size")]
+    pub fallback_cache_entries: Option<u32>,
     cache_log: bool,
     pub upstream_log: bool,
     fallback_threshold_ms: Option<u16>,
@@ -34,6 +42,20 @@ pub struct Resolution {
     pub gray_domains: Vec<String>,
     local_ips: Vec<String>,
     remote_ips: Vec<String>,
+}
+
+// Missing inherits the global setting. Policy null is never an implicit
+// reset. MosDNS v5.3.4 divides capacity over 64 independent shards.
+fn read_route_size<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u32>, D::Error> {
+    let n = u32::deserialize(input)
+        .ok()
+        .filter(|n| *n <= 1_000_000 && n % 64 == 0)
+        .ok_or_else(|| {
+            serde::de::Error::custom(
+                "route cache entries must be 0 or a multiple of 64 up to 1000000",
+            )
+        })?;
+    Ok(Some(n))
 }
 
 // A malformed scalar in place of the list would otherwise be quoted
@@ -333,7 +355,7 @@ impl Resolution {
         gray: bool,
         fallback: bool,
         query_log: bool,
-        group_cache: bool,
+        any_cache: bool,
     ) -> Result<Vec<Value>, String> {
         if self
             .fallback_threshold_ms
@@ -344,7 +366,12 @@ impl Resolution {
         if self.upstream_log && !query_log {
             return Err("upstream_log requires query_log".into());
         }
-        let any_cache = group_cache || self.cache_entries > 0;
+        if !gray && self.gray_cache_entries.is_some() {
+            return Err("gray_cache_entries requires a gray route".into());
+        }
+        if !fallback && self.fallback_cache_entries.is_some() {
+            return Err("fallback_cache_entries requires a fallback route".into());
+        }
         if self.cache_log && (!query_log || !any_cache) {
             return Err("cache_log requires query_log and cache_entries > 0".into());
         }

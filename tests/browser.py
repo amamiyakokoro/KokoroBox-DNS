@@ -1366,11 +1366,46 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
         tab.fill("cache_entries", "32")
+        tab.click("[data-view=resolution]")
+        tab.click("#show_ttl_policy")
+        assert {"en":"Cache capacity by route","zh-Hant":"按路徑設定快取容量",
+                "zh-Hans":"按路径设置缓存容量"}[lang] in tab.text("route_sizes")
+        assert "AGH" in tab.text("route_size_hint") and "cache_source=" in tab.text("route_cache_source")
+        assert tab.js("""Array.from(el('route_sizes').elements).length===4 &&
+            Array.from(el('route_sizes').elements).every(field=>{
+                field.focus();
+                return field.labels.length===1 && document.activeElement===field && !field.value &&
+                    field.getAttribute('aria-describedby')==='route_size_hint';
+            })""")
+        for invalid in ("63","1000064"):
+            tab.fill("remote_cache_entries",invalid)
+            tab.click("#preview")
+            tab.wait("!el('workspace').inert")
+            assert "64" in tab.text("notice") and "1000000" in tab.text("notice")
+        tab.fill("remote_cache_entries","0")
+        tab.click("[data-view=routing]")
+        tab.click("#show_route_test")
+        tab.fill("test_name","check.test")
+        tab.fill("test_qtype","A")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        label = {"en":"Remote cache entries","zh-Hant":"境外快取筆數","zh-Hans":"境外缓存条数"}[lang]
+        assert label+" · 0" in tab.text("test_result"), tab.text("test_result")
+        tab.fill("route_cases","check.test A remote entries=0 cache=off cache_source=resolution")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary+" 0 / 1" in tab.text("batch_result")
+        assert "resolution" in tab.text("batch_result") and "route" in tab.text("batch_result")
+        tab.fill("remote_cache_entries","")
+        tab.js("el('remote_cache_entries').dispatchEvent(new Event('input',{bubbles:true}))")
+        assert not tab.text("test_result") and not tab.text("batch_result")
+        assert tab.js("!('remote_cache_entries' in settings().resolution)")
+        print("PASS route cache: labels, focus, invalid size, explicit zero, source mismatch and reset",lang,flush=True)
         assert tab.js("""el('cache_bypass_domains').labels.length === 1 &&
             el('cache_bypass_domains').getAttribute('aria-describedby') === 'bypass_hint'""")
         assert "AGH" in tab.text("bypass_hint")
@@ -2864,6 +2899,8 @@ def exercise(tab, tmp):
         tab.click("#upstream_log")
         tab.click("[data-view=resolution]")
         tab.fill("cache_entries","256")
+        tab.fill("local_cache_entries","0")
+        tab.fill("fallback_cache_entries","512")
         tab.click("#suppress_upstream_aaaa")
         tab.click("[data-view=routing]")
         tab.fill("test_name", "stream.example")
@@ -2885,14 +2922,15 @@ def exercise(tab, tmp):
         tab.wait("!document.getElementById('workspace').inert")
         assert "空答案" in tab.text("test_result") and "停止向上游查詢 AAAA" in tab.text("test_result")
         tab.fill("test_qtype","A")
-        # The unsaved draft enables 256 entries, while the startup policy has no cache.
+        assert "計時回退快取筆數 · 512" in route
+        # The draft overrides 256 global entries, while the startup policy has no cache.
         case = "stream.example A fallback 6 via=mixed transport=dot+doh ddns=off"
         tab.fill("route_cases", case + " cache=off")
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert "通過 0 / 1" in tab.text("batch_result")
         assert "快取預期 off，設定為 eligible" in tab.text("batch_result"), tab.text("batch_result")
-        tab.fill("route_cases", case + " cache=eligible")
+        tab.fill("route_cases", case + " cache=eligible entries=512 cache_source=route")
         for button in ("verify_routes","verify_active"):
             tab.click("#" + button)
             tab.wait("!document.getElementById('workspace').inert")
@@ -2903,6 +2941,7 @@ def exercise(tab, tmp):
         tab.click("#preview")
         tab.wait("document.getElementById('notice').textContent.includes('優先規則')")
         assert "境外第二上游" in tab.text("notice")
+        assert "計時回退快取筆數" in tab.text("notice")
         assert "回退門檻" in tab.text("notice") and "DoH 路徑" in tab.text("notice")
         tab.click("#save")
         tab.wait("document.getElementById('notice').textContent.includes('未套用')")
@@ -2919,6 +2958,9 @@ def exercise(tab, tmp):
         assert tab.js("document.getElementById('ordered_rules').value") == rules
         assert tab.js("document.getElementById('fallback').value") == "fallback"
         assert tab.js("document.getElementById('fallback_threshold_ms').value") == "250"
+        assert tab.js("el('local_cache_entries').value==='0' && el('fallback_cache_entries').value==='512'")
+        tab.fill("fallback_cache_entries","")
+        assert tab.js("settings().resolution.fallback_cache_entries===null")
         assert tab.js("document.getElementById('fallback_require_all').checked")
         assert tab.js("document.getElementById('suppress_upstream_aaaa').checked")
         tab.click("[data-view=resolution]")
@@ -3100,6 +3142,8 @@ def exercise(tab, tmp):
         assert native.policy["upstream_groups"][0]["retry_rcodes"] == ["NXDOMAIN"]
         assert native.policy["upstream_groups"][0]["answer_deny_cnames"] == ["bad.test"]
         assert tab.js("settings().upstream_groups[0].answer_deny_cnames[0]==='bad.test'")
+        assert native.policy["resolution"]["local_cache_entries"] == 0
+        assert "fallback_cache_entries" not in native.policy["resolution"]
         assert native.policy["upstream_groups"][0]["cache_entries"] == 128
         assert tab.js("settings().upstream_groups[0].cache_entries===128")
         assert native.policy["upstream_groups"][0]["cache_ttl_max"] == 5

@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 LIMIT = 4 * 1024 * 1024
 SECONDARY = ("local_secondary", "remote_secondary")
 TLS_PORTS = ("dot_port", "doh_port", "doq_port")
+ROUTE_SIZES = ("local_cache_entries", "remote_cache_entries", "gray_cache_entries", "fallback_cache_entries")
 NETWORK = {"listen_port", "local", "remote", *SECONDARY}
 GROUPS = ("records", "resolution", "local", "remote")
 # Defaults for editable sections mirror the Rust policy.  Treat remote_path as
@@ -27,7 +28,7 @@ GROUPS = ("records", "resolution", "local", "remote")
 DEFAULTS = {
     "filter": {"enabled": False, "rules": [], "response": "nxdomain", "cname_domains": []},
     "records": {"hosts": [], "wildcard_hosts": [], "local_rr": [], "disable_hosts": False, "ptr": [], "ptr_nxdomain": [], "ptr_from_hosts": False, "ptr_from_local_rr": False, "redirects": [], "private_domains": []},
-    "resolution": {"suppress_upstream_aaaa": False, "suppress_aaaa_domains": [], "aaaa_exceptions": [], "cache_entries": 0, "cache_bypass_domains": [], "cache_bypass_types": [], "cache_bypass_rules": [], "cache_log": None, "upstream_log": None, "response_ttl_max": None, "cache_ttl_max": None, "ddns_ttl": None, "ddns_domains": [], "ddns_limits": [], "response_ttl_limits": [],
+    "resolution": {"suppress_upstream_aaaa": False, "suppress_aaaa_domains": [], "aaaa_exceptions": [], "cache_entries": 0, **dict.fromkeys(ROUTE_SIZES), "cache_bypass_domains": [], "cache_bypass_types": [], "cache_bypass_rules": [], "cache_log": None, "upstream_log": None, "response_ttl_max": None, "cache_ttl_max": None, "ddns_ttl": None, "ddns_domains": [], "ddns_limits": [], "response_ttl_limits": [],
                    "deny_ips": [], "gray_domains": [], "local_ips": [], "remote_ips": [],
                    "fallback_threshold_ms": None, "fallback_always_standby": None,
                    "fallback_require_all": None},
@@ -146,7 +147,7 @@ def projection(policy, network=False):
     for group, defaults in DEFAULTS.items():
         values = policy.get(group) or {}
         view[group] = {k: values.get(k, default) for k, default in defaults.items()}
-    for key in ("response_ttl_max", "cache_ttl_max", "fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
+    for key in (*ROUTE_SIZES, "response_ttl_max", "cache_ttl_max", "fallback_threshold_ms", "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
         if view["resolution"][key] is None:
             del view["resolution"][key]
     for key in ("ddns_limits", "response_ttl_limits", "cache_bypass_domains", "cache_bypass_types", "cache_bypass_rules", "suppress_aaaa_domains", "aaaa_exceptions"):
@@ -342,7 +343,7 @@ class Editor:
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key, None)
                 if group == "resolution":
-                    for key in ("suppress_upstream_aaaa", "response_ttl_max", "cache_ttl_max", "ddns_ttl", "cache_entries", "fallback_threshold_ms",
+                    for key in (*ROUTE_SIZES, "suppress_upstream_aaaa", "response_ttl_max", "cache_ttl_max", "ddns_ttl", "cache_entries", "fallback_threshold_ms",
                                 "fallback_always_standby", "fallback_require_all", "cache_log", "upstream_log"):
                         if key in settings[group] and settings[group][key] is None:
                             candidate[group].pop(key)

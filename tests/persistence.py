@@ -245,6 +245,31 @@ def exercise(root, core, openssl):
         print(f"PASS cache TTL snapshot: 1s downstream, 4s stored, hit at {warm_at:.3f}s, "
               f"refresh at {cold_at:.3f}s after restart",flush=True)
 
+        # A single built-in override can own the entire snapshot.
+        saved, fresh = "saved.local.example", "fresh.remote.example"
+        data.update(resolution=dict(cache_entries=0,local_cache_entries=128),
+                    ordered_rules=[],upstream_groups=[])
+        render()
+        server.ip = a
+        with session(cold=True):
+            check(saved,a)
+            check(fresh,a)
+        assert json.loads(subprocess.check_output(inspect))["eligible"] == 1
+        server.ip = new
+        before = len(server.questions)
+        with session():
+            check(saved,a,tcp=True)
+            check(fresh,new,tcp=True)
+        assert server.questions[before:] == [(fresh,1)]
+        data["resolution"]["local_cache_entries"] = 64
+        render()
+        invalid = subprocess.run(inspect,capture_output=True,timeout=10)
+        assert invalid.returncode == 1 and json.loads(invalid.stdout)["state"] == "invalid"
+        with session():
+            check(saved,new)
+        server.ip = a
+        print("PASS route cache: local-only restart, remote fresh and resize invalidation",flush=True)
+
         # v5.3.4 divides capacity over 64 shards. Count actual retained
         # entries without assuming uniform hashing or predicting eviction.
         names = [f"shard-{i}.test" for i in range(96)]

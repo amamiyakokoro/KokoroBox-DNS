@@ -298,6 +298,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut transport = None;
         let mut cache = None;
         let mut cache_rule = None;
+        let mut cache_source = None;
         let mut entries = None;
         let mut ddns = None;
         let mut suffix_ttl = None;
@@ -371,6 +372,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if cache.is_none() =>
                 {
                     cache = Some(v)
+                }
+                Some(("cache_source", v @ ("route" | "group" | "resolution" | "none")))
+                    if cache_source.is_none() =>
+                {
+                    cache_source = Some(v)
                 }
                 Some(("entries", v))
                     if entries.is_none()
@@ -480,6 +486,18 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             ("eligible" | "bypass", Some(Value::Bool(false))) => "unmatched",
             _ => return Err("unsupported compiled policy".into()),
         };
+        let origin = match (
+            cache_mode,
+            result["route"].as_str(),
+            result["lookup"].get("cache_source"),
+        ) {
+            ("none", _, None) => "none",
+            ("none", _, _) => return Err("unsupported compiled policy".into()),
+            (_, _, Some(v)) if v == "resolution" => "resolution",
+            (_, Some("group"), Some(v)) if v == "group" => "group",
+            (_, Some("local" | "remote" | "gray" | "fallback"), Some(v)) if v == "route" => "route",
+            _ => return Err("unsupported compiled policy".into()),
+        };
         let size = if path.via == "none" {
             "none".to_owned()
         } else {
@@ -536,6 +554,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || group_path.is_some_and(|v| v != mode)
             || standby.is_some_and(|v| v != path.standby)
             || threshold.is_some_and(|v| v != path.threshold)
+            || cache_source.is_some_and(|v| v != origin)
             || entries.is_some_and(|v| v != size)
             || cache.is_some_and(|v| v != cache_mode)
             || cache_rule.is_some_and(|v| v != scoped)
@@ -597,6 +616,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = transport {
                 failure["expected_transport"] = json!(v);
                 failure["transport"] = json!(path.transport);
+            }
+            if let Some(v) = cache_source {
+                failure["expected_cache_source"] = json!(v);
+                failure["cache_source"] = json!(origin);
             }
             if let Some(v) = entries {
                 failure["expected_entries"] = json!(v);
@@ -1017,6 +1040,54 @@ mod tests {
         assert_eq!(check(&policy, cases).unwrap()["passed"], 9);
         let invalid = json!({"cache_enabled":true,"cache_entries":64,"cache_eligible":false,"cache_ttl_max":5,"ddns_enabled":true,"ddns_ttl":10});
         assert!(cache_settings(&invalid).is_none());
+    }
+
+    #[test]
+    fn route_cache_sizes_and_sources_are_independent_of_forwarding_legs() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["resolution"] = json!({"cache_entries":128,"local_cache_entries":0,"remote_cache_entries":128,
+            "gray_cache_entries":64,"fallback_cache_entries":0,"local_ips":["192.0.2.0/24"],
+            "cache_bypass_rules":["TXT gray.test"],"ddns_domains":["dyn.test"],"ddns_ttl":5,"cache_ttl_max":10});
+        p["ordered_rules"] = json!([
+            "gray domain:gray.test",
+            "fallback domain:fb.test",
+            "group:edge domain:edge.test",
+            "group:base domain:base.test"
+        ]);
+        p["upstream_groups"] = json!([{"name":"edge","path":"remote","cache_entries":0,"upstreams":[p["remote"]]},
+            {"name":"base","path":"remote","upstreams":[p["remote"]]}]);
+        let policy = serde_json::from_value(p.clone()).unwrap();
+        let cases = "a.cn A local cache=off entries=0 cache_source=route cache_ttl=off
+            x.test AAAA remote cache=eligible entries=128 cache_source=route cache_ttl=10s
+            dyn.test A remote cache=bypass entries=128 cache_source=route ddns=5s
+            x.test CAA remote cache=bypass entries=128 cache_source=route
+            gray.test A gray cache=eligible entries=64 cache_source=route
+            gray.test TXT gray cache=bypass cache_rule=matched cache_source=route
+            fb.test A fallback cache=off entries=0 cache_source=route
+            edge.test A group:edge cache=off entries=0 cache_source=group
+            base.test A group:base cache=eligible entries=128 cache_source=resolution
+            localhost A loopback cache=none entries=none cache_source=none";
+        assert_eq!(check(&policy, cases).unwrap()["passed"], 10);
+        let change="x.test A remote entries=128 cache_source=route => remote entries=128 cache_source=resolution";
+        assert_eq!(
+            evaluate(&policy, change, Version::Rollback).unwrap()["passed"],
+            1
+        );
+        let mismatch = evaluate(&policy, change, Version::Candidate).unwrap();
+        assert_eq!(mismatch["failures"][0]["cache_source"], "route");
+        assert_eq!(
+            mismatch["failures"][0]["expected_cache_source"],
+            "resolution"
+        );
+        p["resolution"]
+            .as_object_mut()
+            .unwrap()
+            .remove("remote_cache_entries");
+        let inherited = serde_json::from_value(p).unwrap();
+        assert_eq!(
+            evaluate(&inherited, change, Version::Candidate).unwrap()["passed"],
+            1
+        );
     }
 
     #[test]

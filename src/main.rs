@@ -103,6 +103,7 @@ Use cache_rule=matched|unmatched|off|none to check domain and type cache bypass 
 Use suffix_ttl=1s..86400s|unmatched|off|none for response_ttl_limits without forcing cache bypass.
 ddns= checks the lowest matching cap across ddns_limits and ddns_domains.
 Optional cache=eligible|bypass|off|none and ddns=1s..3600s|unmatched|off|none check configuration only.
+Use cache_source=resolution|route|group|none to check where cache size is set.
 Use entries=0..1000000|none for the configured cache size, not current occupancy.
 Use standby=always|ondemand|none and threshold=1ms..5000ms|none for timed backups.
 Use cache_ttl=1s..86400s|off|none for the NOERROR cache write cap.
@@ -154,6 +155,7 @@ transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + �
 用 suffix_ttl=1s..86400s|unmatched|off|none 核對 response_ttl_limits，不強制略過快取。
 ddns= 核對 ddns_limits 和 ddns_domains 命中的最短上限。
 可加 cache=eligible|bypass|off|none 與 ddns=1s..3600s|unmatched|off|none，只核對快取及秒數設定。
+用 cache_source=resolution|route|group|none 核對快取筆數來源。
 用 entries=0..1000000|none 核對設定的快取筆數，無法推算當前用量。
 計時備援可核對 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。
 可用 cache_ttl=1s..86400s|off|none 核對 NOERROR 快取寫入上限。
@@ -204,6 +206,7 @@ transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + �
 用 suffix_ttl=1s..86400s|unmatched|off|none 核对 response_ttl_limits，不强制跳过缓存。
 ddns= 核对 ddns_limits 和 ddns_domains 命中的最短上限。
 可加 cache=eligible|bypass|off|none 与 ddns=1s..3600s|unmatched|off|none，只核对缓存及秒数配置。
+用 cache_source=resolution|route|group|none 核对缓存条数来源。
 用 entries=0..1000000|none 核对设置的缓存条数，无法推算当前用量。
 计时备用可核对 standby=always|ondemand|none 和 threshold=1ms..5000ms|none。
 可用 cache_ttl=1s..86400s|off|none 核对 NOERROR 缓存写入上限。

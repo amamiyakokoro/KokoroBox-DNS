@@ -84,7 +84,7 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
     let paths = run(b"secret.cn A local - via=direct\nsecret.test A remote via=socks5\nlocalhost A loopback via=none");
     assert!(paths.status.success());
     assert!(run(
-        b"secret.test A remote standby=none threshold=none cache=off cache_rule=off entries=0 cache_ttl=off ddns=off ttl=off\nlocalhost A loopback cache=none cache_rule=none entries=none cache_ttl=none ddns=none ttl=none"
+        b"secret.test A remote standby=none threshold=none cache=off cache_rule=off entries=0 cache_source=resolution cache_ttl=off ddns=off ttl=off\nlocalhost A loopback cache=none cache_rule=none entries=none cache_source=none cache_ttl=none ddns=none ttl=none"
     )
     .status
     .success());
@@ -156,6 +156,8 @@ fn offline_route_cases_require_a_complete_valid_batch_and_report_mismatches() {
         "secret.cn A local threshold=02ms",
         "secret.cn A local threshold=2s",
         "secret.cn A local threshold=none threshold=1ms",
+        "secret.cn A local cache_source=unknown",
+        "secret.cn A local cache_source=group cache_source=group",
         "secret.cn A local entries=off",
         "secret.cn A local entries=0 entries=64",
         "secret.cn A local entries=01",
@@ -387,6 +389,7 @@ fn localized_help_keeps_the_same_syntax() {
             "--answer-ips",
             "cache=eligible",
             "entries=0..1000000|none",
+            "cache_source=resolution|route|group|none",
             "ddns=1s..3600s",
             "cache_rule=matched|unmatched|off|none",
             "nodata",

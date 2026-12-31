@@ -475,6 +475,64 @@ def group_cname_checks(root, core, agh, openssl):
     print("PASS group CNAME: A/AAAA backup, AGH + MosDNS cache, final SERVFAIL, recovery, IP and global controls", flush=True)
 
 
+def route_cache_checks(root, core, agh, openssl):
+    """A route owns the cache even when a different upstream supplies the answer."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    rules = ["gray domain:gray.test","fallback domain:backup.test"]
+    for reverse in (False, True):
+        folder = root / str(reverse)
+        folder.mkdir(mode=0o700)
+        on, off = (0, 512) if reverse else (512, 0)
+        options = dict(cache_entries=128 if reverse else 0, local_cache_entries=off,
+                       remote_cache_entries=on, gray_cache_entries=on, fallback_cache_entries=off,
+                       cache_log=True, cache_ttl_max=10, response_ttl_max=20,
+                       ddns_domains=["dyn.gray.test","dyn.backup.test"], ddns_ttl=2,
+                       local_ips=["192.0.2.0/24"], fallback_always_standby=False,
+                       fallback_threshold_ms=2500)
+        with Upstream(lctx, "dot", "192.0.2.17") as local, \
+                Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+                start(folder, core, trusted, local, remote, relay, True, "resolver.test",
+                      options, ordered=rules) as backend:
+            for name, server, cached, kind, first, second in [
+                    ("local.test",local,reverse,1,local.ip,"192.0.2.22"),
+                    ("x.remote.example",remote,not reverse,28,"2001:db8::1","2001:db8::2"),
+                    ("x.gray.test",local,not reverse,1,local.ip,"192.0.2.23"),
+                    ("x.backup.test",remote,reverse,1,remote.ip,"198.51.100.30")]:
+                key = name, kind
+                if name.endswith("backup.test"):
+                    local.records[key] = (0,60,["203.0.113.8"])  # outside local range
+                server.records[key] = (0,60,[first])
+                assert answers(backend,False,*key) == [(kind,10 if cached else 20,ip_address(first).packed)]
+                server.records[key] = (0,60,[second])
+                row, = answers(backend,True,*key)
+                assert row[2] == ip_address(first if cached else second).packed
+                assert server.questions.count(key) == (1 if cached else 2)
+                if name.endswith("backup.test"):
+                    assert local.questions.count(key) == remote.questions.count(key)
+            for name in ["dyn.gray.test","dyn.backup.test"]:
+                for tcp, value in [(False,"192.0.2.4"),(True,"192.0.2.5")]:
+                    local.records[name,1] = (0,60,[value])
+                    assert answers(backend,tcp,name) == [(1,2,ip_address(value).packed)]
+                assert local.questions.count((name,1)) == 2
+            session = folder / "policy.web" / "session.json"
+            counts = json.loads(subprocess.check_output([CLI, "metrics", session]))["cache"]
+            assert (counts["hit"],counts["miss"],counts["bypass"]) == (2,2,2), counts
+            with frontend(folder, agh, backend, cache=True) as front:
+                # A disabled backend route does not disable frontend caching.
+                name, server = ("front.remote.example",remote) if reverse else ("front.test",local)
+                assert answers(front,False,name)[0][2] == ip_address(server.ip).packed
+                server.records[name,1] = (0,60,["192.0.2.99"])
+                assert answers(backend,True,name)[0][2] == ip_address("192.0.2.99").packed
+                sent = udp_sent()
+                assert answers(front,True,name)[0][2] == ip_address(server.ip).packed
+                assert sent == udp_sent() and server.questions.count((name,1)) == 2
+        check_connections(local, remote, relay, True)
+    print("PASS route cache: local, remote, gray, fallback, DDNS, TTL, counts and independent AGH hits",flush=True)
+
+
 def caa_checks(root, core, agh, openssl):
     """Same-owner A and CAA must remain independent in either query order."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1002,6 +1060,8 @@ if __name__ == "__main__":
         suffix_response_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         group_cname_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        route_cache_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         caa_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

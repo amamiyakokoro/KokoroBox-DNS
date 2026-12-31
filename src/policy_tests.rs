@@ -946,6 +946,85 @@ fn quic_is_pinned_and_direct_only() {
 }
 
 #[test]
+fn route_cache_sizes_validate_only_real_branches_and_preserve_defaults() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":32});
+    let legacy = compile(p.clone()).unwrap();
+    for key in ["gray_cache_entries", "fallback_cache_entries"] {
+        let mut dormant = p.clone();
+        dormant["resolution"][key] = json!(0);
+        assert!(compile(dormant).unwrap_err().contains(key));
+    }
+    p["resolution"]["remote_cache_entries"] = json!(0);
+    p["resolution"]["local_cache_entries"] = json!(0);
+    let cfg = compile(p.clone()).unwrap();
+    assert!(!cfg["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["type"] == "cache"));
+    p["query_log"] = json!(true);
+    p["resolution"]["cache_ttl_max"] = json!(4);
+    assert!(compile(p.clone()).unwrap_err().contains("enabled cache"));
+    p["resolution"]["cache_log"] = json!(true);
+    assert!(compile(p.clone()).unwrap_err().contains("cache_log"));
+    p["upstream_groups"] = json!([{"name":"hold","path":"remote","upstreams":[p["remote"]]}]);
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(plugin(&cfg, "group_hold_cache")["args"]["size"], 32);
+    p["upstream_groups"][0]["cache_entries"] = json!(0);
+    assert!(compile(p).is_err());
+
+    let mut p = policy();
+    p["resolution"] = json!({"cache_entries":32,"local_cache_entries":128});
+    p["resolution"]
+        .as_object_mut()
+        .unwrap()
+        .remove("local_cache_entries");
+    assert_eq!(compile(p.clone()).unwrap(), legacy);
+    p["ordered_rules"] = json!(["gray domain:gray.test", "fallback domain:backup.test"]);
+    p["resolution"] = json!({"cache_entries":0,"local_ips":["192.0.2.0/24"]});
+    for route in ["local", "remote", "gray", "fallback"] {
+        let key = format!("{route}_cache_entries");
+        let mut copy = p.clone();
+        for bad in [
+            json!(null),
+            json!(true),
+            json!("64"),
+            json!(-1),
+            json!(0.5),
+            json!(1),
+            json!(63),
+            json!(65),
+            json!(1_000_064),
+            json!(4294967296u64),
+        ] {
+            copy["resolution"][&key] = bad;
+            assert!(compile(copy.clone()).is_err(), "{key}");
+        }
+        copy["query_log"] = json!(true);
+        copy["resolution"]["cache_log"] = json!(true);
+        copy["resolution"]["cache_ttl_max"] = json!(2);
+        for size in [64, 1_000_000] {
+            copy["resolution"][&key] = json!(size);
+            let cfg = compile(copy.clone()).unwrap();
+            assert_eq!(
+                plugin(&cfg, &format!("{route}_cache"))["args"]["size"],
+                size
+            );
+            assert_eq!(
+                cfg["plugins"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|v| v["type"] == "cache")
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
 fn cache_markers_are_opt_in_and_separate_ddns_from_misses() {
     let mut p = policy();
     p["resolution"] = json!({"cache_entries":5,"ddns_domains":["dynamic.example"],"ddns_ttl":7});

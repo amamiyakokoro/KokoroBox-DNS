@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [內建路徑快取筆數](docs/guide.zh-Hant.md#內建路徑快取筆數)（0.4.0 之後的開發版）本地、境外、灰名單和計時回退可分別繼承、停用或指定容量。 | CLI 與雙 Web 用 `cache_source=` 核對來源。[雙核心回環](tests/agh.py) 核對獨立快取、DDNS、TTL 和統計，[重啟](tests/persistence.py) 驗證單路徑恢復與改容量後舊快照失效。未驗證正式負載與記憶體佔用。 |
 | P1 | [CAA 查詢與快取隔離](docs/guide.zh-Hant.md#查詢-caa-記錄與快取隔離)（0.4.0 之後的開發版）可按類型分流、過濾、試算與查詢。QTYPE 大於 255 時略過 MosDNS 快取。 | [雙核心回環](tests/agh.py) 驗證同名 A／CAA、UDP／TCP、分流、TTL 和快取統計。[三語 Web](tests/browser.py) 核對手動查詢及試算。未驗證正式憑證簽發或公網解析。 |
 | P1 | [按群組拒絕 CNAME 目標](docs/guide.zh-Hant.md#按群組拒絕-cname-目標)（0.4.0 之後的開發版）在寫入快取前捨棄命中的回答並使用備援，保留全域過濾順序。 | CLI、雙 Web 支援目標試算與 `group_cname=`。[雙核心回環](tests/agh.py) 核對中間目標、A／AAAA 備援、雙層快取、並行單批、末批 SERVFAIL 與恢復。未驗證正式清單或真實出口。 |
 | P1 | [分網域回覆 TTL 上限](docs/guide.zh-Hant.md#分網域回覆-ttl-上限)（0.4.0 之後的開發版）可縮短指定後綴的下游 TTL，保留原本的 MosDNS 快取資格及寫入上限。 | CLI、雙 Web 與批次驗收區分 `suffix_ttl=`、`ttl=` 和 `cache_ttl=`。[雙核心回環](tests/agh.py) 核對 AGH 到期後 MosDNS 仍命中 A／AAAA、DDNS 回源、群組與灰名單。未驗證正式客戶端快取。 |

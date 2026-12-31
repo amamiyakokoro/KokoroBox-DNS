@@ -544,11 +544,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     }
     info["cache_ttl_max"] = json!(settings.storage.filter(|_| cache));
     info["cache_entries"] = json!(entries);
-    info["cache_source"] = json!(if settings.overridden {
-        "group"
-    } else {
-        "resolution"
-    });
+    info["cache_source"] = json!(settings.source);
     if (1..64).contains(&entries) {
         info["cache_size_warning"] = json!("below_shard_count");
     }

@@ -475,7 +475,7 @@ pub(crate) fn group_name(name: &str) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) struct RouteCache {
     pub entries: u32,
-    pub overridden: bool,
+    pub source: &'static str,
     pub storage: Option<u32>,
     pub response: Option<u32>,
     pub group_storage: Option<u32>,
@@ -491,14 +491,30 @@ impl Policy {
         !self.resolution.cache_bypass_domains.is_empty()
     }
 
-    fn cache_for(&self, group: Option<&groups::Group>) -> RouteCache {
-        let size = group.and_then(|g| g.cache_entries);
+    pub fn route_cache(&self, route: &str) -> Option<RouteCache> {
+        // Gray and timed fallback cache the selected answer once. They
+        // never inherit settings from an individual forwarding leg.
+        let (size, group) = match route {
+            "local" => (self.resolution.local_cache_entries, None),
+            "remote" => (self.resolution.remote_cache_entries, None),
+            "gray" => (self.resolution.gray_cache_entries, None),
+            "fallback" => (self.resolution.fallback_cache_entries, None),
+            _ => {
+                let name = route.strip_prefix("group_")?;
+                let g = self.upstream_groups.iter().find(|g| g.name == name)?;
+                (g.cache_entries, Some(g))
+            }
+        };
         let entries = size.unwrap_or(self.resolution.cache_entries);
         let group_storage = group.and_then(|g| g.cache_ttl_max);
         let group_response = group.and_then(|g| g.response_ttl_max);
-        RouteCache {
+        Some(RouteCache {
             entries,
-            overridden: size.is_some(),
+            source: match (size, group) {
+                (None, _) => "resolution",
+                (_, Some(_)) => "group",
+                _ => "route",
+            },
             storage: group_storage
                 .into_iter()
                 .chain(self.resolution.cache_ttl_max)
@@ -510,15 +526,7 @@ impl Policy {
                 .min(),
             group_storage,
             group_response,
-        }
-    }
-
-    pub fn route_cache(&self, route: &str) -> Option<RouteCache> {
-        let group = match route.strip_prefix("group_") {
-            Some(name) => Some(self.upstream_groups.iter().find(|g| g.name == name)?),
-            None => None,
-        };
-        Some(self.cache_for(group))
+        })
     }
 
     pub fn checks_cname(&self) -> bool {
@@ -629,29 +637,39 @@ impl Policy {
         let gray =
             self.default == "gray" || targeted("gray ") || !self.resolution.gray_domains.is_empty();
         let fallback = self.default == "fallback" || targeted("fallback ");
-        let base_cache = self.cache_for(None);
-        let group_cache = self
-            .upstream_groups
-            .iter()
-            .any(|g| g.cache_entries.is_some_and(|n| n > 0));
+        let cache_for = |route: &str| self.route_cache(route).ok_or("invalid cache route");
+        let local_cache = cache_for("local")?;
+        let remote_cache = cache_for("remote")?;
+        let gray_cache = cache_for("gray")?;
+        let fallback_cache = cache_for("fallback")?;
+        // Count actual compiled caches, including groups that inherit a
+        // positive default when every built-in path overrides it to zero.
+        let any_cache = local_cache.entries > 0
+            || remote_cache.entries > 0
+            || (gray && gray_cache.entries > 0)
+            || (fallback && fallback_cache.entries > 0)
+            || self
+                .upstream_groups
+                .iter()
+                .any(|g| g.cache_entries.unwrap_or(self.resolution.cache_entries) > 0);
         let ttl_steps =
             self.resolution
-                .prepare(&mut plugins, gray, fallback, self.query_log, group_cache)?;
+                .prepare(&mut plugins, gray, fallback, self.query_log, any_cache)?;
         if fallback {
             self.resolution.route(
                 "fallback",
                 &mut plugins,
                 self.checks_cname(),
                 Vec::new(),
-                base_cache,
+                fallback_cache,
                 &ttl_steps,
             );
         }
         let mut simple = Vec::new();
-        for (name, domains) in [
-            ("local", &self.local_domains),
-            ("remote", &self.remote_domains),
-            ("gray", &self.resolution.gray_domains),
+        for (name, domains, cache) in [
+            ("local", &self.local_domains, local_cache),
+            ("remote", &self.remote_domains, remote_cache),
+            ("gray", &self.resolution.gray_domains, gray_cache),
         ] {
             if name == "gray" && !gray {
                 continue;
@@ -662,7 +680,7 @@ impl Policy {
                 &mut plugins,
                 self.checks_cname(),
                 Vec::new(),
-                base_cache,
+                cache,
                 &ttl_steps,
             );
             if !domains.is_empty() {
@@ -684,14 +702,15 @@ impl Policy {
                     observe.then_some(i + 1),
                 )
                 .map_err(|e| format!("upstream_groups[{i}]: {e}"))?;
-            let cache = self.cache_for(Some(group));
+            let name = format!("group_{}", group.name);
+            let cache = cache_for(&name)?;
             if cache.group_storage.is_some() && cache.entries == 0 {
                 return Err(format!(
                     "upstream_groups[{i}]: group cache_ttl_max requires an enabled group cache"
                 ));
             }
             self.resolution.route(
-                &format!("group_{}", group.name),
+                &name,
                 &mut plugins,
                 self.checks_cname(),
                 guards,

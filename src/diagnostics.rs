@@ -287,6 +287,18 @@ impl Language {
                 "DoH 和 DoT 不可共用 TCP 端口",
             ),
             "invalid or conflicting port" => ("連接埠無效或衝突", "端口无效或冲突"),
+            "route cache entries must be 0 or a multiple of 64 up to 1000000" => (
+                "路徑快取筆數須為 0 或 64 的倍數，最多 1000000",
+                "路径缓存条数须为 0 或 64 的倍数，最多 1000000",
+            ),
+            "gray_cache_entries requires a gray route" => (
+                "設定灰名單快取筆數前請先啟用灰名單路徑",
+                "设置灰名单缓存条数前请先启用灰名单路径",
+            ),
+            "fallback_cache_entries requires a fallback route" => (
+                "設定計時回退快取筆數前請先啟用計時回退路徑",
+                "设置定时回退缓存条数前请先启用定时回退路径",
+            ),
             "group cache_entries must be 0 or a multiple of 64 up to 1000000" => (
                 "群組快取筆數須為 0 或 64 的倍數，最多 1000000",
                 "组缓存条数须为 0 或 64 的倍数，最多 1000000",

@@ -441,6 +441,38 @@ private.video.example AAAA remote 1 cache_ttl=10s ttl=5s
 
 `explain` 在 `lookup` 內以 `group_cache_ttl_max` 和 `group_response_ttl_max` 顯示群組明訂值。`cache_ttl_max` 是適用的寫入上限，不適用時為 `null`，批次用 `cache_ttl=off`。`response_ttl_max` 是合併後的一般回覆上限，`ttl=` 另計 DDNS。試算只核對配置，無法證明命中或預測剩餘時間。[雙核心測試](../tests/agh.py) 在 AGH 到期後改查舊值或新值，並核對後端和上游請求次數。[快照測試](../tests/persistence.py) 確認收緊寫入上限後拒絕舊快照。
 
+#### 內建路徑快取筆數
+
+**0.4.0 之後的開發版**。在 Web「解析策略 → 快取與 DDNS」分別設定本地、境外、灰名單與計時回退的 MosDNS 快取。例如要讓本地查詢每次回源，同時減少經代理的境外重查，可在 `examples/policy.json` 加入下列頂層欄位。範例只供離線試算。
+
+```json
+{
+  "ordered_rules": ["gray domain:gray.test", "fallback domain:backup.test"],
+  "resolution": {
+    "local_ips": ["192.0.2.0/24"],
+    "cache_entries": 128,
+    "local_cache_entries": 0,
+    "remote_cache_entries": 512,
+    "gray_cache_entries": 64,
+    "fallback_cache_entries": 0
+  }
+}
+```
+
+- 留白或省略時沿用 `resolution.cache_entries`。填 `0` 只停用該路徑，填 64 至 1000000 的 64 倍數可單獨啟用。策略檔不接受 `null` 或字串。舊的全域值仍相容，請留意下節的分片限制。
+- 本地與境外分別有自己的快取。灰名單和計時回退各自快取最終選出的答案，不沿用兩端的容量。兩者須有對應的預設路徑或優先規則，灰名單也可由 `gray_domains` 啟用。沒有對應路徑時連明確的 0 都會拒絕。具名群組仍只繼承全域值或使用群組自己的設定。
+- 各分支的容量分開計算。至少一個編譯出的分支啟用快取才能設 `cache_ttl_max` 或 `cache_log`，後者還需 `query_log`。DDNS、查詢類型略過規則和下游 TTL 上限照常適用。AGH 與客戶端仍可獨立快取。
+- Web 另存草稿不會改變運行服務。變更容量使編譯結果改變時，重啟不會載入舊快照。
+
+在「分流試算」或 `route-check` 貼入以下案例。`cache_source` 可區分設定來源，即使指定值和全域值恰好相等。`entries` 核對設定筆數，實際佔用、命中與淘汰仍需另外觀察。
+
+```text
+x.cn A local cache_source=route entries=0 cache=off
+x.test AAAA remote cache_source=route entries=512 cache=eligible
+gray.test A gray 1 cache_source=route entries=64
+backup.test A fallback 2 cache_source=route entries=0
+```
+
 #### 群組快取筆數
 
 **0.4.0 之後的開發版**。可讓經代理的群組保留較多回答，讓需要立即取得最新結果的群組直接回源。在 Web「分流與代理 → 上游群組」展開群組，編輯「群組快取筆數」。預覽差異並另存草稿，不會重載服務或清除運行中的快取。
@@ -459,7 +491,7 @@ private.video.example AAAA remote 1 cache=off entries=0
 localhost A loopback cache=none entries=none
 ```
 
-- `explain` 的 `lookup.cache_source` 為 `group` 或 `resolution`，`cache_entries` 是設定值。命中 DDNS、略過網域或查詢類型時，已啟用的分支仍報 `cache=bypass`，容量不變。已停用的分支報 `cache=off`，不寫入命中、未命中或略過標記。前端 AGH 和客戶端仍可獨立快取。
+- 具名群組在 `explain` 的 `lookup.cache_source` 為 `group` 或 `resolution`，`cache_entries` 是設定值。命中 DDNS、略過網域或查詢類型時，已啟用的分支仍報 `cache=bypass`，容量不變。已停用的分支報 `cache=off`，不寫入命中、未命中或略過標記。前端 AGH 和客戶端仍可獨立快取。
 - **注意舊版小容量。** MosDNS v5.3.4 的[快取實作](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/pkg/concurrent_map/map.go) 將設定值除以 64 後取整，分別限制每個分片。全域設定為 1–63 時分片上限為 0，不依筆數淘汰，TTL 仍有效。沿用舊值的試算會顯示 `cache_size_warning=below_shard_count`。建議全域也選 64 的倍數。分片分布不均可讓部分記錄提早被淘汰，設定值無法預測用量或命中率。
 - 只有群組啟用時仍可選用 `cache_log`（需要 `query_log`）與 [重啟快照](#開發版的快取持久化)。變更容量使編譯設定不同時，舊快照整份不再相容，下一次啟動會冷啟動。請勿用 0.4.0 讀取帶有群組新欄位的策略。
 
@@ -942,7 +974,8 @@ CASES
 | `cache=bypass` | 路徑已啟用快取，查詢命中 DDNS、略過網域或查詢類型。 |
 | `cache_rule=matched`、`unmatched` | [網域和類型規則](#按網域和類型略過快取)啟用時，核對是否有一條規則同時符合兩項條件。未命中仍可能因 DDNS 或其他清單而略過。 |
 | `cache_rule=off`、`none` | `off` 表示沒有這類規則或所選路徑停用快取，`none` 表示不進入上游查詢。 |
-| `cache=off` | 轉送路徑未啟用快取。依群組覆寫或全域值判斷，DDNS 上限仍可生效。 |
+| `cache=off` | 轉送路徑未啟用快取。依路徑、群組覆寫或全域值判斷，DDNS 上限仍可生效。 |
+| `cache_source=route` | 開發版核對容量來源。`route` 為內建路徑指定，`group` 為具名群組指定，`resolution` 為沿用全域，`none` 為不轉送。 |
 | `entries=128` | 開發版核對編譯後設定的快取筆數。轉送時接受 0–1000000 的十進位整數，不加前導零。略過快取也可核對。 |
 | `cache_ttl=60s` | 開發版核對 NOERROR 回覆進入 MosDNS 快取前的 TTL 上限。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
 | `cache_ttl=off` | 此次轉送沒有寫入上限，包含快取停用、略過或未配置上限。可加 `cache=` 區分。 |
@@ -1366,6 +1399,7 @@ notv4.test AAAA remote - via=socks5
 | `gray_domains` | 明確同意先向本地查詢 A／AAAA 的後綴。其他類型走境外路徑，前置保護仍適用。 |
 | `local_ips`、`remote_ips` | 適用於灰名單、gray 及 fallback 預設路徑。前者必填，後者可選，重疊時優先向境外重查。接受單一 IP 或網路位址對齊的 IPv4／IPv6 CIDR。IPv4 請直接用點分十進位。 |
 | `cache_ttl_max` | 選填 1 至 86400 秒。[限制後端快取 TTL](#限制後端快取-ttl)，僅適用於可快取的 NOERROR 回覆。 |
+| `local_cache_entries`、`remote_cache_entries`、`gray_cache_entries`、`fallback_cache_entries` | 開發版可分別指定[內建路徑快取筆數](#內建路徑快取筆數)。 |
 | `cache_entries` | 各分支的預設快取筆數，0 或省略為停用，最多 1,000,000 筆／分支。建議正數用 64 的倍數，詳見[群組覆寫及小容量限制](#群組快取筆數)。預設不寫入磁碟，不使用過期答覆。核心也可能快取負面結果。 |
 | `cache_bypass_rules` | 開發版選填[網域和類型快取規則](#按網域和類型略過快取)，例如 `["TXT verify.example"]`。 |
 | `ddns_limits` | 開發版選填後綴和 TTL 秒數清單，與共用清單重疊取最短值。詳見[分網域 DDNS 上限](#分網域-ddns-上限)。 |

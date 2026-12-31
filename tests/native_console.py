@@ -1270,6 +1270,50 @@ class Native(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertNotIn(b"private.test", result.stderr)
 
+    def test_route_cache_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        sizes = dict(local_cache_entries=0,remote_cache_entries=128,gray_cache_entries=64,
+                     fallback_cache_entries=256)
+        rules = ["gray domain:gray.test","fallback domain:fb.test"]
+        def draft(revision, **resolution):
+            return dict(revision=revision,settings=dict(resolution=resolution))
+        with f.running():
+            for bad in (dict(local_cache_entries=63),dict(remote_cache_entries="64"),
+                        dict(gray_cache_entries=0),dict(fallback_cache_entries=128)):
+                for path in ("/api/preview","/api/save"):
+                    self.assertEqual(f.request(path,draft(0,**bad))[0],400)
+                    with self.assertRaises(ValueError):
+                        reference.request(path,draft(0,**bad))
+            body = draft(0,cache_entries=128,local_ips=["192.0.2.0/24"],**sizes)
+            body["settings"]["ordered_rules"]=rules
+            cases = ("a.cn A local cache=off cache_source=route\nfb.test A fallback entries=256 cache_source=route\n"
+                     "other.test A remote entries=128 cache_source=route\ngray.test AAAA gray entries=64 cache_source=route")
+            check = dict(body,cases=cases)
+            result = f.api("route-check",check)
+            self.assertEqual(result,reference.request("/api/route-check",check))
+            self.assertEqual(result["passed"],4)
+            q = dict(name="other.test",qtype="A")
+            for rev,edit in enumerate([body,draft(1,response_ttl_max=10),
+                                       draft(2,**dict.fromkeys(sizes))]):
+                preview = f.api("preview",edit)
+                self.assertEqual(preview,reference.request("/api/preview",edit))
+                fields = {item["field"] for item in preview["diff"]["changes"]}
+                self.assertEqual(fields & {"resolution."+k for k in sizes},
+                                 set() if rev==1 else {"resolution."+k for k in sizes})
+                plan = f.api("explain",dict(edit,**q))
+                self.assertEqual(plan,reference.request("/api/explain",dict(edit,**q)))
+                self.assertEqual(plan["lookup"]["cache_source"],"route" if rev<2 else "resolution")
+                a,b = f.api("save",edit),reference.request("/api/save",edit)
+                self.assertEqual((f.workspace/a["folder"]/"mosdns.json").read_bytes(),
+                                 (reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual({k:v for k,v in f.policy["resolution"].items() if k in sizes},
+                                 sizes if rev<2 else {})
+                self.assertEqual(f.api("explain-active",q)["lookup"]["cache_entries"],0)
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_caa_routing_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()
