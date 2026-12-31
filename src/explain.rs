@@ -14,6 +14,7 @@ struct Plugins<'a> {
     ordered: &'a [String],
     check_cname: bool,
     ddns: crate::resolution::SuffixPlan,
+    response: crate::resolution::SuffixPlan,
     scoped: crate::resolution::SuffixPlan,
     ptrs: std::cell::OnceCell<Option<crate::records::PtrIndex>>,
     tags: BTreeMap<&'a str, &'a Value>,
@@ -54,12 +55,23 @@ impl<'a> Plugins<'a> {
                 return Err("inconsistent DDNS suffixes");
             }
         }
+        let response = policy
+            .resolution
+            .response_plan()
+            .map_err(|_| "invalid response TTL policy")?;
+        for set in &response.sets {
+            let tag = set["tag"].as_str().ok_or("invalid response TTL set")?;
+            if tags.get(tag).copied() != Some(&set["args"]) {
+                return Err("inconsistent response TTL suffixes");
+            }
+        }
         let scoped = policy
             .resolution
             .scoped_bypass()
             .map_err(|_| "invalid cache bypass rules")?;
         Ok(Self {
             scoped,
+            response,
             ddns,
             policy,
             tags,
@@ -183,6 +195,23 @@ struct CachePlan {
     type_match: Option<bool>,
     rule_match: Option<bool>,
     ttl: Option<u32>,
+    suffix_ttl: Option<u32>,
+}
+
+fn matching_cap(p: &Plugins, name: &str, steps: &[Value]) -> Option<Option<u32>> {
+    let mut ttl: Option<u32> = None;
+    for step in steps {
+        let expr = step["matches"][0].as_str()?.strip_prefix("qname ")?;
+        if matches_name(p, name, expr)? {
+            let seconds = step["exec"]
+                .as_str()?
+                .strip_prefix("ttl 0-")?
+                .parse::<u32>()
+                .ok()?;
+            ttl = Some(ttl.map_or(seconds, |prev| prev.min(seconds)));
+        }
+    }
+    Some(ttl)
 }
 
 fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePlan> {
@@ -214,10 +243,11 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     };
     // Verify the full tail, even for a name that matches none of the limits.
     let caps = &p.ddns.steps;
-    let split = outer.len().checked_sub(caps.len())?;
+    let after_ddns = outer.len().checked_sub(p.response.steps.len())?;
+    let split = after_ddns.checked_sub(caps.len())?;
     // An early accept or a changed guard must not make a valid-looking
     // cap unreachable. The optional CNAME guard is checked in lookup().
-    if ddns_enabled
+    if (ddns_enabled || !p.response.steps.is_empty())
         && (split != 2 + usize::from(p.check_cname)
             || outer[0] != json!({"exec":format!("${route}_lookup")})
             || outer[1] != json!({"matches":["!has_resp"],"exec":"reject 2"}))
@@ -225,25 +255,16 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         return None;
     }
     if ddns_enabled == caps.is_empty()
-        || &outer[split..] != caps.as_slice()
+        || &outer[split..after_ddns] != caps.as_slice()
+        || &outer[after_ddns..] != p.response.steps.as_slice()
         || outer[..split]
             .iter()
             .any(|s| s["exec"].as_str().is_some_and(|v| v.starts_with("ttl ")))
     {
         return None;
     }
-    let mut ttl: Option<u32> = None;
-    for step in &outer[split..] {
-        let expr = step["matches"][0].as_str()?.strip_prefix("qname ")?;
-        if matches_name(p, name, expr)? {
-            let seconds = step["exec"]
-                .as_str()?
-                .strip_prefix("ttl 0-")?
-                .parse::<u32>()
-                .ok()?;
-            ttl = Some(ttl.map_or(seconds, |prev| prev.min(seconds)));
-        }
-    }
+    let ttl = matching_cap(p, name, &outer[split..after_ddns])?;
+    let suffix_ttl = matching_cap(p, name, &outer[after_ddns..])?;
     if dynamic != ttl.is_some() {
         return None;
     }
@@ -253,7 +274,9 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         Some(inner) if outer.first()?["exec"] == format!("${lookup_tag}") => {
             inner.as_array()?.as_slice()
         }
-        None if !ddns_enabled && settings.response.is_none() => outer,
+        None if !ddns_enabled && p.response.steps.is_empty() && settings.response.is_none() => {
+            outer
+        }
         _ => return None,
     };
     let (rule_match, chain) = if scoped {
@@ -332,6 +355,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         type_match,
         rule_match,
         ttl,
+        suffix_ttl,
     })
 }
 
@@ -418,6 +442,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         type_match,
         rule_match,
         ttl,
+        suffix_ttl,
     } = cache_plan(p, route, name, kind)?;
     let entries = settings.entries;
     let cache_enabled = entries > 0;
@@ -535,7 +560,10 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     if cache_enabled && p.tags.contains_key("uncached_names") {
         info["cache_bypass_match"] = json!(listed);
     }
-    if let Some(max) = settings.response {
+    if !p.response.steps.is_empty() {
+        info["suffix_ttl_max"] = json!(suffix_ttl);
+    }
+    if let Some(max) = settings.response.into_iter().chain(suffix_ttl).min() {
         info["response_ttl_max"] = json!(max);
         info["effective_ttl_max"] = json!(ttl.unwrap_or(max).min(max));
     }
@@ -2193,6 +2221,42 @@ mod tests {
         let allowed = example("allowed.ads.test", "A");
         assert_eq!(allowed["filter_exception"], true);
         assert_eq!(allowed["reason"], "default");
+    }
+
+    #[test]
+    fn suffix_response_ttl_requires_consistent_compiled_sets_and_guards() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["resolution"] =
+            json!({"response_ttl_limits":["one.test 1","two.test 2"],"cache_entries":128});
+        let policy: Policy = serde_json::from_value(input).unwrap();
+        for tag in [
+            "response_ttl_1",
+            "response_ttl_2",
+            "remote_route",
+            "remote_lookup",
+        ] {
+            let mut cfg = policy.compile().unwrap();
+            let args = &mut cfg["plugins"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|v| v["tag"] == tag)
+                .unwrap()["args"];
+            match tag {
+                "remote_route" => {
+                    args.as_array_mut().unwrap().last_mut().unwrap()["exec"] = json!("ttl 0-3")
+                }
+                "remote_lookup" => args[0]["matches"] = json!(["!qname $response_ttl_1"]),
+                _ => args["exps"] = json!(["domain:other.test"]),
+            }
+            if let Ok(plugins) = Plugins::load(&cfg, &policy) {
+                assert!(
+                    lookup(&plugins, "remote", "unmatched.test", 1).is_none(),
+                    "{tag}"
+                );
+            }
+        }
     }
 
     #[test]

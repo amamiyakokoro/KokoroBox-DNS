@@ -20,6 +20,8 @@ pub struct Resolution {
     fallback_always_standby: Option<bool>,
     fallback_require_all: bool,
     pub response_ttl_max: Option<u32>,
+    #[serde(deserialize_with = "read_response_limits")]
+    response_ttl_limits: Vec<String>,
     pub cache_ttl_max: Option<u32>,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
@@ -39,6 +41,13 @@ pub struct Resolution {
 fn read_bypass_rules<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
     Vec::<String>::deserialize(input)
         .map_err(|_| serde::de::Error::custom("cache_bypass_rules requires a list of strings"))
+}
+
+fn read_response_limits<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Vec<String>, D::Error> {
+    Vec::<String>::deserialize(input)
+        .map_err(|_| serde::de::Error::custom("response_ttl_limits requires a list of strings"))
 }
 
 fn ip_set(plugins: &mut Vec<Value>, name: &str, ips: Vec<String>) {
@@ -84,7 +93,61 @@ pub(crate) struct SuffixPlan {
     pub steps: Vec<Value>,
 }
 
+// Both types of limit use the same grammar, but only DDNS bypasses storage.
+fn parse_limits(
+    rows: &[String],
+    field: &str,
+    max: u32,
+    by_ttl: &mut BTreeMap<u32, Vec<String>>,
+) -> Result<BTreeSet<String>, String> {
+    if rows.len() > 256 {
+        return Err(format!("{field} allows at most 256 rows"));
+    }
+    let mut seen = BTreeSet::new();
+    for (i, line) in rows.iter().enumerate() {
+        let invalid =
+            || format!("resolution.{field}[{i}]: expected unique suffix and 1..{max} seconds");
+        let (name, value) = line.split_once(' ').ok_or_else(invalid)?;
+        let ttl = value.parse::<u32>().map_err(|_| invalid())?;
+        if !valid_name(name)
+            || !name.contains('.')
+            || !(1..=max).contains(&ttl)
+            || ttl.to_string() != value
+            || !seen.insert(name.to_ascii_lowercase())
+        {
+            return Err(invalid());
+        }
+        by_ttl
+            .entry(ttl)
+            .or_default()
+            .push(format!("domain:{}", name.to_ascii_lowercase()));
+    }
+    Ok(seen)
+}
+
 impl Resolution {
+    pub(crate) fn response_plan(&self) -> Result<SuffixPlan, String> {
+        let mut by_ttl = BTreeMap::new();
+        parse_limits(
+            &self.response_ttl_limits,
+            "response_ttl_limits",
+            86400,
+            &mut by_ttl,
+        )?;
+        if by_ttl.len() > 32 {
+            return Err("response_ttl_limits allows at most 32 distinct TTLs".into());
+        }
+        let mut plan = SuffixPlan::default();
+        for (ttl, names) in by_ttl {
+            let tag = format!("response_ttl_{ttl}");
+            plan.sets
+                .push(json!({"tag":tag,"type":"domain_set","args":{"exps":names}}));
+            plan.steps
+                .push(json!({"matches":[format!("qname ${tag}")],"exec":format!("ttl 0-{ttl}")}));
+        }
+        Ok(plan)
+    }
+
     pub(crate) fn scoped_bypass(&self) -> Result<SuffixPlan, String> {
         if self.cache_bypass_rules.len() > 256 {
             return Err("cache_bypass_rules allows at most 256 rows".into());
@@ -130,33 +193,11 @@ impl Resolution {
         {
             return Err("DDNS requires valid domain suffixes and ddns_ttl in 1..3600".into());
         }
-        if self.ddns_limits.len() > 256 {
-            return Err("ddns_limits allows at most 256 rows".into());
-        }
         let mut by_ttl = BTreeMap::new();
         if let Some(ttl) = self.ddns_ttl {
             by_ttl.insert(ttl, suffixes(&self.ddns_domains));
         }
-        let mut seen = BTreeSet::new();
-        for (i, line) in self.ddns_limits.iter().enumerate() {
-            let invalid = || {
-                format!("resolution.ddns_limits[{i}]: expected unique suffix and 1..3600 seconds")
-            };
-            let (name, value) = line.split_once(' ').ok_or_else(invalid)?;
-            let ttl = value.parse::<u32>().map_err(|_| invalid())?;
-            if !valid_name(name)
-                || !name.contains('.')
-                || !(1..=3600).contains(&ttl)
-                || ttl.to_string() != value
-                || !seen.insert(name.to_ascii_lowercase())
-            {
-                return Err(invalid());
-            }
-            by_ttl
-                .entry(ttl)
-                .or_default()
-                .push(format!("domain:{}", name.to_ascii_lowercase()));
-        }
+        let seen = parse_limits(&self.ddns_limits, "ddns_limits", 3600, &mut by_ttl)?;
         if by_ttl.len() > 32 {
             return Err("DDNS allows at most 32 distinct TTLs".into());
         }
@@ -323,6 +364,8 @@ impl Resolution {
             plugins.push(json!({"tag":"scoped_bypass","type":"sequence","args":scoped.steps}));
         }
         plugins.extend(ddns.sets);
+        let response = self.response_plan()?;
+        plugins.extend(response.sets);
         ip_set(
             plugins,
             "unsafe_ips",
@@ -382,7 +425,9 @@ impl Resolution {
                 "threshold":self.fallback_threshold_ms.unwrap_or(500),
                 "always_standby":self.fallback_always_standby.unwrap_or(true)}}));
         }
-        Ok(ddns.steps)
+        let mut limits = ddns.steps;
+        limits.extend(response.steps);
+        Ok(limits)
     }
 
     pub fn route(
@@ -392,13 +437,13 @@ impl Resolution {
         check_cname: bool,
         group_guard: Option<Value>,
         cache: crate::policy::RouteCache,
-        ddns_steps: &[Value],
+        ttl_steps: &[Value],
     ) {
         let cache_entries = cache.entries;
         let mut steps = Vec::new();
         let scoped = cache_entries > 0 && !self.cache_bypass_rules.is_empty();
         let bypass = bypass_matchers(
-            !ddns_steps.is_empty(),
+            !self.ddns_domains.is_empty() || !self.ddns_limits.is_empty(),
             !self.cache_bypass_domains.is_empty(),
             &self.bypass_types().expect("validated in prepare"),
             scoped,
@@ -478,7 +523,7 @@ impl Resolution {
         if check_cname
             || capped
             || restricted
-            || !ddns_steps.is_empty()
+            || !ttl_steps.is_empty()
             || cache.response.is_some()
             || !self.deny_ips.is_empty()
         {
@@ -493,7 +538,7 @@ impl Resolution {
             if check_cname {
                 steps.push(json!({"matches":["cname $cname_targets"],"exec":"goto blocked"}));
             }
-            steps.extend_from_slice(ddns_steps);
+            steps.extend_from_slice(ttl_steps);
             // Keep the client cap outside the cache continuation. Both cache
             // hits and misses are clamped, without shortening stored entries.
             if let Some(max) = cache.response {

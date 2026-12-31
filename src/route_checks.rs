@@ -298,6 +298,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut cache_rule = None;
         let mut entries = None;
         let mut ddns = None;
+        let mut suffix_ttl = None;
         let mut ttl = None;
         let mut cache_ttl = None;
         for field in fields {
@@ -374,6 +375,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                 {
                     entries = Some(v)
                 }
+                Some(("suffix_ttl", v))
+                    if suffix_ttl.is_none() && (v == "unmatched" || valid_cap(v, 86400)) =>
+                {
+                    suffix_ttl = Some(v)
+                }
                 Some(("ddns", v)) if ddns.is_none() && (v == "unmatched" || valid_cap(v, 3600)) => {
                     ddns = Some(v)
                 }
@@ -428,6 +434,26 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             ("none", "none".into(), "none".into(), "none".into())
         } else {
             cache_settings(&result["lookup"]).ok_or("unsupported compiled policy")?
+        };
+        let suffix_cap = match (
+            path.via,
+            plugins.response.steps.is_empty(),
+            result["lookup"].get("suffix_ttl_max"),
+        ) {
+            ("none", _, None) => "none".to_owned(),
+            (_, true, None) => "off".to_owned(),
+            (_, false, Some(Value::Null)) => "unmatched".to_owned(),
+            (_, false, Some(v))
+                if v.as_u64().is_some_and(|n| {
+                    (1..=86400).contains(&n)
+                        && result["lookup"]["response_ttl_max"]
+                            .as_u64()
+                            .is_some_and(|max| max <= n)
+                }) =>
+            {
+                format!("{v}s")
+            }
+            _ => return Err("unsupported compiled policy".into()),
         };
         let scoped = match (cache_mode, result["lookup"].get("cache_bypass_rule_match")) {
             ("none", None) => "none",
@@ -496,6 +522,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || cache.is_some_and(|v| v != cache_mode)
             || cache_rule.is_some_and(|v| v != scoped)
             || ddns.is_some_and(|v| v != ddns_cap)
+            || suffix_ttl.is_some_and(|v| v != suffix_cap)
             || cache_ttl.is_some_and(|v| v != storage)
             || ttl.is_some_and(|v| v != effective_cap)
             || transport.as_ref().is_some_and(|v| *v != path.transport)
@@ -556,6 +583,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = cache {
                 failure["expected_cache"] = json!(v);
                 failure["cache"] = json!(cache_mode);
+            }
+            if let Some(v) = suffix_ttl {
+                failure["expected_suffix_ttl"] = json!(v);
+                failure["suffix_ttl"] = json!(suffix_cap);
             }
             if let Some(v) = ddns {
                 failure["expected_ddns"] = json!(v);

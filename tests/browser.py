@@ -1362,7 +1362,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_cache_rule route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1496,6 +1496,29 @@ def check_languages(tab, editor, tmp):
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert summary + " 1 / 1" in tab.text("batch_result")
+        label = {"en":"Response TTL caps by domain","zh-Hans":"分域名响应 TTL 上限","zh-Hant":"分網域回覆 TTL 上限"}[lang]
+        assert tab.js("""el('response_ttl_limits').labels.length===1 &&
+            el('response_ttl_limits').getAttribute('aria-describedby')==='suffix_ttl_hint'""")
+        assert label in tab.js("el('response_ttl_limits').labels[0].textContent")
+        assert "86400" in tab.text("suffix_ttl_hint") and "suffix_ttl=30s" in tab.text("route_suffix_ttl")
+        tab.fill("response_ttl_limits","ordinary.example 4")
+        tab.fill("test_name","child.ordinary.example")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        result = tab.text("test_result")
+        assert label + " ≤ 4 s" in result and cap_label + " ≤ 4 s" in result and storage_label + " ≤ 7 s" in result, result
+        tab.fill("route_cases","ordinary.example A remote cache=eligible suffix_ttl=5s ttl=4s cache_ttl=7s")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "5s" in tab.text("batch_result") and "4s" in tab.text("batch_result")
+        tab.fill("response_ttl_limits","ordinary.example 0")
+        tab.js("el('response_ttl_limits').dispatchEvent(new Event('input',{bubbles:true}))")
+        assert not tab.text("test_result") and not tab.text("batch_result")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "response_ttl_limits[0]" in tab.text("notice") and "ordinary.example" not in tab.text("notice")
+        tab.fill("response_ttl_limits","")
+        print("PASS domain response TTL editor, labels, mismatch and invalidation", lang, flush=True)
         assert tab.js("""el('ddns_limits').labels.length === 1 &&
             el('ddns_limits').getAttribute('aria-describedby') === 'ddns_limits_hint'""")
         assert "1–3600" in tab.text("ddns_limits_hint") and "AGH" in tab.text("ddns_limits_hint")

@@ -852,7 +852,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 
 ```sh
 ./target/debug/kokorobox-dns route-check examples/policy.json <<'CASES'
-# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [standby=MODE] [threshold=MS] [cache=MODE] [entries=COUNT] [cache_ttl=CAP] [ddns=CAP]
+# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [standby=MODE] [threshold=MS] [cache=MODE] [entries=COUNT] [cache_ttl=CAP] [ddns=CAP] [suffix_ttl=CAP] [ttl=CAP]
 www.example.cn A local - via=direct transport=doh
 example.test AAAA remote via=socks5 cache=off ddns=off
 missing.home.arpa A refused - via=none cache=none ddns=none
@@ -904,11 +904,12 @@ CASES
 | `ddns=20s` | 命中 DDNS 規則，指定的 TTL 上限須恰為 20 秒。使用 1 至 3600 的十進位整數加小寫 s，不加前導零。 |
 | `ddns=unmatched` | 已啟用 DDNS，該名稱未匹配後綴。 |
 | `ddns=off` | 轉送路徑未配置 DDNS。 |
-| `ttl=10s` | 開發版核對轉送回覆適用的上限，取一般和命中 DDNS 規則的較小值。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
+| `suffix_ttl=30s`、`unmatched`、`off` | 核對[分網域回覆 TTL 上限](#分網域回覆-ttl-上限)。可指定 1 至 86400 秒、已設定但未命中、未設定。 |
+| `ttl=10s` | 開發版核對轉送回覆適用的上限，取全域、群組、網域和命中 DDNS 規則的最小值。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
 | `ttl=off` | 已選轉送路徑，該名稱沒有一般回覆或 DDNS 上限。寫入上限另以 `cache_ttl=` 核對。 |
-| `cache=none`、`entries=none`、`cache_ttl=none`、`ddns=none`、`ttl=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
+| `cache=none`、`entries=none`、`cache_ttl=none`、`ddns=none`、`suffix_ttl=none`、`ttl=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
 
-沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache`、`expected_entries`、`entries`、`expected_cache_ttl`、`cache_ttl`、`expected_ddns`、`ddns` 或 `expected_ttl`、`ttl`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。`ddns_ttl` 為 `null` 代表此查詢不套用 DDNS 上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
+沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache`、`expected_entries`、`entries`、`expected_cache_ttl`、`cache_ttl`、`expected_ddns`、`ddns`、`expected_suffix_ttl`、`suffix_ttl` 或 `expected_ttl`、`ttl`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。`ddns_ttl` 為 `null` 代表此查詢不套用 DDNS 上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
 
 設定上限不允許 0 秒。實際 DNS 記錄的 TTL 可以是 0 秒，缺測仍屬未知。這些檢查不送出查詢，無法證明 TLS 握手、實際代理出口、快取讀寫、DDNS 更新或客戶端收到的 TTL。AGH 的前端快取另行驗證。
 
@@ -991,8 +992,41 @@ other.example A remote cache=eligible ddns=unmatched ttl=60s
 - `response_ttl_max` 接受 1 至 86400 的整數秒。這是一日以內的管理限制。MosDNS v5.3.4 的 `ttl 0-0` 不會強制清零，因此本專案拒絕 0。上游原有的零值與較短 TTL 都會保留。
 - 本地與境外上游、灰名單、計時回退及具名群組的回覆在快取查找和拒絕 IP 檢查後套用上限。快取命中也適用。未改變核心內部保存時間、負面快取規則或 DDNS 略過快取的行為。需要經常回源時可指定 DDNS，或單獨略過後端快取。
 - 依鎖定核心的 `pkg/dnsutils` 和 `plugin/executable/ttl`，限制轉送回覆中各區段的記錄 TTL，跳過 OPT，未改寫 SOA 內的 MINIMUM。固定解析、PTR、封鎖及轉送步驟以外新增的記錄不適用。AGH 和客戶端另有快取策略。
-- 上例在 `examples/policy.json` 的預設分流下，可用 `x.dyn.example A remote cache=bypass ddns=20s ttl=10s` 和 `other.test AAAA remote cache=eligible ddns=unmatched ttl=10s` 試算。啟用一般上限後，`lookup.response_ttl_max` 是合併群組與全域後的上限，`lookup.effective_ttl_max` 是這次選中路徑的較低上限。實際 TTL 可能更短。
+- 上例在 `examples/policy.json` 的預設分流下，可用 `x.dyn.example A remote cache=bypass ddns=20s ttl=10s` 和 `other.test AAAA remote cache=eligible ddns=unmatched ttl=10s` 試算。啟用一般上限後，`lookup.response_ttl_max` 是合併群組、全域和命中網域後的上限，`lookup.effective_ttl_max` 是這次選中路徑的較低上限。實際 TTL 可能更短。
 - [Linux 隔離測試](../tests/trusted.py) 以本地 DoT 和經 SOCKS5 的 DoH 產生合成回答。30 秒的 A 記錄限制為 2 秒，等候 2.3 秒再用 TCP 重查，核心仍命中且未重查上游。DDNS 則重新查詢並取得新位址。測試也涵蓋灰名單、AAAA、固定解析及原始 0、1、2 秒的邊界。
+
+#### 分網域回覆 TTL 上限
+
+**0.4.0 之後的開發版**。若只想讓 AGH 或客戶端較早重查某個服務，同時保留 MosDNS 快取，可在「解析策略 → 快取與 DDNS → 分網域回覆 TTL 上限」每行填一個網域後綴、空格和秒數。若還要求 MosDNS 每次回源，請用[分網域 DDNS 上限](#分網域-ddns-上限)。兩者都不會清除 AGH 已保存的答案。
+
+以下片段可加入 [範例策略](../examples/policy.json) 的副本。
+
+```json
+{
+  "resolution": {
+    "cache_entries": 512,
+    "cache_ttl_max": 120,
+    "response_ttl_max": 60,
+    "response_ttl_limits": ["video.example 30", "api.video.example 5"],
+    "ddns_limits": ["dyn.video.example 2"]
+  }
+}
+```
+
+可把下列案例貼到「分流試算」或交給 `kokorobox-dns route-check POLICY.json` 的標準輸入。
+
+```text
+video.example A remote cache=eligible cache_ttl=120s suffix_ttl=30s ttl=30s
+cdn.api.video.example AAAA remote cache=eligible suffix_ttl=5s ttl=5s
+dyn.video.example A remote cache=bypass cache_ttl=off suffix_ttl=30s ddns=2s ttl=2s
+notvideo.example A remote cache=eligible suffix_ttl=unmatched ttl=60s
+localhost A loopback cache=none suffix_ttl=none ttl=none
+```
+
+- 選填，省略或清空即停用。最多 256 行、32 種秒數。後綴至少兩段，忽略大小寫，不可重複。秒數為 1 至 86400 的十進位整數，不加前導零。實際 TTL 為 0 或低於上限時不會被提高。
+- 轉址後以目標名稱比對，包含後綴本身和子網域。重疊取所有命中值的最小值，與排列順序無關。另與全域、群組及 DDNS 上限取較短期限。此設定只在轉送路徑取答後套用，命中快取也適用。固定記錄、靜態 PTR、優先規則直接回覆不受影響。
+- `lookup.suffix_ttl_max` 顯示命中的網域上限秒數，未命中為 `null`，未設定或不轉送時省略。試算無法證明實際快取命中或回覆剩餘秒數。
+- [隔離測試](../tests/agh.py) 將 A、AAAA 的上游 TTL 設為 60 秒，後端寫入上限 20 秒，網域回覆上限 2 秒。更換合成上游位址並等候 2.3 秒後，AGH 重新詢問 MosDNS，仍取得舊位址。上游各只收到一次查詢。另以 DDNS 對照確認第二次查詢取得新位址。
 
 #### 與 AGH 前端快取並用
 

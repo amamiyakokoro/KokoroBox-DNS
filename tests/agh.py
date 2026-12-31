@@ -641,6 +641,52 @@ def bypass_checks(root, core, agh, openssl):
     print("PASS suffix bypass, DDNS overlap counted once, NXDOMAIN refresh, AGH still caches", flush=True)
 
 
+def suffix_response_checks(root, core, agh, openssl):
+    """AGH expires first. MosDNS must still answer without re-querying."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    opts = dict(cache_entries=512, cache_ttl_max=20, response_ttl_max=15,
+                response_ttl_limits=["Media.Test 6", "fast.media.test 2", "dyn.media.test 4",
+                                     "gray.test 3", "desk.local.example 5"],
+                ddns_limits=["dyn.media.test 1"], local_ips=["192.0.2.0/24"],
+                gray_domains=["gray.test"])
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        node = dict(server_name="resolver.test",transport="doh",dial_ip=HOST,port=remote.addr[1])
+        group = dict(name="media", path="require_socks5", upstreams=[node],response_ttl_max=5)
+        name = "video.fast.media.test"
+        with start(root, core, trusted, local, remote, relay, True, "resolver.test", opts,
+                   groups=[group], ordered=["group:media domain:media.test"]) as backend, \
+                frontend(root, agh, backend, cache=True) as front:
+            for owner, ttl in [("gray.test",3),("desk.local.example",5),("notdesk.local.example",15)]:
+                assert answers(backend, False, owner) == [(1, ttl, ip_address(local.ip).packed)]
+            assert answers(backend, True, "www.media.test") == [(1, 5, ip_address(remote.ip).packed)]
+            for value in (remote.ip, "198.51.100.44"):
+                remote.records["dyn.media.test", 1] = (0, 60, [value])
+                assert answers(backend, True, "dyn.media.test") == [(1, 1, ip_address(value).packed)]
+            assert remote.questions.count(("dyn.media.test", 1)) == 2
+            for ttl in (0, 1):
+                owner = f"short{ttl}.fast.media.test"
+                remote.records[owner, 1] = (0, ttl, [remote.ip])
+                assert answers(backend, False, owner) == [(1, ttl, ip_address(remote.ip).packed)]
+            for kind, old, new in [(1, remote.ip, "198.51.100.55"), (28,"2001:db8::1","2001:db8::2")]:
+                remote.records[name, kind] = (0, 60, [old])
+                assert answers(front, False, name, kind) == [(kind, 2, ip_address(old).packed)]
+                remote.records[name, kind] = (0, 60, [new])
+                sent = udp_sent()
+                row, = answers(front, True, name, kind)
+                assert row[2] == ip_address(old).packed and udp_sent() == sent
+            time.sleep(2.3)
+            for kind, old in [(1, remote.ip), (28, "2001:db8::1")]:
+                sent = udp_sent()
+                assert answers(front, True, name, kind) == [(kind, 2, ip_address(old).packed)]
+                assert udp_sent() - sent == 2 and remote.questions.count((name,kind)) == 1
+    check_connections(local, remote, relay, True)
+    print("PASS suffix response TTL: AGH expiry, retained MosDNS A/AAAA, DDNS bypass, group and gray",flush=True)
+
+
 def response_cap_checks(root, core, agh, openssl, *, stacked, storage=False):
     """Separate AGH expiry from MosDNS storage and encrypted upstream refresh."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -846,6 +892,8 @@ if __name__ == "__main__":
         rollback(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        suffix_response_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         binding_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

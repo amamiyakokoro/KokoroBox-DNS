@@ -580,6 +580,7 @@
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
       <p id="route_cache_rule">cache_rule=matched 或 unmatched 核對網域與類型規則。off 表示未設定或快取停用，none 表示不轉送。</p>
+      <p id="route_suffix_ttl">用 suffix_ttl=30s 核對網域回覆上限。unmatched 表示未命中，off 表示未設定，none 表示不轉送。</p>
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
       <p id="route_srv_options">用 srv=targets、unavailable 或 none 核對本地 SRV 有目標、明確不可用或沒有 SRV 回答。不測試連線。</p>
       <p id="route_ptr_options">用 ptr_source=manual、hosts、local_rr 或 none 核對反查來源。ptr_ttl=0s 至 86400s 核對反查 TTL，無靜態反查時填 none。</p>
@@ -587,7 +588,7 @@
       <p id="route_group_ips">用 group_ips=allow、deny、both、off 或 none 核對群組的允許清單、拒絕清單、兩者、兩者皆停用或未選用群組。不含全域拒絕清單。</p>
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_cache_rule route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_ips route_rr_options route_ptr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
@@ -741,6 +742,9 @@
           <label for="response_ttl_max">轉送回覆的 TTL 上限（秒）</label>
           <input autocomplete="off" id="response_ttl_max" inputmode="numeric" aria-describedby="response_ttl_hint" placeholder="1–86400">
           <p id="response_ttl_hint">留白不限制。只縮短回覆的 TTL，不改變核心快取期限。與 DDNS 同時適用時取較小值。</p>
+          <label for="response_ttl_limits">分網域回覆 TTL 上限</label>
+          <p id="suffix_ttl_hint">每行填後綴和秒數（1–86400）。含子網域，重疊時取最短上限。只縮短回覆 TTL，保留 MosDNS 快取資格與寫入上限。</p>
+          <textarea autocomplete="off" id="response_ttl_limits" aria-describedby="suffix_ttl_hint" rows="3" spellcheck="false" placeholder="video.example 30&#10;api.video.example 5"></textarea>
           <label for="cache_ttl_max">MosDNS 快取 TTL 上限（秒）</label>
           <input autocomplete="off" id="cache_ttl_max" inputmode="numeric" aria-describedby="cache_ttl_hint" placeholder="1–86400">
           <p id="cache_ttl_hint">留白沿用原始 TTL。只縮短可快取的 NOERROR 回覆，含 NODATA。略過快取、NXDOMAIN 和 SERVFAIL 不適用。</p>

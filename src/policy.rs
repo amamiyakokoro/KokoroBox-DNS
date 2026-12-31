@@ -633,7 +633,7 @@ impl Policy {
             .upstream_groups
             .iter()
             .any(|g| g.cache_entries.is_some_and(|n| n > 0));
-        let ddns =
+        let ttl_steps =
             self.resolution
                 .prepare(&mut plugins, gray, fallback, self.query_log, group_cache)?;
         if fallback {
@@ -643,7 +643,7 @@ impl Policy {
                 self.checks_cname(),
                 None,
                 base_cache,
-                &ddns,
+                &ttl_steps,
             );
         }
         let mut simple = Vec::new();
@@ -662,7 +662,7 @@ impl Policy {
                 self.checks_cname(),
                 None,
                 base_cache,
-                &ddns,
+                &ttl_steps,
             );
             if !domains.is_empty() {
                 let set = format!("{name}_domains");
@@ -695,7 +695,7 @@ impl Policy {
                 self.checks_cname(),
                 guard,
                 cache,
-                &ddns,
+                &ttl_steps,
             );
         }
         ordered(&self.ordered_rules, &names, &mut plugins, &mut rules)?;
