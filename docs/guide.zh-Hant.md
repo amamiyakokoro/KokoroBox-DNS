@@ -598,7 +598,7 @@ printf 'NXDOMAIN SERVFAIL\nREFUSED\n' | kokorobox-dns explain POLICY.json play.v
 
 **0.4.0 之後的開發版，預設關閉**。當特定解析器經常漏回 A 或 AAAA 時，可在「分流與代理 → 上游群組」為至少有兩批上游的群組開啟「空位址備援」。也可在上例的 `media` 物件加上 `"retry_empty_address": true`。只接受布林值，省略或設為 `false` 時沿用原本的編譯結果。儲存草稿不會重載 DNS。
 
-- MosDNS v5.3.4 先從同批選出回覆。若是 A 或 AAAA 查詢、回覆碼為 NOERROR，而且 Answer 區沒有與問題類型及類別相同的記錄，便捨棄該回覆，交由下一批處理。末批不再套用此條件，仍受全域 IP、群組回覆 IP 和 CNAME 過濾限制。備援失敗時不恢復已捨棄的答案。
+- MosDNS v5.3.4 先從同批選出回覆。若是[選定的 A 或 AAAA 查詢](#分開設定-a-與-aaaa-空位址備援)、回覆碼為 NOERROR，而且 Answer 區沒有與問題類型及類別相同的記錄，便捨棄該回覆，交由下一批處理。末批不再套用此條件，仍受全域 IP、群組回覆 IP 和 CNAME 過濾限制。備援失敗時不恢復已捨棄的答案。
 - 此判斷涵蓋 NODATA、沒有 SOA 的空回答和只帶 CNAME 的位址回覆。`has_wanted_ans` 不驗證記錄擁有者或別名鏈。已有所求位址時，即使同時含 CNAME，也不因這個開關換批。最終的 CNAME 目標封鎖和本機過濾所產生的空回答不會觸發這項備援。
 - 條件獨立於 `retry_rcodes`，後者設為 `[]` 仍可使用空位址備援。其他查詢類型及 NXDOMAIN 不因這個開關換批。原有時間門檻、傳輸錯誤和 IP 拒絕仍適用。快取命中不重新選批。
 - **只在所有批次都適合接收查詢時啟用。** 合法缺少某一族位址和上游主動封鎖都可能得到空回答。重試可能繞過該上游的過濾、增加查詢量或洩露名稱，不能藉此判定污染。
@@ -610,6 +610,32 @@ printf 'NODATA SERVFAIL\nNODATA\n' | kokorobox-dns explain POLICY.json play.vide
 ```
 
 多批群組的 `lookup.retry_empty_address` 表示群組設定。上述情境中，開啟後首批 NODATA 觸發 `next_batch`，末批保留 `negative_reply`。若改為 `NODATA IP=2001:db8::1`，同批完成順序未知，不能預測誰先回覆。實際門檻可能讓後續批次提前啟動。試算不發 DNS 查詢，也不驗證出口或健康狀態。
+
+#### 分開設定 A 與 AAAA 空位址備援
+
+**0.4.0 之後的開發版**。例如第一批上游偶爾漏回 IPv4，但對沒有 IPv6 的網站回覆空答案符合預期。可在「分流與代理 → 上游群組」開啟「空位址備援」，將「空位址備援類型」設為 A。AAAA 空回答便不會單獨觸發備援。若只要補查 IPv6，選 AAAA。儲存只更新草稿。
+
+將下列欄位併入[具名上游群組](#具名上游群組)範例的 `media` 物件。群組依 `concurrent` 分批後須有至少兩批。
+
+```json
+{
+  "retry_empty_address": true,
+  "retry_address_type": "A"
+}
+```
+
+- `retry_empty_address` 預設關閉。開啟後省略 `retry_address_type` 會沿用 A 與 AAAA 同時啟用的舊行為。Web 選「A + AAAA」或關閉開關再儲存，會從草稿移除限定欄位。若手動填寫，僅接受大寫 `"A"` 或 `"AAAA"`，拒絕 `null`、陣列、`"both"` 或未開啟開關便限定類型的設定。舊版不認得新欄位，回退請保留原策略。
+- 只檢查非末批選定的 NOERROR 回覆。只有 CNAME 而缺少所求位址也符合條件。它不抑制另一種查詢，也不改變 NXDOMAIN 或[其他記錄類型的備援](#按類型備援)。若要完全停止轉送 AAAA，請另見[按網域控制 AAAA](#按網域控制-aaaa)。
+- **未選定的類型仍可能送往第二批。** 同步待命、時間門檻、傳輸錯誤、回覆碼與 IP 或 CNAME 拒絕各自生效。請確認備援端點均可接收查詢。快取命中、AGH 攔截或本地回答則可能完全不進入群組。
+- `explain` 對多批群組提供 `lookup.retry_address_types`，有效值為 `[]`、`["A"]`、`["AAAA"]`、`["A","AAAA"]`。原有的 `lookup.retry_empty_address` 只顯示總開關。單看總開關不能判定本次是否觸發。CLI 和 Web 的 `nodata_retry=` 按本次查詢類型驗收。下列第三行命中先前的例外規則。
+
+```text
+play.video.example A group:media 2 nodata_retry=on
+play.video.example AAAA group:media 2 nodata_retry=off
+private.video.example A remote 1 nodata_retry=none
+```
+
+在「並行與備援情境」首行填 `NODATA NODATA`、第二行填 `NODATA`。對上述群組，A 的首批應轉往下一批，AAAA 的首批保留負面回答，兩者末批都保留空答案。試算不發送封包，不預測競速結果或真實網路狀況。[隔離測試](../tests/agh.py)使用無外網的 MosDNS 與 AGH，從兩個合成加密上游的查詢紀錄核對按需備援行為。
 
 #### 按類型備援
 

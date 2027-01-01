@@ -365,6 +365,7 @@
       <p id="group_standby_hint">預設按需啟動備援。開啟後，每次回源都會向所有批次傳送查詢名稱，增加流量。門檻影響何時可採用備援回答。</p>
       <p id="group_retry_hint">至少兩批才能自訂備援回覆碼。預設為 SERVFAIL 和 REFUSED。加入 NXDOMAIN 會將查詢送往其他上游，可能改變過濾結果。</p>
       <p id="nodata_hint">僅當所選類型的 NOERROR 回覆缺少該類型時捨棄本批回答。需要至少兩批，末批保留。查詢可能送往其他上游，影響過濾結果。</p>
+      <p id="address_scope_hint">預設同時處理 A 和 AAAA。只選一種類型可保留另一種類型的空回答。逾時、同步待命和其他備援條件仍會影響查詢。</p>
       <p id="empty_address_hint">至少兩批才能啟用。A 或 AAAA 回覆為 NOERROR 卻缺少所求類型時，改查下一批。這會向其他上游傳送查詢，可能繞過上游過濾。末批保留原回答。</p>
       <p id="group_ips_hint">每行一個 IPv4、IPv6 或 CIDR，最多 64 筆。任何 A 或 AAAA 超出範圍就捨棄整份回答，有備援時改查下一批。關閉並儲存會移除此限制與清單。</p>
       <p id="group_cname_hint">每行一個網域，限 1–64 筆，不加尾點。目標符合網域或子網域時捨棄該批回答，可能改查備援。末批命中回 SERVFAIL。關閉並儲存會移除清單。</p>

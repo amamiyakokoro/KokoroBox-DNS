@@ -199,6 +199,10 @@ impl Language {
                 "按類型備援需要至少兩批上游",
                 "按类型备用需要至少两批上游",
             ),
+            "retry_address_type requires A or AAAA and enabled retry_empty_address" => (
+                "請先開啟空位址備援，並指定 A 或 AAAA",
+                "请先开启空地址备用，并指定 A 或 AAAA",
+            ),
             "retry_empty_address requires a backup batch" => (
                 "空位址備援需要至少兩批上游",
                 "空地址备用需要至少两批上游",

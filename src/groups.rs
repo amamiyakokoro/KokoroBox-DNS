@@ -31,6 +31,8 @@ pub(super) struct Group {
     #[serde(default)]
     retry_empty_address: bool,
     #[serde(default, deserialize_with = "explicit")]
+    retry_address_type: Option<String>,
+    #[serde(default, deserialize_with = "explicit")]
     retry_nodata_types: Option<Vec<String>>,
     #[serde(default, deserialize_with = "explicit")]
     answer_allow_ips: Option<Vec<String>>,
@@ -79,6 +81,8 @@ pub(crate) struct GroupPlan {
     pub answer_allow: bool,
     pub answer_deny: bool,
     pub deny_cnames: Option<Vec<String>>,
+    pub address_types: &'static [&'static str],
+    pub address_guard: Option<Value>,
     pub nodata_types: Vec<String>,
     pub nodata_guard: Option<Value>,
 }
@@ -88,7 +92,10 @@ impl super::Policy {
         let group = self.upstream_groups.iter().find(|g| g.name == name)?;
         let width = group.concurrent.unwrap_or(1);
         let nodata_guard = group.nodata_guard().ok()?;
+        let (address_types, address_guard) = group.address_retry().ok()?;
         (width > 0).then(|| GroupPlan {
+            address_types,
+            address_guard,
             nodata_types: group.retry_nodata_types.clone().unwrap_or_default(),
             nodata_guard,
             path: match group.path {
@@ -110,7 +117,22 @@ impl super::Policy {
     }
 }
 
+fn missing_guard(types: &str) -> Value {
+    json!({"matches":[format!("qtype {types}"),"rcode 0","!has_wanted_ans"],"exec":"drop_resp"})
+}
+
 impl Group {
+    // A scope only narrows an enabled switch. Never infer opt-in from a selector.
+    fn address_retry(&self) -> Result<(&'static [&'static str], Option<Value>), &'static str> {
+        match (self.retry_empty_address, self.retry_address_type.as_deref()) {
+            (false, None) => Ok((&[], None)),
+            (true, None) => Ok((&["A", "AAAA"], Some(missing_guard("1 28")))),
+            (true, Some("A")) => Ok((&["A"], Some(missing_guard("1")))),
+            (true, Some("AAAA")) => Ok((&["AAAA"], Some(missing_guard("28")))),
+            _ => Err("retry_address_type requires A or AAAA and enabled retry_empty_address"),
+        }
+    }
+
     // Address retries have their own existing switch. Keep its compiled
     // sequence unchanged when no additional types are configured.
     fn nodata_guard(&self) -> Result<Option<Value>, &'static str> {
@@ -135,9 +157,7 @@ impl Group {
             .map(u16::to_string)
             .collect::<Vec<_>>()
             .join(" ");
-        Ok(Some(
-            json!({"matches":[format!("qtype {types}"),"rcode 0","!has_wanted_ans"],"exec":"drop_resp"}),
-        ))
+        Ok(Some(missing_guard(&types)))
     }
 
     pub(super) fn append(
@@ -176,7 +196,8 @@ impl Group {
         if self.always_standby && self.upstreams.len() <= width {
             return Err("always_standby requires a backup batch".into());
         }
-        if self.retry_empty_address && self.upstreams.len() <= width {
+        let (_, address_guard) = self.address_retry()?;
+        if address_guard.is_some() && self.upstreams.len() <= width {
             return Err("retry_empty_address requires a backup batch".into());
         }
         let nodata_guard = self.nodata_guard()?;
@@ -303,8 +324,8 @@ impl Group {
             }
             // NOERROR alone also matches positive answers. Only discard a
             // selected address reply with no RR of the requested type/class.
-            if self.retry_empty_address {
-                steps.push(json!({"matches":["qtype 1 28","rcode 0","!has_wanted_ans"],"exec":"drop_resp"}));
+            if let Some(guard) = &address_guard {
+                steps.push(guard.clone());
             }
             if let Some(guard) = &nodata_guard {
                 steps.push(guard.clone());

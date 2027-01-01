@@ -405,6 +405,7 @@ fn localized_help_keeps_the_same_syntax() {
             "refused",
             "nxdomain",
             "ddns_limits",
+            "retry_address_type",
             "response_ttl_limits",
             "cache_suffix_ttl=1s..86400s|unmatched|off|none",
             "suffix_ttl=1s..86400s|unmatched|off|none",

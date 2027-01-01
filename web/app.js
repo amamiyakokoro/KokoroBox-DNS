@@ -204,13 +204,16 @@ function validRetryCodes(codes) {
 const nodataTypes = ["CNAME","MX","TXT","SRV","SVCB","HTTPS","CAA"];
 function retriesNodata({lookup, qtype}) {
   const types = lookup.retry_nodata_types;
+  const families = lookup.retry_address_types;
+  if (!Array.isArray(families) || lookup.retry_empty_address !== (families.length > 0) ||
+      !families.every(type => type === "A" || type === "AAAA") ||
+      new Set(families).size !== families.length || (families.length === 2 && families[0] !== "A")) return null;
   if (!Number.isInteger(qtype) || qtype < 1 || qtype > 65535 ||
-      typeof lookup.retry_empty_address !== "boolean" ||
       !Array.isArray(types) || new Set(types).size !== types.length ||
       !types.every(type => nodataTypes.includes(type))) return null;
-  return [1,28].includes(qtype) ? lookup.retry_empty_address : types.includes(recordTypes[qtype]);
+  return (qtype === 1 || qtype === 28 ? families : types).includes(recordTypes[qtype]);
 }
-function retryFields(row, {retry_rcodes:codes, retry_empty_address:emptyAddress,
+function retryFields(row, {retry_rcodes:codes, retry_empty_address:emptyAddress, retry_address_type:family,
                            always_standby:always, retry_nodata_types:types = []}) {
   const toggle = (parent, field, label, checked) => {
     const box = groupControl(parent, field, label);
@@ -242,6 +245,9 @@ function retryFields(row, {retry_rcodes:codes, retry_empty_address:emptyAddress,
   const empty = toggle(row, "retry_empty_address", "空位址備援", emptyAddress === true);
   empty.setAttribute("aria-describedby","empty_address_hint");
   if (emptyAddress === false) empty.dataset.explicit = "false";
+  const scope = groupControl(row, "retry_address_type", "空位址備援類型", family ?? "both",
+    [["both","A + AAAA"],["A","A"],["AAAA","AAAA"]]);
+  scope.setAttribute("aria-describedby","address_scope_hint");
   const typed = document.createElement("fieldset");
   typed.className = "group-retries nodata-retries";
   typed.dataset.order = [...types, ...nodataTypes.filter(type => !types.includes(type))].join(" ");
@@ -309,6 +315,8 @@ function describeGroup(row) {
   const empty = row.querySelector('[data-field="retry_empty_address"]');
   row.querySelector(".group-retries legend").textContent = t(standby.checked ? "捨棄本批回答的回覆碼" : "啟動下一批的回覆碼");
   for (const control of [custom,empty,standby,...row.querySelectorAll(".nodata-retries input")]) control.disabled = !control.checked && (!batch || items.length <= n);
+  const scope = row.querySelector('[data-field="retry_address_type"]');
+  scope.parentElement.hidden = scope.disabled = !empty.checked;
   row.querySelector(".group-retries").hidden = !custom.checked;
   for (const [i, item] of items.entries()) {
     item.querySelector("legend").textContent = t("上游 {0}", i + 1)
@@ -473,6 +481,11 @@ function readGroups() {
     if (empty.checked && group.upstreams.length <= (group.concurrent ?? 1))
       throw Error(t("空位址備援需要至少兩批上游"));
     if (empty.checked || empty.dataset.explicit === "false") group.retry_empty_address = empty.checked;
+    if (empty.checked) {
+      const scope = read(row, "retry_address_type");
+      if (!["both","A","AAAA"].includes(scope)) throw Error(t("請選擇空位址備援類型"));
+      if (scope !== "both") group.retry_address_type = scope;
+    }
     const typed = row.querySelector(".nodata-retries");
     const missing = typed.dataset.order.split(" ").filter(type =>
       typed.querySelector('[data-field="nodata_' + type + '"]').checked);
@@ -2294,7 +2307,9 @@ function describeRoute(result) {
       const retry = retriesNodata(result);
       if (retry === null) lines.push(t("情境資料缺漏或矛盾，無法判定。"));
       else if ([1,28].includes(result.qtype)) {
-        lines.push(t(retry ? (lookup.always_standby ? "缺少所求位址時捨棄本批回答" : "缺少所求位址時啟動下一批") : "空位址備援未啟用"));
+        if (lookup.retry_empty_address) lines.push(t("空位址備援類型") + " · " + lookup.retry_address_types.join(" + "));
+        lines.push(t(retry ? (lookup.always_standby ? "缺少所求位址時捨棄本批回答" : "缺少所求位址時啟動下一批")
+          : lookup.retry_empty_address ? "本次查詢不在空位址備援範圍內" : "空位址備援未啟用"));
       } else if (retry) {
         lines.push(t(lookup.always_standby ? "缺少 {0} 時捨棄本批回答" : "缺少 {0} 時啟動下一批",recordTypes[result.qtype]));
       } else lines.push(t("本次查詢未啟用按類型備援"));

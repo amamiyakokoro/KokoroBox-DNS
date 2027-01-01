@@ -598,6 +598,27 @@ mod tests {
             assert_eq!(s["batches"][1]["state"], "missing");
             assert_eq!(s["batches"][2]["trigger"], "unknown");
         }
+        for (family, other) in [("A", "AAAA"), ("AAAA", "A")] {
+            p["upstream_groups"][0]["retry_address_type"] = json!(family);
+            for (kind, trigger) in [(family, "next_batch"), (other, "negative_reply")] {
+                let s = run(&p, "a.test", kind, "NODATA NODATA\nNODATA NODATA\nNODATA").unwrap();
+                for i in 0..3 {
+                    assert_eq!(
+                        s["batches"][i]["possibilities"][0]["action"],
+                        if i == 2 { "negative_reply" } else { trigger }
+                    );
+                }
+                let s = run(&p, "a.test", kind, "NXDOMAIN TIMEOUT").unwrap();
+                assert_eq!(
+                    s["batches"][0]["possibilities"][0]["action"],
+                    "negative_reply"
+                );
+            }
+        }
+        p["upstream_groups"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("retry_address_type");
         p["upstream_groups"][0]["retry_empty_address"] = json!(false);
         let s = run(&p, "a.test", "A", "NODATA TIMEOUT").unwrap();
         assert_eq!(

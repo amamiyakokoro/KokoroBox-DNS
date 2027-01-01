@@ -398,7 +398,18 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
 }
 
 fn retries_nodata(lookup: &Value, kind: u16) -> Option<bool> {
-    let addresses = lookup["retry_empty_address"].as_bool()?;
+    let enabled = lookup["retry_empty_address"].as_bool()?;
+    let addresses = lookup["retry_address_types"].as_array()?;
+    if enabled == addresses.is_empty() {
+        return None;
+    }
+    let address_retry = match addresses.as_slice() {
+        [] => false,
+        [a] if a == "A" => kind == 1,
+        [a] if a == "AAAA" => kind == 28,
+        [a, b] if a == "A" && b == "AAAA" => matches!(kind, 1 | 28),
+        _ => return None,
+    };
     let mut seen = Vec::new();
     for name in lookup["retry_nodata_types"].as_array()? {
         let code = crate::policy::record_type(name.as_str()?)?;
@@ -407,7 +418,7 @@ fn retries_nodata(lookup: &Value, kind: u16) -> Option<bool> {
         }
         seen.push(code);
     }
-    Some((addresses && matches!(kind, 1 | 28)) || seen.contains(&kind))
+    Some(address_retry || seen.contains(&kind))
 }
 
 // Read the retry controls from the compiled batch sequences. Never
@@ -417,8 +428,8 @@ fn group_retries(
     route: &str,
     count: usize,
     guards: &[Value],
-    nodata_guard: Option<&Value>,
-) -> Option<(Vec<&'static str>, bool)> {
+    missing_guards: [Option<&Value>; 2],
+) -> Option<Vec<&'static str>> {
     let mut expected = None;
     for i in 0..count - 1 {
         let tag = format!("{route}_batch{i}");
@@ -435,15 +446,8 @@ fn group_retries(
             }
             filters = rest;
         }
-        if let Some(guard) = nodata_guard {
+        for guard in missing_guards.into_iter().rev().flatten() {
             filters = filters.strip_suffix(std::slice::from_ref(guard))?;
-        }
-        let empty = filters.last()
-            == Some(&json!({
-                "matches":["qtype 1 28","rcode 0","!has_wanted_ans"],"exec":"drop_resp"
-            }));
-        if empty {
-            filters = filters.split_last()?.1;
         }
         let mut codes = Vec::new();
         for step in filters {
@@ -461,14 +465,10 @@ fn group_retries(
             }
             codes.push(code);
         }
-        let controls = (codes, empty);
-        if expected
-            .as_ref()
-            .is_some_and(|previous| previous != &controls)
-        {
+        if expected.as_ref().is_some_and(|previous| previous != &codes) {
             return None;
         }
-        expected = Some(controls);
+        expected = Some(codes);
     }
     expected
 }
@@ -692,11 +692,17 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
             let root = p.tags.get(format!("{route}_tls").as_str())?;
             info["threshold_ms"] = root.get("threshold")?.clone();
             info["always_standby"] = root.get("always_standby")?.clone();
-            let (codes, empty) =
-                group_retries(p, route, count, &guards, plan.nodata_guard.as_ref())?;
+            let codes = group_retries(
+                p,
+                route,
+                count,
+                &guards,
+                [plan.address_guard.as_ref(), plan.nodata_guard.as_ref()],
+            )?;
+            info["retry_address_types"] = json!(plan.address_types);
             info["retry_nodata_types"] = json!(plan.nodata_types);
             info["retry_rcodes"] = json!(codes);
-            info["retry_empty_address"] = json!(empty);
+            info["retry_empty_address"] = json!(!plan.address_types.is_empty());
         }
     }
     if route == "fallback" {
@@ -1992,7 +1998,7 @@ mod tests {
         ] {
             assert_eq!(
                 retries_nodata(
-                    &json!({"retry_empty_address":true,"retry_nodata_types":bad}),
+                    &json!({"retry_empty_address":true,"retry_address_types":["A","AAAA"],"retry_nodata_types":bad}),
                     1
                 ),
                 None
@@ -2007,6 +2013,87 @@ mod tests {
             .compile()
             .unwrap_err()
             .contains("retry_nodata_types requires a backup batch"));
+    }
+
+    #[test]
+    fn address_retry_scope_requires_opt_in_and_exact_compiled_guards() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["default"] = json!("group:edge");
+        p["upstream_groups"] = json!([{"name":"edge","path":"remote",
+            "retry_address_type":"A","retry_rcodes":[],"retry_nodata_types":["HTTPS"],
+            "upstreams":[p["local"],p["remote"]]}]);
+        for enabled in [false, true] {
+            p["upstream_groups"][0]["retry_empty_address"] = json!(enabled);
+            for v in [
+                Value::Null,
+                json!(""),
+                json!("a"),
+                json!("A AAAA"),
+                json!("TXT"),
+                json!(28),
+                json!(["AAAA"]),
+                json!("both"),
+            ] {
+                p["upstream_groups"][0]["retry_address_type"] = v;
+                if let Ok(model) = serde_json::from_value::<Policy>(p.clone()) {
+                    assert!(model.compile().is_err());
+                }
+            }
+        }
+        p["upstream_groups"][0]["retry_address_type"] = json!("A");
+        p["upstream_groups"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("retry_empty_address");
+        let model: Policy = serde_json::from_value(p.clone()).unwrap();
+        assert!(model.compile().unwrap_err().contains("retry_address_type"));
+        p["upstream_groups"][0]["retry_empty_address"] = json!(false);
+        let model: Policy = serde_json::from_value(p.clone()).unwrap();
+        assert!(model.compile().is_err());
+        p["upstream_groups"][0]["retry_empty_address"] = json!(true);
+        for (family, other) in [("A", "28"), ("AAAA", "1")] {
+            p["upstream_groups"][0]["retry_address_type"] = json!(family);
+            let model: Policy = serde_json::from_value(p.clone()).unwrap();
+            let cases = format!(
+                "x.test {family} group:edge nodata_retry=on
+                x.test {other} group:edge nodata_retry=off
+                x.test HTTPS group:edge nodata_retry=on
+                x.cn A local nodata_retry=none"
+            );
+            assert_eq!(checks::check(&model, &cases).unwrap()["passed"], 4);
+            let cfg = model.compile().unwrap();
+            let mut plugins = Plugins::load(&cfg, &model).unwrap();
+            let report = dispatch(&plugins, "x.test", 1).unwrap();
+            assert_eq!(report["lookup"]["retry_address_types"], json!([family]));
+            let slot = "group_edge_batch0";
+            let original = plugins.tags[slot];
+            let expected = if family == "A" { "qtype 1" } else { "qtype 28" };
+            assert_eq!(
+                original[1],
+                json!({"matches":[expected,"rcode 0","!has_wanted_ans"],"exec":"drop_resp"})
+            );
+            let mut wrong = original.clone();
+            wrong[1]["matches"][0] = json!("qtype 1 28");
+            let mut missing = original.clone();
+            missing.as_array_mut().unwrap().remove(1);
+            for bad in [&wrong, &missing] {
+                plugins.tags.insert(slot, bad);
+                assert!(dispatch(&plugins, "x.test", 1).is_none());
+            }
+        }
+        for types in [
+            json!(null),
+            json!([]),
+            json!("A"),
+            json!(["AAAA", "AAAA"]),
+            json!(["TXT"]),
+            json!([1]),
+        ] {
+            let lookup = json!({"retry_empty_address":true,"retry_address_types":types,"retry_nodata_types":[]});
+            assert_eq!(retries_nodata(&lookup, 1), None);
+        }
+        let conflict = json!({"retry_empty_address":false,"retry_address_types":["A"],"retry_nodata_types":[]});
+        assert_eq!(retries_nodata(&conflict, 1), None);
     }
 
     #[test]

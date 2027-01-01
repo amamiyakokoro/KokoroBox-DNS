@@ -490,8 +490,11 @@ def typed_retry_checks(root, core, agh, openssl):
         group = dict(name="edge", path="require_socks5", upstreams=nodes, threshold_ms=2500,
                      retry_nodata_types=types, retry_rcodes=[])
         with start(root, core, trusted, first, second, relay, True, "resolver.test",
-                   dict(cache_entries=512), groups=[group,dict(group,name="web",retry_nodata_types=["HTTPS"])],
-                   ordered=["group:edge domain:edge.test","group:web domain:web.test"]) as backend, \
+                   dict(cache_entries=512), groups=[group,dict(group,name="web",retry_nodata_types=["HTTPS"]),
+                       dict(group,name="ipv4",retry_empty_address=True,retry_address_type="A"),
+                       dict(group,name="ipv6",retry_empty_address=True,retry_address_type="AAAA")],
+                   ordered=["group:edge domain:edge.test","group:web domain:web.test",
+                            "group:ipv4 domain:ipv4.test","group:ipv6 domain:ipv6.test"]) as backend, \
                 frontend(root, agh, backend, cache=True) as front:
             for kind, values in [(5,[]),(15,[b"\0\x0a\x04mail\x04test\0"]),(16,["backup"]),
                                  (33,[(0,1,443,"srv.test")]),(64,[b"\0\x01\0"]),
@@ -509,6 +512,33 @@ def typed_retry_checks(root, core, agh, openssl):
                 first.records[key] = (code,60,[])
                 assert not answers(backend,True,*key,rcode=code)
                 assert key in first.questions and key not in second.questions
+            # Two families share each owner. Only a selected NODATA may reach DoH.
+            for zone, selected in [("ipv4.test",1),("ipv6.test",28)]:
+                for tcp in (False,True):
+                    for port, path in [(backend,"core"),(front,"agh")]:
+                        name = f"{path}-{int(tcp)}.{zone}"
+                        for kind, ip in [(1,second.ip),(28,"2001:db8::29")]:
+                            key = name,kind
+                            first.records[key] = (0,60,[])
+                            second.records[key] = (0,60,[ip])
+                            rows = answers(port,tcp,*key)
+                            if kind == selected:
+                                assert [r[2] for r in rows] == [ip_address(ip).packed], (key,rows)
+                                assert answers(backend,not tcp,*key)[0][2] == ip_address(ip).packed
+                            else:
+                                assert not rows, (key,rows)
+                            assert first.questions.count(key) == 1
+                            assert second.questions.count(key) == int(kind == selected), key
+                for code in (3,5):
+                    key = f"keep{code}.{zone}",selected
+                    first.records[key] = (code,60,[])
+                    assert not answers(backend,True,*key,rcode=code)
+                    assert key in first.questions and key not in second.questions
+                key = "terminal." + zone,selected
+                first.records[key] = second.records[key] = (0,60,[])
+                assert not answers(backend,False,*key)
+                assert all(s.questions.count(key)==1 for s in (first,second))
+            print("PASS address scope: A-only and AAAA-only, MosDNS/AGH UDP/TCP, selected cache, RCODEs and final NODATA",flush=True)
             key = ("alias.edge.test",16)
             first.records[key] = (0,60,["first"],["target.test"])
             assert [r[0] for r in answers(backend,False,*key)] == [5,16]

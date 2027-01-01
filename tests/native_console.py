@@ -1799,8 +1799,14 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.request("/api/save",invalid)[0],400)
                 with self.assertRaises(ValueError):
                     reference.request("/api/save",invalid)
-            for revision, flag in enumerate((True,False)):
-                body = draft(revision,flag)
+            for bad in [draft(0,False,retry_address_type="A"),
+                        *(draft(0,True,retry_address_type=t) for t in ("",None,"both","aaaa",28,["A"]))]:
+                self.assertEqual(f.request("/api/save",bad)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/save",bad)
+            for revision, (flag, scope) in enumerate(((True,None),(True,"A"),(True,"AAAA"),(False,None))):
+                extra = dict(retry_address_type=scope) if scope else {}
+                body = draft(revision,flag,**extra)
                 self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
                 a,b = f.api("save",body),reference.request("/api/save",body)
                 folder = f.workspace/a["folder"]
@@ -1808,13 +1814,16 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.api("state"),reference.request("/api/state",{}))
                 for kind in ("A","AAAA","TXT"):
                     q = dict(name="other.test",qtype=kind,outcomes="NODATA\nNODATA")
-                    plan = f.api("explain",dict(draft(revision+1,flag),**q))
-                    self.assertEqual(plan,reference.request("/api/explain",dict(draft(revision+1,flag),**q)))
+                    request = dict(draft(revision+1,flag,**extra),**q)
+                    plan = f.api("explain",request)
+                    self.assertEqual(plan,reference.request("/api/explain",request))
                     cmd = [f.cli,"explain",folder/"policy.json",q["name"],kind,"--outcomes"]
                     self.assertEqual(plan,json.loads(subprocess.check_output(cmd,input=q["outcomes"].encode())))
                     self.assertIs(plan["lookup"]["retry_empty_address"],flag)
+                    types = [scope] if scope else (["A","AAAA"] if flag else [])
+                    self.assertEqual(plan["lookup"]["retry_address_types"], types)
                     first,last = plan["outcome_sample"]["batches"]
-                    self.assertEqual(first["possibilities"][0]["action"],"next_batch" if flag and kind!="TXT" else "negative_reply")
+                    self.assertEqual(first["possibilities"][0]["action"],"next_batch" if kind in types else "negative_reply")
                     self.assertEqual(last["possibilities"][0]["action"],"negative_reply")
                 self.assertNotIn("retry_empty_address",f.api("explain-active",dict(name="other.test",qtype="A"))["lookup"])
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
