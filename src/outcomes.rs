@@ -75,10 +75,11 @@ fn possible(
     };
     let retry_empty = route == "group"
         && more
-        && report["lookup"]["retry_empty_address"]
-            .as_bool()
-            .ok_or(UNKNOWN)?
-        && matches!(report["qtype"].as_u64().ok_or(UNKNOWN)?, 1 | 28);
+        && super::retries_nodata(
+            &report["lookup"],
+            report["qtype"].as_u64().ok_or(UNKNOWN)? as u16,
+        )
+        .ok_or(UNKNOWN)?;
     let reply = |name| {
         let retry = (retry_empty && name == "NODATA") || retries.iter().any(|code| code == name);
         json!({"result":name,"action":action(route,more,name,retry)})
@@ -603,6 +604,45 @@ mod tests {
             s["batches"][0]["possibilities"][0]["action"],
             "negative_reply"
         );
+    }
+
+    #[test]
+    fn typed_nodata_does_not_predict_a_parallel_winner() {
+        let mut p = policy();
+        let members:Vec<_>=(1..=5).map(|n| json!({"transport":"dot","server_name":"one.test","dial_ip":format!("192.0.2.{n}"),"port":853})).collect();
+        p["upstream_groups"] = json!([{"name":"edge","path":"direct","concurrent":2,"upstreams":members,
+            "retry_nodata_types":["CNAME","MX","TXT","SRV","SVCB","HTTPS","CAA"],"retry_rcodes":[]}]);
+        p["default"] = json!("group:edge");
+        for kind in [
+            "CNAME", "MX", "TXT", "SRV", "64", "HTTPS", "CAA", "257", "A", "AAAA", "2",
+        ] {
+            let active = !matches!(kind, "A" | "AAAA" | "2");
+            let sample = run(
+                &p,
+                "x.test",
+                kind,
+                "NODATA SERVFAIL\nNODATA TIMEOUT\nNODATA",
+            )
+            .unwrap();
+            for i in 0..3 {
+                assert_eq!(
+                    sample["batches"][i]["possibilities"][0]["action"],
+                    if active && i < 2 {
+                        "next_batch"
+                    } else {
+                        "negative_reply"
+                    }
+                );
+            }
+            assert_eq!(sample["final"], "unknown");
+        }
+        let s = run(&p, "x.test", "HTTPS", "NXDOMAIN NODATA").unwrap();
+        assert_eq!(s["batches"][0]["state"], "order_dependent");
+        assert_eq!(s["batches"][1]["trigger"], "conditional_or_threshold");
+        assert_eq!(s["batches"][1]["state"], "missing");
+        p["upstream_groups"][0]["always_standby"] = json!(true);
+        let s = run(&p, "x.test", "TXT", "NODATA NODATA").unwrap();
+        assert_eq!(s["batches"][1]["trigger"], "standby");
     }
 
     #[test]

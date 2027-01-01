@@ -767,7 +767,7 @@ def check_answer_sample(tab, lang, managed):
         const batch = {trigger:'first',members:3,state:'order_dependent',possibilities:[
             candidate(1,1,'next_batch'),{result:'NXDOMAIN',action:'negative_reply'},candidate(3,0,'eligible')]};
         const report = {mode:'offline',qtype:1,route:'group',
-            lookup:{deny_ip_check:true,retry_empty_address:false,retry_rcodes:['SERVFAIL','REFUSED'],
+            lookup:{deny_ip_check:true,retry_empty_address:false,retry_nodata_types:[],retry_rcodes:['SERVFAIL','REFUSED'],
                     always_standby:false,threshold_ms:500,
                     upstreams:[{route:'group',batch:1,parallel:[{},{},{}]},{route:'group',batch:2,when:'primary_failed_or_threshold'}]},
             outcome_sample:{assumption:'cache_miss',final:'unknown',batches:[batch,
@@ -777,6 +777,9 @@ def check_answer_sample(tab, lang, managed):
               t('視前一批完成順序或門檻而定'),'NXDOMAIN'].every(s => text.includes(s))) return false;
         for (const codes of [undefined, null, ['NXDOMAIN'], ['unknown'], ['REFUSED','REFUSED']]) {
             try { describeOutcomes({...report,lookup:{...report.lookup,retry_rcodes:codes}}); return false; } catch {}
+        }
+        for (const types of [undefined,null,['TXT','TXT'],['AAAA'],[65],['txt']]) {
+            try { describeOutcomes({...report,lookup:{...report.lookup,retry_nodata_types:types}}); return false; } catch {}
         }
         for (const flag of [null, undefined, 0, 'false']) {
             try { describeOutcomes({...report,lookup:{...report.lookup,retry_empty_address:flag}}); return false; } catch {}
@@ -1366,7 +1369,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -1798,6 +1801,9 @@ def check_languages(tab, editor, tmp):
         assert tab.js("el('group_list').querySelector('[data-field=retry_empty_address]').disabled")
         assert {"en":"Retry missing A / AAAA answers","zh-Hant":"空位址備援","zh-Hans":"空地址备用"}[lang] in tab.text("group_list")
         assert "NOERROR" in tab.text("empty_address_hint")
+        assert "NOERROR" in tab.text("nodata_hint") and "nodata_retry=" in tab.text("route_nodata_options")
+        assert {"en":"Retry missing record types","zh-Hans":"按类型备用","zh-Hant":"按類型備援"}[lang] in tab.text("group_list")
+        assert tab.js("el('group_list').querySelector('[data-field=nodata_HTTPS]').disabled")
         tab.click('[data-action="append"]')
         assert tab.js("""(() => {
             const c=el('group_list').querySelector('[data-field=retry_empty_address]');
@@ -1808,6 +1814,16 @@ def check_languages(tab, editor, tmp):
         tab.call("Input.dispatchKeyEvent",type="keyDown",key=" ",code="Space",windowsVirtualKeyCode=32)
         tab.call("Input.dispatchKeyEvent",type="keyUp",key=" ",code="Space",windowsVirtualKeyCode=32)
         assert tab.js("settings().upstream_groups[0].retry_empty_address===true")
+        assert tab.js("""(() => {
+            const fields = [...el('group_list').querySelectorAll('.nodata-retries input')];
+            fields[5].focus();
+            return fields.length===7 && document.activeElement===fields[5] && fields.every(c =>
+                !c.disabled && !c.checked && c.labels.length===1 && c.getAttribute('role')==='switch' &&
+                c.getAttribute('aria-describedby')==='nodata_hint');
+        })()""")
+        tab.call("Input.dispatchKeyEvent",type="keyDown",key=" ",code="Space",windowsVirtualKeyCode=32)
+        tab.call("Input.dispatchKeyEvent",type="keyUp",key=" ",code="Space",windowsVirtualKeyCode=32)
+        assert tab.js("settings().upstream_groups[0].retry_nodata_types.join()==='HTTPS'")
         assert tab.js("""(() => {
             const s=el('group_list').querySelector('[data-field=always_standby]');
             s.focus();
@@ -1822,7 +1838,7 @@ def check_languages(tab, editor, tmp):
                 "zh-Hant":"自訂備援回覆碼"}[lang] in tab.text("group_list")
         assert "NXDOMAIN" in tab.text("group_retry_hint")
         assert tab.js("""(() => {
-            const fields = [...el('group_list').querySelectorAll('.group-retries input')];
+            const fields = [...el('group_list').querySelectorAll('.group-retries:not(.nodata-retries) input')];
             fields[2].focus();
             return fields.length === 3 && fields[0].checked && fields[1].checked && !fields[2].checked &&
                 fields[2] === document.activeElement && fields.every(c => c.labels.length === 1 &&
@@ -1844,10 +1860,16 @@ def check_languages(tab, editor, tmp):
         tab.click(empty)
         tab.click("#preview")
         tab.wait("!el('workspace').inert")
+        assert {"en":"Retrying missing types","zh-Hant":"按類型備援","zh-Hans":"按类型备用"}[lang] in tab.text("notice")
+        tab.click('[data-field="nodata_HTTPS"]')
+        print("PASS typed NODATA labels, focus, keyboard and batch reduction",lang)
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
         assert {"en":"Concurrent standby requires","zh-Hant":"同步待命需要","zh-Hans":"同步待命需要"}[lang] in tab.text("notice")
         tab.click(standby)
         assert tab.js("!('always_standby' in settings().upstream_groups[0])")
         assert tab.js("!('retry_empty_address' in settings().upstream_groups[0])")
+        assert tab.js("!('retry_nodata_types' in settings().upstream_groups[0])")
         assert tab.js("!('retry_rcodes' in settings().upstream_groups[0])")
         tab.click('[data-action="delete"]')
         tab.click("#show_route_test")
@@ -3064,6 +3086,18 @@ def exercise(tab, tmp):
         tab.click("#explain")
         tab.wait("!el('workspace').inert")
         assert tab.text("test_result").count("NODATA → 保留負面回答") == 2
+        tab.fill("test_qtype","HTTPS")
+        tab.click('[data-field="nodata_HTTPS"]')
+        assert not tab.text("test_result")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert "缺少 HTTPS 時啟動下一批" in text and "NODATA → 轉往下一批" in text,text
+        tab.fill("route_cases","play.group.test HTTPS group:media nodata_retry=off")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "缺少所求類型時備援預期 off，設定為 on" in tab.text("batch_result")
+        tab.fill("test_qtype","A")
         tab.click('[data-field="retry_empty_address"]')
         assert not tab.text("test_result")
         tab.click("#explain")
@@ -3150,6 +3184,8 @@ def exercise(tab, tmp):
         assert native.policy["upstream_groups"][0]["response_ttl_max"] == 2
         assert tab.js("settings().upstream_groups[0].cache_ttl_max===5 && settings().upstream_groups[0].response_ttl_max===2")
         assert native.policy["upstream_groups"][0]["retry_empty_address"] is True
+        assert native.policy["upstream_groups"][0]["retry_nodata_types"] == ["HTTPS"]
+        assert tab.js("settings().upstream_groups[0].retry_nodata_types.join()==='HTTPS'")
         assert native.policy["upstream_groups"][0]["always_standby"] is True
         assert tab.js("settings().upstream_groups[0].always_standby===true")
         assert native.policy["upstream_groups"][0]["answer_deny_ips"] == ["192.0.2.7"]

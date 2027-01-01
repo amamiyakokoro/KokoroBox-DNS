@@ -191,6 +191,14 @@ impl Language {
                 "同步待命需要至少兩批上游",
                 "同步待命需要至少两批上游",
             ),
+            "invalid group retry_nodata_types" => (
+                "請指定不重複的 CNAME、MX、TXT、SRV、SVCB、HTTPS 或 CAA",
+                "请指定不重复的 CNAME、MX、TXT、SRV、SVCB、HTTPS 或 CAA",
+            ),
+            "retry_nodata_types requires a backup batch" => (
+                "按類型備援需要至少兩批上游",
+                "按类型备用需要至少两批上游",
+            ),
             "retry_empty_address requires a backup batch" => (
                 "空位址備援需要至少兩批上游",
                 "空地址备用需要至少两批上游",

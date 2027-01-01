@@ -611,6 +611,29 @@ printf 'NODATA SERVFAIL\nNODATA\n' | kokorobox-dns explain POLICY.json play.vide
 
 多批群組的 `lookup.retry_empty_address` 表示群組設定。上述情境中，開啟後首批 NODATA 觸發 `next_batch`，末批保留 `negative_reply`。若改為 `NODATA IP=2001:db8::1`，同批完成順序未知，不能預測誰先回覆。實際門檻可能讓後續批次提前啟動。試算不發 DNS 查詢，也不驗證出口或健康狀態。
 
+#### 按類型備援
+
+**0.4.0 之後的開發版，預設關閉。** 如果首批解析器經常漏回 HTTPS 記錄，可在 Web「分流與代理 → 上游群組 → 按類型備援」勾選 HTTPS。先試算、預覽，再另存草稿。儲存不會更動運行中的服務。回退至 0.4.0 時請使用原策略。
+
+- 在[具名上游群組](#具名上游群組)的 `media` 物件加上 `"retry_nodata_types": ["HTTPS", "SVCB"]`。至少需要兩批，按 `concurrent` 分批。可選 CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA，須大寫且不可重複。全不選時省略欄位，策略檔拒絕空陣列及 `null`。A 和 AAAA 仍由[空位址備援](#空位址備援)獨立控制。
+- 在每個非末批，MosDNS 選出的回答必須是 NOERROR、查詢類型已勾選且 Answer 中缺少所求類型和類別，才會因這個條件捨棄回答。例如只回 CNAME 的 TXT 查詢可以換批，含 CNAME 及 TXT 時則不會。核心的 `has_wanted_ans` 不核對記錄擁有者、別名鏈或 SOA。末批保留空回答，仍執行既有過濾。備援失敗不會取回已捨棄的回答。
+- NXDOMAIN、SERVFAIL 與 REFUSED 由 `retry_rcodes` 控制。上游傳輸失敗、回覆防護、時間門檻及同步待命仍獨立生效。同一批中較慢的成員不會因新條件重新參選。快取命中及本機直接回覆不觸發換批。
+- **空回答可能合法，亦可能是上游的過濾結果。** 只在願意讓其他批次收到名稱時啟用。此條件無法判定污染，也不驗證記錄內容。
+
+在 Web 分流試算或 CLI `route-check` 貼入以下三筆。多批群組的 `nodata_retry=on` 或 `off` 核對該次查詢是否啟用缺少所求類型時的備援，包含 A／AAAA 開關。單批群組及其他路徑用 `none`。也可在 `check-change DIR --routes` 核對兩個版本。
+
+```text
+play.video.example HTTPS group:media 2 nodata_retry=on
+play.video.example TXT group:media 2 nodata_retry=off
+private.video.example HTTPS remote 1 nodata_retry=none
+```
+
+```sh
+printf 'NODATA SERVFAIL\nNODATA\n' | kokorobox-dns explain POLICY.json play.video.example HTTPS --outcomes
+```
+
+`lookup.retry_nodata_types` 列出額外類型，未啟用時為空陣列。上述首批樣本會觸發 `next_batch`，末批保留 `negative_reply`。若首批改成 `NODATA NXDOMAIN`，預設保留 NXDOMAIN，完成順序影響結果。試算假設快取未命中，不預測競速、實際出口或長期健康。
+
 ### 計時回退
 
 使用 `"default":"fallback"` 讓未分類名稱走雙路回退，或只在指定規則使用回退。以下片段保留境外預設路徑。兩種 IP 判斷路徑都需要 `resolution.local_ips`。
@@ -916,7 +939,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 | 一般轉送或末批 | 保留負面回答、SERVFAIL 或 REFUSED。IP 回覆仍須通過已啟用的拒絕清單與群組允許範圍檢查。轉送錯誤會中止這條執行鏈，不據此推測客戶端收到的 RCODE。 |
 | 灰名單 A／AAAA | 本地負面、失敗回覆或 IP 不符轉境外，轉送錯誤則中止。只有部分順序會重查時，備援標為 `conditional`。其他查詢類型只走境外。 |
 | 計時回退 | 主回覆無位址、IP 不合條件或主轉送錯誤均使備援可用。同步待命為 `standby`。與灰名單相同，境外備援僅套用拒絕清單，不重做本地 IP 判斷。 |
-| 具名群組非末批 | 預設 SERVFAIL、REFUSED 觸發換批，開發版可用 [retry_rcodes](#按回覆碼啟動群組備援) 調整。IP 命中拒絕清單、超出群組允許範圍或轉送錯誤仍可觸發下一批。預設保留 NODATA。開發版可對 A／AAAA 另啟用[空位址備援](#空位址備援)。 |
+| 具名群組非末批 | 預設 SERVFAIL、REFUSED 觸發換批，開發版可用 [retry_rcodes](#按回覆碼啟動群組備援) 調整。IP 命中拒絕清單、超出群組允許範圍或轉送錯誤仍可觸發下一批。預設保留 NODATA。開發版可對 A／AAAA 另啟用[空位址備援](#空位址備援)，對其他支援的類型啟用[按類型備援](#按類型備援)。 |
 
 計時回退和具名群組在按需模式下都可能先達門檻。若前一批所有可能結果都觸發重試，標為 `failure_or_threshold`。若僅部分觸發，標為 `conditional_or_threshold`。若全部保留，僅可能由門檻啟動下一批，標為 `threshold_only`。這些條件無法判定備援是否真的啟動或勝出。
 
@@ -951,6 +974,8 @@ CASES
 - CLI 依策略檔本身試算，不接受 `--proxy` 覆寫。驗收僅比較分流決策，無法保證實際出口、上游答案、快取、TTL 或 AGH 行為。實際查詢結果另用 [遷移前離線比對](#遷移前離線比對) 核對。
 
 #### 批次核對計時備援
+
+可搭配 [nodata_retry=on、off 或 none](#按類型備援) 檢查群組的空回答處理。
 
 `standby=always` 核對同步待命，`standby=ondemand` 核對按需啟動。`threshold=250ms` 核對每層門檻，接受 1–5000 的整數加小寫 ms，不加前導零。兩者可獨立使用，適用於多批群組和內建 `fallback`。灰名單、單批群組、一般轉送和本機處理沒有計時備援，使用 `standby=none threshold=none`。單批內有多個並行端點也屬於此類。
 

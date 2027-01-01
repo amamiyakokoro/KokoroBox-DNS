@@ -1809,6 +1809,40 @@ class Native(unittest.TestCase):
                 self.assertNotIn("retry_empty_address",f.api("explain-active",dict(name="other.test",qtype="A"))["lookup"])
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_typed_nodata_in_both_editors(self):
+        f = self.f
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        original = f.source.read_bytes(), f.config.read_bytes()
+        p = json.loads(original[0])
+        def draft(rev, **extra):
+            item = dict(name="edge",path="remote",upstreams=[p["local"],p["remote"]],**extra)
+            return dict(revision=rev,settings=dict(default="group:edge",upstream_groups=[item]))
+        with f.running():
+            for bad in ([],None,["AAAA"],["TXT","TXT"],["TXT",1],"TXT"):
+                body = draft(0,retry_nodata_types=bad)
+                self.assertEqual(f.request("/api/save",body)[0],400)
+                with self.assertRaises(ValueError):
+                    reference.request("/api/save",body)
+            for rev, extra in enumerate([dict(retry_nodata_types=["TXT","HTTPS"]),{}]):
+                body = draft(rev,**extra)
+                self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+                a,b = f.api("save",body),reference.request("/api/save",body)
+                folder = f.workspace/a["folder"]
+                self.assertEqual((folder/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                for kind in ("HTTPS","TXT","AAAA","SVCB"):
+                    q = dict(draft(rev+1,**extra),name="x.test",qtype=kind,outcomes="NODATA\nNODATA")
+                    plan = f.api("explain",q)
+                    self.assertEqual(plan,reference.request("/api/explain",q))
+                    cmd = [f.cli,"explain",folder/"policy.json",q["name"],kind,"--outcomes"]
+                    self.assertEqual(plan,json.loads(subprocess.check_output(cmd,input=q["outcomes"].encode())))
+                    self.assertEqual(plan["lookup"]["retry_nodata_types"],extra.get("retry_nodata_types",[]))
+                    first,last = plan["outcome_sample"]["batches"]
+                    retry = extra and kind in ("TXT","HTTPS")
+                    self.assertEqual(first["possibilities"][0]["action"],"next_batch" if retry else "negative_reply")
+                    self.assertEqual(last["possibilities"][0]["action"],"negative_reply")
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_group_retry_codes_in_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

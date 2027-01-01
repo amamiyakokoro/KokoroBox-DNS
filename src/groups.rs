@@ -31,6 +31,8 @@ pub(super) struct Group {
     #[serde(default)]
     retry_empty_address: bool,
     #[serde(default, deserialize_with = "explicit")]
+    retry_nodata_types: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "explicit")]
     answer_allow_ips: Option<Vec<String>>,
     #[serde(default, deserialize_with = "explicit")]
     answer_deny_ips: Option<Vec<String>>,
@@ -77,13 +79,18 @@ pub(crate) struct GroupPlan {
     pub answer_allow: bool,
     pub answer_deny: bool,
     pub deny_cnames: Option<Vec<String>>,
+    pub nodata_types: Vec<String>,
+    pub nodata_guard: Option<Value>,
 }
 
 impl super::Policy {
     pub(crate) fn group_plan(&self, name: &str) -> Option<GroupPlan> {
         let group = self.upstream_groups.iter().find(|g| g.name == name)?;
         let width = group.concurrent.unwrap_or(1);
+        let nodata_guard = group.nodata_guard().ok()?;
         (width > 0).then(|| GroupPlan {
+            nodata_types: group.retry_nodata_types.clone().unwrap_or_default(),
+            nodata_guard,
             path: match group.path {
                 Path::Direct => "direct",
                 Path::Remote => "remote",
@@ -104,6 +111,35 @@ impl super::Policy {
 }
 
 impl Group {
+    // Address retries have their own existing switch. Keep its compiled
+    // sequence unchanged when no additional types are configured.
+    fn nodata_guard(&self) -> Result<Option<Value>, &'static str> {
+        let Some(names) = &self.retry_nodata_types else {
+            return Ok(None);
+        };
+        let invalid = "invalid group retry_nodata_types";
+        if names.is_empty() {
+            return Err(invalid);
+        }
+        let mut codes = Vec::new();
+        for name in names {
+            let code = super::record_type(name).ok_or(invalid)?;
+            if matches!(code, 1 | 28) || codes.contains(&code) {
+                return Err(invalid);
+            }
+            codes.push(code);
+        }
+        codes.sort_unstable();
+        let types = codes
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok(Some(
+            json!({"matches":[format!("qtype {types}"),"rcode 0","!has_wanted_ans"],"exec":"drop_resp"}),
+        ))
+    }
+
     pub(super) fn append(
         &self,
         plugins: &mut Vec<Value>,
@@ -142,6 +178,10 @@ impl Group {
         }
         if self.retry_empty_address && self.upstreams.len() <= width {
             return Err("retry_empty_address requires a backup batch".into());
+        }
+        let nodata_guard = self.nodata_guard()?;
+        if nodata_guard.is_some() && self.upstreams.len() <= width {
+            return Err("retry_nodata_types requires a backup batch".into());
         }
         let mut retries = vec![2, 5];
         if let Some(names) = &self.retry_rcodes {
@@ -265,6 +305,9 @@ impl Group {
             // selected address reply with no RR of the requested type/class.
             if self.retry_empty_address {
                 steps.push(json!({"matches":["qtype 1 28","rcode 0","!has_wanted_ans"],"exec":"drop_resp"}));
+            }
+            if let Some(guard) = &nodata_guard {
+                steps.push(guard.clone());
             }
             if deny {
                 steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));

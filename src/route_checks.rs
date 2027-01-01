@@ -293,6 +293,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut ptr_source = None;
         let mut ptr_ttl = None;
         let mut srv = None;
+        let mut nodata_retry = None;
         let mut standby = None;
         let mut threshold = None;
         let mut transport = None;
@@ -351,6 +352,9 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if group_path.is_none() =>
                 {
                     group_path = Some(v)
+                }
+                Some(("nodata_retry", v @ ("on" | "off" | "none"))) if nodata_retry.is_none() => {
+                    nodata_retry = Some(v)
                 }
                 Some(("standby", v @ ("always" | "ondemand" | "none"))) if standby.is_none() => {
                     standby = Some(v)
@@ -427,6 +431,15 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             (Some("group"), Some("remote"), "direct" | "socks5") => "remote",
             (Some("group"), _, _) => return Err("unsupported compiled policy".into()),
             _ => "none",
+        };
+        let nodata = if mode != "none" && path.standby != "none" {
+            match super::retries_nodata(&result["lookup"], kind) {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => return Err("unsupported compiled policy".into()),
+            }
+        } else {
+            "none"
         };
         let cname = match (mode, result["lookup"].get("group_cname_suffixes")) {
             ("none", None) => "none",
@@ -552,6 +565,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || group_cname.is_some_and(|v| v != cname)
             || group_ips.is_some_and(|v| v != scope)
             || group_path.is_some_and(|v| v != mode)
+            || nodata_retry.is_some_and(|v| v != nodata)
             || standby.is_some_and(|v| v != path.standby)
             || threshold.is_some_and(|v| v != path.threshold)
             || cache_source.is_some_and(|v| v != origin)
@@ -604,6 +618,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = group_path {
                 failure["group_path"] = json!(mode);
                 failure["expected_group_path"] = json!(v);
+            }
+            if let Some(v) = nodata_retry {
+                failure["nodata_retry"] = json!(nodata);
+                failure["expected_nodata_retry"] = json!(v);
             }
             if let Some(v) = standby {
                 failure["standby"] = json!(path.standby);

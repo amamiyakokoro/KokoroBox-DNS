@@ -120,8 +120,8 @@ def _response(question, kind, rcode, ttl, addresses, cnames=()):
         if kind == 16:  # One ASCII character-string per synthetic TXT record.
             text = value.encode("ascii")
             data = bytes([len(text)]) + text
-        elif kind in (64, 65, 257) and isinstance(value, bytes):
-            data = value  # Explicit SVCB/HTTPS/CAA wire fixture, never a destination.
+        elif kind in (15, 64, 65, 257) and isinstance(value, bytes):
+            data = value  # Explicit MX/SVCB/HTTPS/CAA wire fixture, never a destination.
         elif kind == 33:
             priority, weight, port, target = value
             labels = target.split(".")

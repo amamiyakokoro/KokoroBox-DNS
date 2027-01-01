@@ -361,13 +361,27 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     })
 }
 
-// Read both retry controls from the compiled batch sequences. Never
+fn retries_nodata(lookup: &Value, kind: u16) -> Option<bool> {
+    let addresses = lookup["retry_empty_address"].as_bool()?;
+    let mut seen = Vec::new();
+    for name in lookup["retry_nodata_types"].as_array()? {
+        let code = crate::policy::record_type(name.as_str()?)?;
+        if matches!(code, 1 | 28) || seen.contains(&code) {
+            return None;
+        }
+        seen.push(code);
+    }
+    Some((addresses && matches!(kind, 1 | 28)) || seen.contains(&kind))
+}
+
+// Read the retry controls from the compiled batch sequences. Never
 // infer a trigger from a bare rcode 0 or a different group's settings.
 fn group_retries(
     p: &Plugins,
     route: &str,
     count: usize,
     guards: &[Value],
+    nodata_guard: Option<&Value>,
 ) -> Option<(Vec<&'static str>, bool)> {
     let mut expected = None;
     for i in 0..count - 1 {
@@ -384,6 +398,9 @@ fn group_retries(
                 return None;
             }
             filters = rest;
+        }
+        if let Some(guard) = nodata_guard {
+            filters = filters.strip_suffix(std::slice::from_ref(guard))?;
         }
         let empty = filters.last()
             == Some(&json!({
@@ -630,7 +647,9 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
             let root = p.tags.get(format!("{route}_tls").as_str())?;
             info["threshold_ms"] = root.get("threshold")?.clone();
             info["always_standby"] = root.get("always_standby")?.clone();
-            let (codes, empty) = group_retries(p, route, count, &guards)?;
+            let (codes, empty) =
+                group_retries(p, route, count, &guards, plan.nodata_guard.as_ref())?;
+            info["retry_nodata_types"] = json!(plan.nodata_types);
             info["retry_rcodes"] = json!(codes);
             info["retry_empty_address"] = json!(empty);
         }
@@ -1779,6 +1798,83 @@ mod tests {
             assert_eq!(report["answer_sample"]["outside"], outside);
             assert!(!report.to_string().contains(ips));
         }
+    }
+
+    #[test]
+    fn typed_nodata_requires_matching_guards_in_every_nonfinal_batch() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        let third =
+            json!({"transport":"dot","server_name":"third.test","dial_ip":"192.0.2.46","port":853});
+        p["upstream_groups"] = json!([{"name":"edge","path":"remote","upstreams":[p["local"],p["remote"],third],
+            "retry_empty_address":true,"retry_rcodes":[],"answer_deny_ips":["192.0.2.42"]}]);
+        p["default"] = json!("group:edge");
+        for bad in [
+            json!(null),
+            json!(true),
+            json!("TXT"),
+            json!([]),
+            json!(["TXT", "TXT"]),
+            json!(["txt"]),
+            json!(["A"]),
+            json!(["AAAA"]),
+            json!(["PTR"]),
+            json!(["ANY"]),
+            json!([65]),
+            json!(["TXT", "65"]),
+        ] {
+            p["upstream_groups"][0]["retry_nodata_types"] = bad;
+            if let Ok(policy) = serde_json::from_value::<Policy>(p.clone()) {
+                assert!(policy.compile().is_err());
+            }
+        }
+        p["upstream_groups"][0]["retry_nodata_types"] = json!(["HTTPS", "TXT"]);
+        let model: Policy = serde_json::from_value(p.clone()).unwrap();
+        let cfg = model.compile().unwrap();
+        let mut plugins = Plugins::load(&cfg, &model).unwrap();
+        let cases = "x.test HTTPS group:edge nodata_retry=on
+            x.test 16 group:edge nodata_retry=on
+            x.test A group:edge nodata_retry=on
+            x.test MX group:edge nodata_retry=off
+            x.cn TXT local nodata_retry=none";
+        assert_eq!(checks::check(&model, cases).unwrap()["passed"], 5);
+        let mismatch = checks::check(&model, "x.test HTTPS group:edge nodata_retry=off").unwrap();
+        assert_eq!(mismatch["failures"][0]["nodata_retry"], "on");
+        let key = "group_edge_batch1";
+        let mut missing = plugins.tags[key].clone();
+        let rule = missing.as_array_mut().unwrap().remove(2);
+        assert_eq!(
+            rule,
+            json!({"matches":["qtype 16 65","rcode 0","!has_wanted_ans"],"exec":"drop_resp"})
+        );
+        let mut wrong = plugins.tags[key].clone();
+        wrong[2]["matches"][0] = json!("qtype 15 65");
+        for bad in [&missing, &wrong] {
+            plugins.tags.insert(key, bad);
+            assert!(dispatch(&plugins, "x.test", 65).is_none());
+        }
+        for bad in [
+            json!(null),
+            json!(["TXT", "TXT"]),
+            json!(["AAAA"]),
+            json!([65]),
+        ] {
+            assert_eq!(
+                retries_nodata(
+                    &json!({"retry_empty_address":true,"retry_nodata_types":bad}),
+                    1
+                ),
+                None
+            );
+        }
+        let group = &mut p["upstream_groups"][0];
+        group["retry_empty_address"] = json!(false);
+        group.as_object_mut().unwrap().remove("retry_rcodes");
+        group["concurrent"] = json!(3);
+        let single: Policy = serde_json::from_value(p).unwrap();
+        assert!(single
+            .compile()
+            .unwrap_err()
+            .contains("retry_nodata_types requires a backup batch"));
     }
 
     #[test]

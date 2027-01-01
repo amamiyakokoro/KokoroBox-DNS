@@ -2,6 +2,14 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["按類型備援",["Retry missing record types","按类型备用"]],
+  ["僅當所選類型的 NOERROR 回覆缺少該類型時捨棄本批回答。需要至少兩批，末批保留。查詢可能送往其他上游，影響過濾結果。",["Discard a NOERROR reply only if the selected type is missing. Requires at least two batches. The final batch keeps its reply. Other resolvers may see the query and apply different filters.","仅当所选类型的 NOERROR 响应缺少该类型时丢弃本批响应。需要至少两批，末批保留。查询可能发送至其他上游，影响过滤结果。"]],
+  ["按類型備援需要至少兩批上游",["Retrying missing types requires at least two upstream batches","按类型备用需要至少两批上游"]],
+  ["缺少 {0} 時捨棄本批回答",["Discard this batch’s reply if {0} is missing","缺少 {0} 时丢弃本批响应"]],
+  ["缺少 {0} 時啟動下一批",["Try the next batch if {0} is missing","缺少 {0} 时启动下一批"]],
+  ["本次查詢未啟用按類型備援",["Missing-type retry is off for this query","本次查询未启用按类型备用"]],
+  ["缺少所求類型時備援預期 {0}，設定為 {1}",["Expected missing-type retry {0}, configured {1}","缺少所求类型时备用预期 {0}，设置为 {1}"]],
+  ["多批群組用 nodata_retry=on 或 off 核對所查類型的空答案備援。其他路徑填 none。",["Use nodata_retry=on or off to check missing-type retries for this query in multi-batch groups. Use none for all other routes.","多批组用 nodata_retry=on 或 off 核对所查类型的空响应备用。其他路径填 none。"]],
   ["群組寫入 TTL 上限（秒）",["Group cache write TTL limit (seconds)","组写入 TTL 上限（秒）"]],
   ["群組回覆 TTL 上限（秒）",["Group response TTL limit (seconds)","组响应 TTL 上限（秒）"]],
   ["設定群組快取 TTL 上限前，請先啟用該群組的快取",["Enable caching for this group before setting its cache TTL limit.","设置组缓存 TTL 上限前，请先启用该组的缓存"]],
@@ -40,7 +48,6 @@ const messages = new Map([
   ["空位址備援需要至少兩批上游",["Retrying missing addresses requires at least two upstream batches","空地址备用需要至少两批上游"]],
   ["缺少所求位址時啟動下一批",["Retry in the next batch if the requested address is missing","缺少所请求地址时启用下一批"]],
   ["空位址備援未啟用",["Missing address retries are off","空地址备用未启用"]],
-  ["空位址備援僅適用於 A 和 AAAA",["Missing address retries apply only to A and AAAA","空地址备用仅适用于 A 和 AAAA"]],
   ["封鎖的 CNAME 目標",["Blocked CNAME targets","拦截的 CNAME 目标"]],
   ["每行一個網域，含子網域。啟用過濾後，選定回覆中的任一 CNAME 目標命中就封鎖整份回覆。查詢例外不會略過此檢查。",["One domain per line, including subdomains. With filtering on, any matching CNAME target blocks the selected answer. Query exceptions do not bypass this check.","每行一个域名，含子域名。启用过滤后，选定响应中的任一 CNAME 目标命中就拦截整份响应。查询例外不会跳过此检查。"]],
   ["假設回覆中的 CNAME 目標（選填）",["CNAME targets in a hypothetical answer (optional)","假设响应中的 CNAME 目标（选填）"]],

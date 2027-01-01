@@ -364,6 +364,7 @@
       <p id="group_connection_hint">留白沿用核心預設。一般 DoT 請留白，僅在確認上游支援時啟用管線。管線失敗不會自動改用一般 DoT。</p>
       <p id="group_standby_hint">預設按需啟動備援。開啟後，每次回源都會向所有批次傳送查詢名稱，增加流量。門檻影響何時可採用備援回答。</p>
       <p id="group_retry_hint">至少兩批才能自訂備援回覆碼。預設為 SERVFAIL 和 REFUSED。加入 NXDOMAIN 會將查詢送往其他上游，可能改變過濾結果。</p>
+      <p id="nodata_hint">僅當所選類型的 NOERROR 回覆缺少該類型時捨棄本批回答。需要至少兩批，末批保留。查詢可能送往其他上游，影響過濾結果。</p>
       <p id="empty_address_hint">至少兩批才能啟用。A 或 AAAA 回覆為 NOERROR 卻缺少所求類型時，改查下一批。這會向其他上游傳送查詢，可能繞過上游過濾。末批保留原回答。</p>
       <p id="group_ips_hint">每行一個 IPv4、IPv6 或 CIDR，最多 64 筆。任何 A 或 AAAA 超出範圍就捨棄整份回答，有備援時改查下一批。關閉並儲存會移除此限制與清單。</p>
       <p id="group_cname_hint">每行一個網域，限 1–64 筆，不加尾點。目標符合網域或子網域時捨棄該批回答，可能改查備援。末批命中回 SERVFAIL。關閉並儲存會移除清單。</p>
@@ -590,8 +591,9 @@
       <p id="route_group_cname">用 group_cname=deny、off 或 none 核對群組 CNAME 拒絕清單已啟用、停用或未選用群組。</p>
       <p id="route_group_ips">用 group_ips=allow、deny、both、off 或 none 核對群組的允許清單、拒絕清單、兩者、兩者皆停用或未選用群組。不含全域拒絕清單。</p>
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
+      <p id="route_nodata_options">多批群組用 nodata_retry=on 或 off 核對所查類型的空答案備援。其他路徑填 none。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>

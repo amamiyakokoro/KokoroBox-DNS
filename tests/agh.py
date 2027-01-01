@@ -475,6 +475,62 @@ def group_cname_checks(root, core, agh, openssl):
     print("PASS group CNAME: A/AAAA backup, AGH + MosDNS cache, final SERVFAIL, recovery, IP and global controls", flush=True)
 
 
+def typed_retry_checks(root, core, agh, openssl):
+    """Only selected NOERROR replies lacking the requested type should change batches."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    with Upstream(lctx, "dot", "192.0.2.17") as first, \
+            Upstream(rctx, "doh", "198.51.100.29") as second, \
+            Relay(first.addr, secondary=second.addr) as relay:
+        nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
+                 for s,n in [(first,"local.test"),(second,"resolver.test")]]
+        types = ["HTTPS","MX","CNAME","TXT","SRV","SVCB","CAA"]
+        group = dict(name="edge", path="require_socks5", upstreams=nodes, threshold_ms=2500,
+                     retry_nodata_types=types, retry_rcodes=[])
+        with start(root, core, trusted, first, second, relay, True, "resolver.test",
+                   dict(cache_entries=512), groups=[group,dict(group,name="web",retry_nodata_types=["HTTPS"])],
+                   ordered=["group:edge domain:edge.test","group:web domain:web.test"]) as backend, \
+                frontend(root, agh, backend, cache=True) as front:
+            for kind, values in [(5,[]),(15,[b"\0\x0a\x04mail\x04test\0"]),(16,["backup"]),
+                                 (33,[(0,1,443,"srv.test")]),(64,[b"\0\x01\0"]),
+                                 (65,[b"\0\x01\0"]),(257,[b"\0\x05issueca.test"])]:
+                key = (f"data{kind}.edge.test",kind)
+                first.records[key] = (0,60,[],["alias.test"] if kind == 16 else [])
+                second.records[key] = (0,60,values,["alias.test"] if kind == 5 else [])
+                for tcp in (False, True):
+                    row, = answers(backend,tcp,*key)
+                    assert row[0] == kind and row[1] > 0, row
+                # High types always bypass the MosDNS v5.3.4 cache.
+                assert all(s.questions.count(key) == (2 if kind == 257 else 1) for s in (first,second)), key
+            for kind, code in [(1,0),(28,0),(65,3),(65,5),(65,2)]:
+                key = (f"keep{kind}-{code}.edge.test",kind)
+                first.records[key] = (code,60,[])
+                assert not answers(backend,True,*key,rcode=code)
+                assert key in first.questions and key not in second.questions
+            key = ("alias.edge.test",16)
+            first.records[key] = (0,60,["first"],["target.test"])
+            assert [r[0] for r in answers(backend,False,*key)] == [5,16]
+            assert key not in second.questions
+            key = ("last.edge.test",65)
+            assert not answers(backend,True,*key)
+            assert all(s.questions.count(key) == 1 for s in (first,second))
+            key = ("other.web.test",16)
+            assert not answers(backend,False,*key) and key not in second.questions
+            key = ("service.web.test",65)
+            second.records[key] = (0,60,[b"\0\x01\0"])
+            assert answers(front,False,*key)[0][0] == 65
+            sent = udp_sent()
+            assert answers(front,True,*key)[0][0] == 65 and udp_sent() == sent
+            assert answers(backend,True,*key)[0][0] == 65
+            assert all(s.questions.count(key) == 1 for s in (first,second))
+        assert not (relay.errors or first.errors or second.errors)
+        assert set(relay.targets) == {first.addr,second.addr}
+        assert sorted(first.peers + second.peers) == sorted(relay.peers)
+    print("PASS typed NODATA: 7 types, terminal reply, aliases, RCODEs, SOCKS5 DoT/DoH and both caches",flush=True)
+
+
 def route_cache_checks(root, core, agh, openssl):
     """A route owns the cache even when a different upstream supplies the answer."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1060,6 +1116,8 @@ if __name__ == "__main__":
         suffix_response_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         group_cname_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        typed_retry_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         route_cache_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
