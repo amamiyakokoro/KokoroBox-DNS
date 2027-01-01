@@ -128,7 +128,7 @@ pub(crate) fn service_owner(name: &str) -> bool {
         && valid_rr_owner(name)
 }
 
-const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS or SVCB data";
+const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB or CAA data";
 const INVALID_SRV: &str =
     "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 .";
 pub(crate) const UNAVAILABLE: &str = "0 0 0 .";
@@ -228,6 +228,47 @@ pub(crate) fn binding_mode(owner: &str, value: &str) -> Option<&'static str> {
     })
 }
 
+const INVALID_CAA: &str = "expected CAA 0 or 128, issue or issuewild, and issuer domain or ;";
+const CAA_CONFLICT: &str = "duplicate or conflicting CAA issuer for the same tag";
+
+// Only literal issuer names or the explicit empty issuer. Quote the value
+// ourselves so a semicolon can never turn into a zone-file comment.
+pub(crate) fn caa_data(value: &str, compiled: bool) -> Option<String> {
+    let mut parts = value.split(' ');
+    let flags = parts.next()?;
+    let tag = parts.next()?;
+    let raw = parts.next()?;
+    let issuer = if compiled {
+        raw.strip_prefix('"')?.strip_suffix('"')?
+    } else {
+        raw
+    }
+    .to_ascii_lowercase();
+    if parts.next().is_some()
+        || !matches!(flags, "0" | "128")
+        || !matches!(tag, "issue" | "issuewild")
+        || (issuer != ";" && (!issuer.contains('.') || !valid_name(&issuer)))
+    {
+        return None;
+    }
+    Some(format!(r#"{flags} {tag} "{issuer}""#))
+}
+
+// Compare canonical zone rows. Different flags must not disguise a
+// duplicate issuer, and an empty issuer stands alone for that tag.
+pub(crate) fn caa_compatible(values: &BTreeSet<String>, row: &str) -> bool {
+    fn fields(s: &str) -> Option<(&str, &str)> {
+        s.split_once(' ')?.1.split_once(' ')
+    }
+    let Some((tag, issuer)) = fields(row) else {
+        return false;
+    };
+    values.iter().all(|prior| {
+        fields(prior)
+            .is_some_and(|(t, i)| t != tag || (i != issuer && i != "\";\"" && issuer != "\";\""))
+    })
+}
+
 fn local_record(
     line: &str,
     on_address: &mut impl FnMut(IpAddr, &str, u32) -> Result<(), &'static str>,
@@ -280,6 +321,12 @@ fn local_record(
             }
             Ok((owner, ttl, "SRV", srv_data(value)?))
         }
+        "CAA" if !owner.contains('_') => Ok((
+            owner,
+            ttl,
+            "CAA",
+            caa_data(value, false).ok_or(INVALID_CAA)?,
+        )),
         "MX" if !owner.contains('_') => {
             let (priority, target) = value.split_once(' ').ok_or(INVALID_RR)?;
             if !priority.bytes().all(|b| b.is_ascii_digit()) || !target.contains('.') {
@@ -296,6 +343,7 @@ fn local_record(
 fn local_records(
     lines: &[String],
     bindings: &mut BTreeSet<String>,
+    caa_names: &mut BTreeSet<String>,
     mut on_address: impl FnMut(IpAddr, &str, u32) -> Result<(), &'static str>,
 ) -> Result<(BTreeSet<String>, Vec<String>), String> {
     let mut names = BTreeSet::new();
@@ -313,6 +361,9 @@ fn local_records(
         {
             return Err(error("unavailable SRV must be the only SRV for this name"));
         }
+        if kind == "CAA" && !caa_compatible(values, &value) {
+            return Err(error(CAA_CONFLICT));
+        }
         if ttl != *seconds || values.len() >= 4 || !values.insert(value.clone()) {
             return Err(error(
                 "expected up to four distinct records with one TTL per name and type",
@@ -320,6 +371,9 @@ fn local_records(
         }
         if matches!(kind, "HTTPS" | "SVCB") {
             bindings.insert(owner.clone());
+        }
+        if kind == "CAA" {
+            caa_names.insert(owner.clone());
         }
         records.push(format!("{owner}. {ttl} IN {kind} {value}"));
         names.insert(owner);
@@ -332,6 +386,7 @@ pub struct StaticHosts {
     entries: Vec<String>,
     rr_names: BTreeSet<String>,
     bindings: BTreeSet<String>,
+    caa_names: BTreeSet<String>,
     records: Vec<String>,
 }
 
@@ -409,16 +464,22 @@ impl Records {
             Ok(())
         })?;
         let mut bindings = BTreeSet::new();
-        let (rr_names, forward) = local_records(&self.local_rr, &mut bindings, |ip, name, ttl| {
-            // Avoid ambiguous ownership even while Hosts is disabled.
-            if names.contains(name) {
-                return Err("local address conflicts with exact Hosts name");
-            }
-            if self.ptr_from_local_rr {
-                derive(ip, name, ttl, "local_rr")?;
-            }
-            Ok(())
-        })?;
+        let mut caa_names = BTreeSet::new();
+        let (rr_names, forward) = local_records(
+            &self.local_rr,
+            &mut bindings,
+            &mut caa_names,
+            |ip, name, ttl| {
+                // Avoid ambiguous ownership even while Hosts is disabled.
+                if names.contains(name) {
+                    return Err("local address conflicts with exact Hosts name");
+                }
+                if self.ptr_from_local_rr {
+                    derive(ip, name, ttl, "local_rr")?;
+                }
+                Ok(())
+            },
+        )?;
         if self.disable_hosts {
             names.clear();
             entries.clear();
@@ -429,6 +490,7 @@ impl Records {
                 entries,
                 rr_names,
                 bindings,
+                caa_names,
                 records: forward,
             },
             records,
@@ -509,6 +571,7 @@ impl Records {
             entries,
             rr_names,
             bindings,
+            caa_names,
             records,
         } = hosts;
         let exact = |name: &str| names.contains(name) || rr_names.contains(name);
@@ -608,17 +671,19 @@ impl Records {
             plugins.push(json!({"tag":"local_rr","type":"arbitrary","args":{"rules":records}}));
             plugins.push(json!({"tag":"local_rr_route","type":"sequence","args":[
                 {"exec":"$local_rr"},{"matches":["!has_resp"],"exec":"reject 0"}]}));
-            // Exact Hosts are terminal. Override their empty answer only
-            // for owners with explicit bindings, preserving legacy dispatch.
-            let shared: Vec<_> = bindings
-                .intersection(&names)
-                .map(|name| format!("full:{name}"))
-                .collect();
-            if !shared.is_empty() {
-                plugins.push(
-                    json!({"tag":"binding_hosts","type":"domain_set","args":{"exps":shared}}),
-                );
-                rules.push(json!({"matches":["qtype 64 65","qname $binding_hosts"],"exec":"goto local_rr_route"}));
+            // Only override Hosts for explicitly configured records.
+            for (owners, tag, types) in [
+                (&bindings, "binding_hosts", "qtype 64 65"),
+                (&caa_names, "caa_hosts", "qtype 257"),
+            ] {
+                let shared: Vec<_> = owners
+                    .intersection(&names)
+                    .map(|name| format!("full:{name}"))
+                    .collect();
+                if !shared.is_empty() {
+                    plugins.push(json!({"tag":tag,"type":"domain_set","args":{"exps":shared}}));
+                    rules.push(json!({"matches":[types,format!("qname ${tag}")],"exec":"goto local_rr_route"}));
+                }
             }
             // Coexist with exact Hosts. Select TXT/MX before their NODATA guard.
             if !entries.is_empty() {

@@ -437,6 +437,118 @@ fn local_addresses_reject_ambiguous_owners_and_invalid_rrsets() {
 }
 
 #[test]
+fn local_caa_exact_sets_are_private_and_follow_dispatch() {
+    let mut p = policy();
+    p["records"] = json!({"hosts":["office.home.arpa 192.0.2.7","other.test 192.0.2.8"],
+        "redirects":["alias.home.arpa office.home.arpa"],"wildcard_hosts":["*.lab.test 192.0.2.1"],
+        "local_rr":["Office.home.arpa 0 CAA 0 issue Private.TEST","office.home.arpa 0 CAA 128 issuewild ;",
+            "office.home.arpa 2 HTTPS 1 .", "node.lab.test 86400 CAA 0 issue ;",
+            "hidden.test 20 CAA 0 issue hidden.test","other.test 5 TXT txt"]});
+    p["filter"] = json!({"enabled":true,"rules":["||hidden.test^$dnstype=CAA"]});
+    p["ordered_rules"] = json!(["remote qtype:CAA domain:lab.test"]);
+    let cfg = compile(p.clone()).unwrap();
+    let rr = &plugin(&cfg, "local_rr")["args"]["rules"];
+    assert_eq!(
+        rr[0],
+        r#"office.home.arpa. 0 IN CAA 0 issue "private.test""#
+    );
+    assert_eq!(rr[1], r#"office.home.arpa. 0 IN CAA 128 issuewild ";""#);
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let plan = crate::explain::predict(&model, "office.home.arpa", "CAA").unwrap();
+    assert_eq!(
+        plan["local_rr"],
+        json!({"count":2,"ttl":0,"caa":{"issue":1,"issuewild":1}})
+    );
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let result=check("office.home.arpa CAA static caa=128:issuewild:;,0:issue:PRIVATE.test local_rr=0s local_count=2 cache=none via=none
+        alias.home.arpa 257 static caa=0:issue:private.test,128:issuewild:;
+        office.home.arpa A static local_rr=none
+        office.home.arpa HTTPS static binding=owner
+        other.test CAA static local_rr=none
+        node.lab.test CAA static local_rr=86400s caa=0:issue:;
+        node.lab.test A static local_rr=nodata
+        hidden.test CAA blocked
+        elsewhere.lab.test CAA static local_rr=none
+        unknown.home.arpa CAA refused").unwrap();
+    assert_eq!(result["passed"], 10, "{result}");
+    for wrong in [
+        "0:issue:wrong.test,128:issuewild:;",
+        "0:issue:private.test",
+        "128:issue:private.test,128:issuewild:;",
+        "0:issue:private.test,128:issuewild:;,0:issue:extra.test",
+    ] {
+        let bad = check(&format!("office.home.arpa CAA static caa={wrong}")).unwrap();
+        assert_eq!(bad["failures"][0]["caa_mismatch"], true);
+        assert!(!json!([plan, bad, result]).to_string().contains(".test"));
+    }
+    for name in ["other.test", "hidden.test", "absent.test"] {
+        let bad = check(&format!("{name} CAA static caa=0:issue:private.test")).unwrap();
+        assert_eq!(bad["failures"][0]["caa_mismatch"], true);
+    }
+    for invalid in [
+        "CAA static caa=",
+        "CAA static caa=0:issue:private.test,",
+        "CAA static caa=0:issue:; caa=0:issue:;",
+        "CAA static caa=0:issue:;,128:issue:a.test",
+        "CAA static caa=0:issue:a.test,0:issue:A.test",
+        "CAA static caa=0:issue:a.test,0:issue:b.test,0:issue:c.test,0:issue:d.test,0:issue:e.test",
+        "CAA remote caa=0:issue:;",
+        "A static caa=0:issue:;",
+    ] {
+        assert!(
+            check(&format!("office.home.arpa {invalid}")).is_err(),
+            "{invalid}"
+        );
+    }
+    p["records"]["disable_hosts"] = json!(true);
+    let disabled = serde_json::from_value(p).unwrap();
+    assert_eq!(
+        crate::explain::predict(&disabled, "office.home.arpa", "CAA").unwrap()["local_rr"],
+        plan["local_rr"]
+    );
+}
+
+#[test]
+fn local_caa_rejects_ambiguous_or_unsafe_zone_data() {
+    let mut p = policy();
+    for invalid in [
+        "1 issue ca.test",
+        "0128 issue ca.test",
+        "0 iodef ca.test",
+        "0 ISSUE ca.test",
+        "0 issue ca.test.",
+        "0 issue  ca.test",
+        "0 issue ca.test;",
+        "0 issue ca.test; accounturi=x",
+        "0 issue 192.0.2.1",
+        "0 issue ; extra",
+        "0 issue \"ca.test\"",
+        "0 issue *.test",
+        "0 issue a\\b.test",
+        "0 issue \n$ORIGIN secret.test",
+    ] {
+        p["records"] = json!({"local_rr":[format!("site.test 0 CAA {invalid}")]});
+        assert!(compile(p.clone()).is_err(), "{invalid}");
+    }
+    for row in [
+        "site.test 0 CAA 128 issue CA.test",
+        "site.test 0 CAA 0 issue ;",
+        "site.test 1 CAA 0 issuewild ;",
+        "_service.test 0 CAA 0 issue ca.test",
+        "site.test 86401 CAA 0 issue b.test",
+    ] {
+        p["records"] = json!({"local_rr":["site.test 0 CAA 0 issue ca.test",row]});
+        assert!(compile(p.clone()).is_err(), "{row}");
+    }
+    let mut rows = Vec::new();
+    for i in 1..=5 {
+        rows.push(format!("site.test 0 CAA 0 issue ca{i}.test"));
+        p["records"] = json!({"local_rr":rows});
+        assert_eq!(compile(p.clone()).is_ok(), i <= 4);
+    }
+}
+
+#[test]
 fn local_bindings_remain_terminal_and_coexist_with_hosts() {
     let mut p = policy();
     p["records"] = json!({"hosts":["office.home.arpa 192.0.2.9","legacy.test 192.0.2.10"],

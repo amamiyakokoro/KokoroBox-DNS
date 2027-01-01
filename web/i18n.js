@@ -2,6 +2,10 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["例如 office.home.arpa 60 CAA 0 issue ca.test。旗標可填 0 或 128，標籤可填 issue 或 issuewild。空簽發者填單個分號，不加引號。",["For example, enter office.home.arpa 60 CAA 0 issue ca.test. Use flag 0 or 128 and tag issue or issuewild. Enter a single semicolon without quotes for an empty issuer.","例如 office.home.arpa 60 CAA 0 issue ca.test。标志可填 0 或 128，标签可填 issue 或 issuewild。空签发者填单个分号，不加引号。"]],
+  ["用 caa=0:issue:ca.test,128:issuewild:; 核對完整本地 CAA 集合。順序不限，結果不列出簽發者。",["Use caa=0:issue:ca.test,128:issuewild:; to check the entire local CAA set in any order. Reports omit issuer names.","用 caa=0:issue:ca.test,128:issuewild:; 核对完整本地 CAA 集合。顺序不限，结果不列出签发者。"]],
+  ["CAA 標籤筆數為 issue {0}、issuewild {1}。不判定憑證能否簽發。",["CAA tag counts are issue {0}, issuewild {1}. Certificate issuance is not evaluated.","CAA 标签条数为 issue {0}、issuewild {1}。不判定证书能否签发。"]],
+  ["本地 CAA 集合不符或沒有本地 CAA 回答",["Local CAA set differs or no local CAA answer exists","本地 CAA 集合不符或没有本地 CAA 回答"]],
   ["HTTPS／SVCB 服務記錄填優先值（1–65535）及主機名。一般名稱可用 . 代表自身，含底線的名稱須指定主機。可加 alpn=h2,h3 或 port=8443。",["For HTTPS/SVCB service records enter priority (1–65535) and a target host. Use . for the owner, except on names with underscores. Optionally add alpn=h2,h3 or port=8443.","HTTPS／SVCB 服务记录填优先级（1–65535）和主机名。普通名称可用 . 代表自身，含下划线的名称须指定主机。可加 alpn=h2,h3 或 port=8443。"]],
   ["用 binding=owner、target、mixed 或 none 核對本地 HTTPS／SVCB 的目標寫法（自身、指定名稱、兩者都有或無本地回答）。不測試連線。",["For local HTTPS/SVCB use binding=owner for ., target for explicit names, mixed for both or none for no local binding. Connectivity is untested.","用 binding=owner、target、mixed 或 none 核对本地 HTTPS／SVCB 的目标写法（自身、指定名称、两者都有或无本地响应）。不测试连接。"]],
   ["服務目標為自身，尚未測試連線。",["Service target is the owner. Connectivity untested.","服务目标为自身，尚未测试连接。"]],
@@ -616,7 +620,7 @@ const messages = new Map([
   ["保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。", ["Keep the entries and suspend derived PTR records. Public names may reach upstreams. Private redirects require active static hosts.","保留 Hosts 内容，暂停由它生成的 PTR。非私有名称可能发送至上游，私有重定向仍需启用固定解析。"]],
   ["固定解析 · Hosts", ["Static hosts","固定解析 · Hosts"]],
   ["每行填寫完整主機名，再以空格分隔一個或多個 IP。", ["Enter one hostname per line followed by space-separated IPs.","每行填写完整主机名，再以空格分隔一个或多个 IP。"]],
-  ["本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB",["Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB","本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB"]],
+  ["本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA",["Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB / CAA","本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA"]],
   ["位址每行填名稱、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同類型最多四筆，TTL 須一致。不可與精確 Hosts 同名。可在「反向解析」開啟自動 PTR。",["For each address, enter the name, TTL and A with IPv4 or AAAA with IPv6. Use up to four records with one TTL per name and type. Avoid exact Hosts names. You can enable automatic PTR records under Reverse records.","地址每行填名称、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同类型最多四条，TTL 须一致。不可与精确 Hosts 同名。可在“反向解析”开启自动 PTR。"]],
   ["每行填名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和郵件主機。精確名稱未設定的類型回空答案。停用 Hosts 後這些紀錄仍有效。",["Enter a name, TTL (0–86400 seconds) and TXT with text or MX with preference and a mail host per line. Missing types return empty answers. These records remain active when Hosts is off.","每行填名称、TTL（0–86400 秒）、TXT 和文本，或 MX、优先级和邮件主机。精确名称未设置的类型返回空响应。停用 Hosts 后这些记录仍有效。"]],
   ["SRV 格式為 _服務._tcp.網域 或 _服務._udp.網域、TTL、SRV、優先值、權重、連接埠（1–65535）和主機名。用 0 0 0 . 明確標示服務不可用。",["For SRV, enter _service._tcp.domain or _service._udp.domain, TTL, SRV, priority, weight, port (1–65535) and hostname. Use 0 0 0 . to mark the service unavailable.","SRV 格式为 _服务._tcp.域名 或 _服务._udp.域名、TTL、SRV、优先级、权重、端口（1–65535）和主机名。用 0 0 0 . 明确标记服务不可用。"]],

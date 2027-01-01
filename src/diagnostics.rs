@@ -227,9 +227,17 @@ impl Language {
                 "HTTPS／SVCB 須填服務優先值與目標，可選填 alpn 和 port",
                 "HTTPS／SVCB 须填服务优先级和目标，可选填 alpn 和 port",
             ),
-            "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS or SVCB data" => (
-                "請填寫名稱、TTL（0–86400 秒）與 A、AAAA、TXT、MX、SRV、HTTPS 或 SVCB 資料",
-                "请填写名称、TTL（0–86400 秒）与 A、AAAA、TXT、MX、SRV、HTTPS 或 SVCB 数据",
+            "expected CAA 0 or 128, issue or issuewild, and issuer domain or ;" => (
+                "CAA 請填 0 或 128、issue 或 issuewild，以及簽發者網域或分號",
+                "CAA 请填 0 或 128、issue 或 issuewild，以及签发者域名或分号",
+            ),
+            "duplicate or conflicting CAA issuer for the same tag" => (
+                "同標籤的 CAA 簽發者重複或與空值衝突",
+                "同标签的 CAA 签发者重复或与空值冲突",
+            ),
+            "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB or CAA data" => (
+                "請填寫名稱、TTL（0–86400 秒）與 A、AAAA、TXT、MX、SRV、HTTPS、SVCB 或 CAA 資料",
+                "请填写名称、TTL（0–86400 秒）与 A、AAAA、TXT、MX、SRV、HTTPS、SVCB 或 CAA 数据",
             ),
             "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 ." => (
                 "SRV 名稱須以 _服務._tcp 或 _服務._udp 開頭，資料為優先值、權重、連接埠及主機名，或 0 0 0 .",

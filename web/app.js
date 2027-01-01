@@ -2148,7 +2148,7 @@ function describeRoute(result) {
     refused:"REFUSED", nxdomain:"NXDOMAIN"};
   const reasons = {suppress_aaaa_domains:"命中 AAAA 停用清單", suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
-    hosts:"Hosts", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
+    hosts:"Hosts", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason || "情境資料缺漏或矛盾，無法判定。");
   const title = result.route === "group"
     ? (result.lookup?.group ? "group:" + result.lookup.group : t("無法判定上游路徑"))
@@ -2180,13 +2180,19 @@ function describeRoute(result) {
     const hasBinding = [64,65].includes(result.qtype) && rr?.count > 0;
     const targets = new Map([["owner","服務目標為自身，尚未測試連線。"],["target","服務目標為指定主機，尚未測試連線。"],
       ["mixed","服務目標含自身與指定主機，尚未測試連線。"]]);
-    if (hasBinding ? (!targets.has(rr.binding) || (rr.binding === "mixed" && rr.count < 2)) : rr?.binding !== undefined) {
+    const hasCaa = result.qtype === 257 && rr?.count > 0;
+    const caa = rr?.caa;
+    const invalidCaa = hasCaa ? !caa ||
+      ![caa.issue, caa.issuewild].every(n => Number.isInteger(n) && n >= 0) ||
+      caa.issue + caa.issuewild !== rr.count : caa !== undefined;
+    if (invalidCaa || (hasBinding ? (!targets.has(rr.binding) || (rr.binding === "mixed" && rr.count < 2)) : rr?.binding !== undefined)) {
       lines.push(t("情境資料缺漏或矛盾，無法判定。"));
     } else if (rr?.count === 0 && rr.ttl === null) lines.push(t("本地未設定此類型，回覆 NODATA"));
     else if (Number.isInteger(rr?.count) && rr.count >= 1 && rr.count <= 4 &&
              Number.isInteger(rr.ttl) && rr.ttl >= 0 && rr.ttl <= 86400) {
       lines.push(t("本地紀錄 {0} 筆，TTL {1} 秒",rr.count,rr.ttl));
       if (hasBinding) lines.push(t(targets.get(rr.binding)));
+      if (hasCaa) lines.push(t("CAA 標籤筆數為 issue {0}、issuewild {1}。不判定憑證能否簽發。",caa.issue,caa.issuewild));
       if (result.qtype === 33) {
         if (rr.srv === "targets") lines.push(t("已配置 SRV 目標，尚未測試連線。"));
         else if (rr.srv === "unavailable" && rr.count === 1) lines.push(t("SRV 明確標示服務不可用。"));
@@ -2413,6 +2419,7 @@ async function explain(active, batch = false) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
+          (r.caa_mismatch === true ? " · " + t("本地 CAA 集合不符或沒有本地 CAA 回答") : "") +
           (r.expected_binding && r.expected_binding !== r.binding ? " · " + t("服務目標預期 {0}，設定為 {1}",r.expected_binding,r.binding) : "") +
           (r.expected_srv && r.expected_srv !== r.srv ? " · " + t("SRV 預期 {0}，設定為 {1}",r.expected_srv,r.srv) : "") +
           (r.ptr_target_mismatch === true ? " · " + t("反查目標不符或沒有靜態反查") : "") +
@@ -2487,7 +2494,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", ptr_from_local_rr:"從本地 A／AAAA 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", ptr_from_local_rr:"從本地 A／AAAA 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   local_cache_entries:"本地快取筆數", remote_cache_entries:"境外快取筆數", gray_cache_entries:"灰名單快取筆數", fallback_cache_entries:"計時回退快取筆數",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",

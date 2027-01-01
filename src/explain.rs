@@ -2,7 +2,7 @@
 //! Neither the caller nor a MosDNS configuration can supply arbitrary actions.
 use crate::policy::{valid_name, Policy, RemotePath};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "route_checks.rs"]
 pub mod checks;
@@ -820,6 +820,16 @@ fn ordered_trace(p: &Plugins, name: &str, kind: u16, report: &mut Value) -> Opti
 // Follow dispatch in compiler order, including both passes through the filter.
 // An unknown condition or terminal action invalidates the prediction.
 fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
+    dispatch_collect(p, query, kind, &mut BTreeSet::new())
+}
+
+// Keep literal CAA rows out of JSON, including failed batch checks.
+fn dispatch_collect(
+    p: &Plugins,
+    query: &str,
+    kind: u16,
+    caa: &mut BTreeSet<String>,
+) -> Option<Value> {
     let mut name = query;
     let mut ptr = None;
     let expected_ptr = if kind == 12 {
@@ -949,6 +959,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                         "SRV" => 33,
                         "SVCB" => 64,
                         "HTTPS" => 65,
+                        "CAA" => 257,
                         _ => return None,
                     };
                     let value = fields.next()?;
@@ -962,6 +973,16 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                         }
                     }
                     if code == kind {
+                        if kind == 257 {
+                            let row = crate::records::caa_data(value, true)?;
+                            if row != value
+                                || name.contains('_')
+                                || !crate::records::caa_compatible(caa, &row)
+                                || !caa.insert(row)
+                            {
+                                return None;
+                            }
+                        }
                         if matches!(kind, 64 | 65) {
                             let mode = crate::records::binding_mode(name, value)?;
                             if !binding_values.insert(value) {
@@ -995,6 +1016,10 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                     return None;
                 }
                 report["local_rr"] = json!({"count":count,"ttl":ttl});
+                if !caa.is_empty() {
+                    let wild = caa.iter().filter(|row| row.contains(" issuewild ")).count();
+                    report["local_rr"]["caa"] = json!({"issue":count-wild,"issuewild":wild});
+                }
                 if let Some(mode) = binding {
                     report["local_rr"]["binding"] = json!(mode);
                 }
@@ -1686,6 +1711,26 @@ mod tests {
                 .compile()
                 .unwrap_err();
             assert!(err.contains("group cache_ttl_max requires"), "{err}");
+        }
+    }
+
+    #[test]
+    fn malformed_compiled_caa_cannot_pass_as_local_evidence() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["records"] = json!({"local_rr":["edge.test 1 CAA 0 issue ;"]});
+        let model: Policy = serde_json::from_value(p).unwrap();
+        let cfg = model.compile().unwrap();
+        let row = r#"edge.test. 1 IN CAA 0 issue ";""#;
+        for rules in [
+            json!(["edge.test. 1 IN CAA 0 issue ;"]),
+            json!(["edge.test. 1 IN CAA 1 issue \"ca.test\""]),
+            json!([row, row]),
+            json!([row, "edge.test. 1 IN CAA 0 issue \"ca.test\""]),
+        ] {
+            let args = json!({"rules":rules});
+            let mut plugins = Plugins::load(&cfg, &model).unwrap();
+            plugins.tags.insert("local_rr", &args);
+            assert!(dispatch(&plugins, "edge.test", 257).is_none());
         }
     }
 

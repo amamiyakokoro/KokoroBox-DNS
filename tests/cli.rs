@@ -421,6 +421,7 @@ fn localized_help_keeps_the_same_syntax() {
             "ptr_target=HOST",
             "ptr_source=manual|hosts|local_rr|none",
             "ptr_ttl=0s..86400s|none",
+            "caa=0:issue:ca.test,128:issuewild:;",
             "binding=owner|target|mixed|none",
             "srv=targets|unavailable|none",
             "A|AAAA|CNAME|PTR|MX|TXT|SRV|SVCB|HTTPS|CAA|NS|SOA",

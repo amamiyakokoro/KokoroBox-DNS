@@ -1,5 +1,5 @@
 //! Bounded, offline expectations for a single compiled policy.
-use super::{dispatch, parse_query, Plugins};
+use super::{dispatch_collect, parse_query, Plugins};
 use crate::policy::{group_name, Policy};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -294,6 +294,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut ptr_ttl = None;
         let mut ptr_target = None;
         let mut binding = None;
+        let mut caa = None;
         let mut srv = None;
         let mut nodata_retry = None;
         let mut standby = None;
@@ -314,6 +315,20 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if cache_rule.is_none() =>
                 {
                     cache_rule = Some(v)
+                }
+                Some(("caa", v)) if caa.is_none() && expected == "static" => {
+                    let mut rows = BTreeSet::new();
+                    for token in v.split(',') {
+                        let row = crate::records::caa_data(&token.replace(':', " "), false)
+                            .ok_or_else(invalid)?;
+                        if rows.len() >= 4
+                            || !crate::records::caa_compatible(&rows, &row)
+                            || !rows.insert(row)
+                        {
+                            return Err(invalid());
+                        }
+                    }
+                    caa = Some(rows);
                 }
                 Some(("binding", v @ ("owner" | "target" | "mixed" | "none")))
                     if binding.is_none() =>
@@ -428,7 +443,13 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         if ptr_target.is_some() && kind != 12 {
             return Err(invalid());
         }
-        let result = dispatch(&plugins, &name, kind).ok_or("unsupported compiled policy")?;
+        if caa.is_some() && kind != 257 {
+            return Err(invalid());
+        }
+        let mut actual_caa = BTreeSet::new();
+        let result = dispatch_collect(&plugins, &name, kind, &mut actual_caa)
+            .ok_or("unsupported compiled policy")?;
+        let wrong_caa = caa.is_some_and(|wanted| wanted != actual_caa);
         let actual = if result["route"] == "group" {
             format!(
                 "group:{}",
@@ -617,6 +638,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         };
         if actual != expected
             || wrong_target
+            || wrong_caa
             || binding.is_some_and(|v| v != binding_mode)
             || srv.is_some_and(|v| v != srv_mode)
             || local_rr.is_some_and(|v| v != local)
@@ -658,6 +680,9 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);
                 failure["expected_srv"] = json!(v);
+            }
+            if wrong_caa {
+                failure["caa_mismatch"] = json!(true);
             }
             if wrong_target {
                 failure["ptr_target_mismatch"] = json!(true);
@@ -750,6 +775,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::explain::dispatch;
 
     #[test]
     fn unknown_or_partial_forwarding_data_never_passes_as_direct_or_none() {

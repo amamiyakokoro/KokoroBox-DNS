@@ -735,6 +735,49 @@ def caa_checks(root, core, agh, openssl):
     print("PASS CAA: managed CLI, AGH UDP/TCP, A cache isolation, bypass counts, TTL, typed filter and DoT/proxied DoH split", flush=True)
 
 
+def local_caa_checks(root, core, agh, openssl):
+    """Compare the raw flags, tag and value through both local DNS layers."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    site = "office.home.arpa"
+    records = dict(hosts=[f"{site} 192.0.2.1 2001:db8::1"], wildcard_hosts=["*.lab.test 192.0.2.7"],
+                   redirects=["alias.home.arpa office.home.arpa"],
+                   local_rr=[f"{site} 0 CAA 0 issue CA.test", f"{site} 0 CAA 0 issue spare.test",
+                             f"{site} 0 CAA 128 issuewild ;", f"{site} 90 HTTPS 1 .",
+                             "node.lab.test 86400 CAA 0 issue ;", "hidden.test 90 CAA 0 issue ca.test"])
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  dict(cache_entries=128, response_ttl_max=2, cache_ttl_max=1), records=records,
+                  ordered=["remote qtype:CAA domain:lab.test"],
+                  filtering=dict(enabled=True, rules=["||hidden.test^$dnstype=CAA"])) as backend, \
+            frontend(root, agh, backend, cache=False) as front:
+        expected = [(257, 0, b"\x00\x05issueca.test"), (257, 0, b"\x00\x05issuespare.test"),
+                    (257, 0, b"\x80\x09issuewild;")]
+        session = root / "policy.web" / "session.json"
+        for tcp in (False, True):
+            for port in (backend, front):
+                assert answers(port, tcp, site, 1)[0][2] == ip_address("192.0.2.1").packed
+                got = sorted(answers(port, tcp, site, 257))
+                assert got == expected, got
+                assert answers(port, tcp, site, 28)[0][2] == ip_address("2001:db8::1").packed
+                assert answers(port, tcp, site, 65) == [(65, 90, b"\0\1\0")]
+                assert answers(port, tcp, "node.lab.test", 257) == [(257, 86400, b"\0\x05issue;")]
+                assert not answers(port, tcp, "node.lab.test", 1)
+            assert [r[0] for r in answers(backend, tcp, "alias.home.arpa", 257)] == [5, 257, 257, 257]
+            assert not answers(backend, tcp, "hidden.test", 257, 3)
+            assert not answers(backend, tcp, "unknown.home.arpa", 257, 5)
+            report = json.loads(subprocess.check_output(
+                [CLI, "query", session, site, "CAA", "tcp" if tcp else "udp"], timeout=10))
+            assert report["status"] == "NOERROR" and not report["truncated"]
+            assert sorted(r["value"] for r in report["answers"]) == [
+                '0 issue "ca.test"', '0 issue "spare.test"', '128 issuewild ";"'], report
+        assert not local.peers and not remote.peers and not relay.targets
+    print("PASS local CAA: AGH UDP/TCP, 0/86400, CLI, Hosts, HTTPS, filters, alias, no upstream", flush=True)
+
+
 def local_binding_checks(root, core, agh, openssl):
     """Exercise arbitrary service records without connecting to advertised services."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1344,6 +1387,8 @@ if __name__ == "__main__":
         zone_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         caa_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        local_caa_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         local_binding_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
