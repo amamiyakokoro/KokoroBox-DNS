@@ -818,6 +818,115 @@ fn local_rr_is_optional_typed_and_terminal() {
 }
 
 #[test]
+fn local_soa_is_exact_and_serial_zero_requires_evidence() {
+    let mut p = policy();
+    p["records"] = json!({"hosts":["zone.home.arpa 192.0.2.1"],
+        "local_rr":["Zone.home.arpa 0 SOA Primary.test Admin.Office.test 0 1 2 3 4294967295",
+            "zone.home.arpa 60 NS primary.test",
+            "max.test 86400 SOA primary.test admin.office.test 4294967295 0 0 0 0",
+            "empty.test 0 NS ns.test","filtered.test 1 SOA ns.test admin.zone.test 0 1 2 3 4"],
+        "redirects":["alias.home.arpa zone.home.arpa"]});
+    p["filter"] = json!({"enabled":true,"rules":["||filtered.test^$dnstype=SOA"]});
+    p["ordered_rules"] = json!(["remote qtype:SOA domain:max.test"]);
+    let config = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&config, "local_rr")["args"]["rules"][0],
+        "zone.home.arpa. 0 IN SOA primary.test. Admin.office.test. 0 1 2 3 4294967295"
+    );
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let info = crate::explain::predict(&model, "zone.home.arpa", "SOA").unwrap();
+    assert_eq!(
+        info["local_rr"],
+        json!({"count":1,"ttl":0,"soa":{"serial":0,"refresh":1,"retry":2,"expire":3,"minimum":4294967295u32}})
+    );
+    assert!(!info.to_string().contains("primary.test") && !info.to_string().contains("Admin"));
+    let r = check(
+        "zone.home.arpa SOA static soa_serial=0 local_count=1 local_rr=0s cache=none
+        alias.home.arpa 6 static soa=PRIMARY.test:Admin.office.test:0:1:2:3:4294967295
+        zone.home.arpa A static local_rr=none
+        zone.home.arpa NS static ns=primary.test
+        max.test SOA static soa_serial=4294967295 local_rr=86400s
+        child.max.test SOA remote
+        child.zone.home.arpa SOA refused
+        empty.test SOA static local_rr=nodata
+        filtered.test SOA blocked",
+    )
+    .unwrap();
+    assert_eq!(r["passed"], 9, "{r}");
+    for name in ["max.test", "empty.test", "child.max.test", "filtered.test"] {
+        let r = check(&format!("{name} SOA static soa_serial=0")).unwrap();
+        assert_eq!(r["failures"][0]["soa_serial_mismatch"], true, "{r}");
+    }
+    for wrong in [
+        "wrong.test:Admin.office.test:0:1:2:3:4294967295",
+        "primary.test:admin.office.test:0:1:2:3:4294967295",
+        "primary.test:Admin.office.test:0:1:2:3:1",
+    ] {
+        let r = check(&format!("zone.home.arpa SOA static soa={wrong}")).unwrap();
+        assert_eq!(r["failures"][0]["soa_mismatch"], true);
+        assert!(!["primary.test", "wrong.test", "office.test"]
+            .iter()
+            .any(|s| r.to_string().contains(s)));
+    }
+    for bad in [
+        "A static soa_serial=1",
+        "SOA local soa_serial=0",
+        "SOA static soa_serial=1 soa_serial=0",
+        "SOA static soa_serial=+0",
+        "SOA static soa_serial=",
+        "SOA static soa_serial=4294967296",
+        "SOA static soa=ns.test:admin.office.test:0:1:2:3",
+        "SOA static soa_serial=0 soa=ns.test:admin.office.test:0:1:2:3:4",
+        "SOA static soa=ns.test:admin.office.test:0:1:2:3:4 soa_serial=1",
+    ] {
+        assert!(check(&format!("max.test {bad}")).is_err(), "{bad}");
+    }
+    p["records"]["disable_hosts"] = json!(true);
+    let model = serde_json::from_value(p).unwrap();
+    assert_eq!(
+        crate::explain::checks::check(&model, "zone.home.arpa SOA static soa_serial=0").unwrap()
+            ["passed"],
+        1
+    );
+}
+
+#[test]
+fn local_soa_rejects_conflicts_and_nonliteral_data() {
+    let mut p = policy();
+    for data in [
+        "ns.test Admin.zone.test 0 1 2 3 4 extra",
+        "ns.test Admin.zone.test 0 +1 2 3 4",
+        "ns.test Admin.zone.test 0 1 2 3 -1",
+        "ns.test Admin.zone.test 0 1  3 4",
+        "ns.test Admin.zone.test 0 1 2 3 4294967296",
+        "ns.test Admin.zone.test 4294967296 1 2 3 4",
+        "ns.test Admin.zone.test 0 1h 2 3 4",
+        "ns.test Admin@zone.test 0 1 2 3 4",
+        "ns.test Admin.zone.test. 0 1 2 3 4",
+        "ns.test Admin.test 0 1 2 3 4",
+        "192.0.2.2 Admin.zone.test 0 1 2 3 4",
+        "ns.test. Admin.zone.test 0 1 2 3 4",
+        "ns.test Admin.zone.test 0 1 2 3 4;comment",
+        r"ns.test Admin\.X.zone.test 0 1 2 3 4",
+    ] {
+        p["records"] = json!({"local_rr":[format!("zone.test 0 SOA {data}")]});
+        let err = compile(p.clone()).unwrap_err();
+        assert!(
+            err.contains("records.local_rr[0]") && !err.contains("Admin"),
+            "{err}"
+        );
+    }
+    let good = "zone.test 0 SOA ns.test admin.zone.test 0 1 2 3 4";
+    for duplicate in [good, "ZONE.test 0 SOA other.test admin.zone.test 1 2 3 4 5"] {
+        p["records"] = json!({"local_rr":[good,duplicate]});
+        assert!(compile(p.clone()).unwrap_err().contains("one SOA"));
+    }
+    p["records"] = json!({"local_rr":[good],"redirects":["NS.test elsewhere.test"]});
+    assert!(compile(p).unwrap_err().contains("SOA primary cannot"));
+}
+
+#[test]
 fn local_ns_is_exact_and_checks_the_entire_target_set_privately() {
     let mut p = policy();
     p["records"] = json!({

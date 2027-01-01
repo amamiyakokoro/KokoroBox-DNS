@@ -427,6 +427,8 @@ fn localized_help_keeps_the_same_syntax() {
             "ptr_target=HOST",
             "ptr_source=manual|hosts|local_rr|none",
             "ptr_ttl=0s..86400s|none",
+            "soa_serial=42",
+            "soa=ns.test:admin.site.test:42:3600:600:86400:0",
             "ns=ns1.test,ns2.test",
             "mx=null",
             "mx=10:mail.test,20:backup.test",

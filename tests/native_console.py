@@ -1555,6 +1555,8 @@ class Native(unittest.TestCase):
                         ["home.test 0 TXT yes","home.test 10 TXT no"],
                         ["home.test 60 MX 5 ."],
                         ["home.test 60 MX 0 .","home.test 60 MX 5 private-target.test"],
+                        ["home.test 0 SOA ns.test admin.zone.test 0 1 2 3"],
+                        ["home.test 60 SOA ns.test admin.zone.test 0 1 2 3 4"] * 2,
                         ["home.test 60 NS 192.0.2.2"],
                         ["home.test 0 NS ns.test","HOME.test 0 NS NS.test"],
                         ["home.test 60 CAA 1 issue ca.test"],
@@ -1569,6 +1571,7 @@ class Native(unittest.TestCase):
                         reference.request(action,invalid)
             rows=["check.home.arpa 0 TXT hidden-data","check.home.arpa 300 MX 5 mail.home.arpa",
                   "check.home.arpa 300 MX 5 private-target.test","no-mail.home.arpa 0 MX 0 .",
+                  "check.home.arpa 86400 SOA secret.test mailbox.zone.test 0 1 2 3 4294967295",
                   "check.home.arpa 0 NS private-ns.test","check.home.arpa 0 NS other.test",
                   "check.home.arpa 86400 CAA 0 issue private-issuer.test",
                   "check.home.arpa 86400 CAA 128 issuewild ;",
@@ -1617,6 +1620,22 @@ class Native(unittest.TestCase):
                     self.assertIs(batch["failures"][0]["mx_mismatch"],True)
                     self.assertNotIn("private-target",str(batch))
                     self.assertNotIn("wrong.test",str(batch))
+                    soa = dict(body, name="check.home.arpa", qtype="SOA")
+                    report = f.api("explain",soa)
+                    self.assertEqual(report,reference.request("/api/explain",soa))
+                    self.assertEqual(report["local_rr"],dict(count=1,ttl=86400,
+                        soa=dict(serial=0,refresh=1,retry=2,expire=3,minimum=4294967295)))
+                    req = dict(body,cases="check.home.arpa SOA static soa_serial=0 local_rr=86400s\n"
+                               "check.home.arpa SOA static soa=secret.test:mailbox.zone.test:0:1:2:3:4294967295\n"
+                               "check.home.arpa SOA static soa=wrong.test:mailbox.zone.test:0:1:2:3:4294967295\n"
+                               "check.home.arpa SOA static soa_serial=1")
+                    batch = f.api("route-check",req)
+                    self.assertEqual(batch,reference.request("/api/route-check",req))
+                    self.assertEqual(batch["passed"],2)
+                    self.assertIs(batch["failures"][0]["soa_mismatch"],True)
+                    self.assertIs(batch["failures"][1]["soa_serial_mismatch"],True)
+                    for token in ("secret.test","wrong.test","mailbox.zone.test"):
+                        self.assertNotIn(token,str([report,batch]))
                     ns = dict(body, name="check.home.arpa", qtype="NS")
                     report = f.api("explain",ns)
                     self.assertEqual(report,reference.request("/api/explain",ns))
@@ -1648,6 +1667,7 @@ class Native(unittest.TestCase):
                 self.assertIn(dict(field="records.local_rr",added=len(items),removed=len(rows)-len(items)),preview["diff"]["changes"])
                 self.assertNotIn("hidden-data",json.dumps([plan,preview["diff"]]))
                 self.assertNotIn("private-issuer",json.dumps(preview["diff"]))
+                self.assertNotIn("mailbox.zone.test",json.dumps(preview["diff"]))
                 self.assertNotIn("private-ns",json.dumps(preview["diff"]))
                 a,b = f.api("save",body),reference.request("/api/save",body)
                 left = f.workspace/a["folder"]

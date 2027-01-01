@@ -634,6 +634,58 @@ def route_cache_checks(root, core, agh, openssl):
     print("PASS route cache: local, remote, gray, fallback, DDNS, TTL, counts and independent AGH hits",flush=True)
 
 
+def local_soa_checks(root, core, agh, openssl):
+    """An explicit SOA answer does not add negative authority or route children."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    site = "office.home.arpa"
+    numbers = (4294967295,3600,600,86400,0)
+    records = dict(hosts=[f"{site} 192.0.2.9"],redirects=[f"alias.home.arpa {site}"],
+                   local_rr=[f"{site} 0 SOA NS.test Admin.zone.example 4294967295 3600 600 86400 0",
+                             f"{site} 25 NS ns.test",
+                             "zone.test 86400 SOA ns.test admin.zone.example 0 0 0 0 4294967295",
+                             "hidden.test 30 SOA ns.test admin.zone.example 1 2 3 4 5"])
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  dict(cache_entries=512,response_ttl_max=7),records=records,
+                  ordered=["remote qtype:SOA domain:zone.test","remote domain:home.arpa"],
+                  filtering=dict(enabled=True,rules=["||hidden.test^$dnstype=SOA"])) as backend, \
+            frontend(root, agh, backend, cache=False) as front:
+        session = root / "policy.web" / "session.json"
+        for tcp in (False,True):
+            for owner, ttl, mailbox, fields in [(site,0,"Admin",numbers),
+                        ("zone.test",86400,"admin",(0,0,0,0,4294967295))]:
+                for port in (backend,front):
+                    row, = answers(port,tcp,owner,6)
+                    assert row[:2] == (6,ttl) and row[2][-20:] == struct.pack("!5I",*fields), row
+                result = json.loads(subprocess.check_output([CLI,"query",session,owner,"SOA",
+                                    "tcp" if tcp else "udp"],timeout=10))
+                assert result["status"] == "NOERROR" and not result["truncated"],result
+                assert result["soa_ttl"] is None and "negative_soa" not in result
+                row, = result["answers"]
+                assert row["value"] == f"ns.test. {mailbox}.zone.example. " + " ".join(map(str,fields)),row
+                assert row["ttl"] == ttl
+            for port in (backend,front):
+                assert answers(port,tcp,site,1)[0][2] == ip_address("192.0.2.9").packed
+                assert answers(port,tcp,site,2)[0][:2] == (2,25)
+            assert [r[0] for r in answers(backend,tcp,"alias.home.arpa",6)] == [5,6]
+            assert not answers(backend,tcp,"hidden.test",6,3)
+            assert not answers(backend,tcp,"child.office.home.arpa",6,5)
+            empty = json.loads(subprocess.check_output([CLI,"query",session,"zone.test","A",
+                                    "tcp" if tcp else "udp"],timeout=10))
+            assert empty["status"] == "NOERROR" and not empty["answers"] and empty["soa_ttl"] is None
+        assert not local.questions and not remote.questions and not relay.targets
+        key = "child.zone.test",6
+        remote.records[key] = (0,47,[])
+        negative = json.loads(subprocess.check_output([CLI,"query",session,key[0],"SOA","tcp"],timeout=10))
+        assert negative["status"] == "NODATA" and negative["negative_soa"]["minimum"] == 47,negative
+        assert not local.questions and remote.questions == [key] and relay.targets
+    print("PASS local SOA: UDP/TCP + AGH, u32 limits, Hosts/NS, aliases, typed filter, separate child negative SOA",flush=True)
+
+
 def local_ns_checks(root, core, agh, openssl):
     """Exact NS answers must not delegate children or follow the targets."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1558,6 +1610,8 @@ if __name__ == "__main__":
         typed_retry_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         route_cache_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        local_soa_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         local_ns_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

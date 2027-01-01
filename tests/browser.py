@@ -1109,9 +1109,9 @@ def check_local_rr(tab,lang):
         const box = el('local_rr');
         box.focus();
         return document.activeElement===box && box.labels.length===1 &&
-            box.getAttribute('aria-describedby')==='local_rr_hint address_rr_hint srv_hint binding_hint caa_hint mx_hint ns_hint';
+            box.getAttribute('aria-describedby')==='local_rr_hint address_rr_hint srv_hint binding_hint caa_hint mx_hint ns_hint soa_hint';
     })()""")
-    label = {"en":"Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB / CAA / NS","zh-Hans":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS","zh-Hant":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS"}[lang]
+    label = {"en":"Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB / CAA / NS / SOA","zh-Hans":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS／SOA","zh-Hant":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS／SOA"}[lang]
     assert all(k in tab.text("address_rr_hint") for k in ("IPv4","IPv6","PTR"))
     assert "local_count=2" in tab.text("route_rr_options")
     assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_rr_options')")
@@ -1137,6 +1137,13 @@ def check_local_rr(tab,lang):
     tab.wait("!el('workspace').inert")
     assert "_tcp" in tab.text("notice") and "private.test" not in tab.text("notice"), tab.text("notice")
     assert "86400" in tab.text("local_rr_hint") and "local_rr=60s" in tab.text("route_rr_options")
+    assert "60 SOA ns.test" in tab.text("soa_hint")
+    assert "soa_serial=42" in tab.text("route_soa_options")
+    tab.fill("local_rr","zone.home.arpa 0 SOA ns.test hidden.site.test 4294967296 0 1 2 3")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    error=tab.text("notice")
+    assert "records.local_rr[0]" in error and "hidden.site.test" not in error and "4294967295" in error,error
     assert "60 NS ns1.home.arpa" in tab.text("ns_hint")
     assert "ns=ns1.test,ns2.test" in tab.text("route_ns_options")
     assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_ns_options')")
@@ -1156,6 +1163,7 @@ def check_local_rr(tab,lang):
     assert "records.local_rr[0]" in tab.text("notice") and "private.test" not in tab.text("notice")
     tab.fill("local_rr","mail.home.arpa 0 TXT hidden-text\nmail.home.arpa 20 MX 10 mail.test\n"
              "mail.home.arpa 20 MX 10 private.test\nmail.home.arpa 20 MX 100 backup.test\n"
+             "zone.home.arpa 60 SOA ns.test hidden.site.test 0 1 2 3 4294967295\n"
              "zone.home.arpa 0 NS private.test\nzone.home.arpa 0 NS second.test\n"
              "no-mail.home.arpa 0 MX 0 .\n"
              "edge.home.arpa 0 A 192.0.2.33\nedge.home.arpa 0 A 192.0.2.34\n"
@@ -1256,6 +1264,30 @@ def check_local_rr(tab,lang):
     assert "1 / 2" in result and ".test" not in result,result
     assert {"en":"NS set differs","zh-Hant":"NS 集合不符","zh-Hans":"NS 集合不符"}[lang] in result,result
     print("PASS local NS: exact answer, complete target check and redacted mismatch",lang,flush=True)
+    tab.fill("test_qtype","SOA")
+    tab.click("#explain")
+    tab.wait("!el('workspace').inert")
+    result=tab.text("test_result")
+    assert "TTL 60 " in result and "MINIMUM 4294967295 " in result and ".test" not in result,result
+    assert {"en":"serial 0","zh-Hant":"序號 0","zh-Hans":"序号 0"}[lang] in result,result
+    assert tab.js("""(() => {
+        const soa={serial:0,refresh:0,retry:0,expire:0,minimum:0};
+        return [undefined, null, {}, {...soa,serial:'0'}, {...soa,retry:-1},
+          {...soa,minimum:4294967296},{...soa,refresh:1.5}].every(value =>
+            describeRoute({route:'static',reason:'local_rr',qtype:6,local_rr:{count:1,ttl:0,soa:value}})
+            .includes(t('情境資料缺漏或矛盾，無法判定。')));
+    })()""")
+    tab.fill("route_cases","zone.home.arpa SOA static soa_serial=0\n"
+             "zone.home.arpa SOA static soa=ns.test:hidden.site.test:0:1:2:3:4294967295\n"
+             "zone.home.arpa SOA static soa_serial=1\n"
+             "zone.home.arpa SOA static soa=wrong.test:hidden.site.test:0:1:2:3:4294967295")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    result=tab.text("batch_result")
+    assert "2 / 4" in result and ".test" not in result,result
+    assert all(token in result for token in {"en":["serial differs","data differs"],
+               "zh-Hant":["序號不符","資料不符"],"zh-Hans":["序号不符","数据不符"]}[lang]),result
+    print("PASS local SOA: numeric limits, redacted mismatch, malformed evidence",lang,flush=True)
     tab.fill("test_qtype","SRV")
     for proto,phrase in [("tcp", {"en":"untested","zh-Hant":"尚未測試連線","zh-Hans":"尚未测试连接"}),
                          ("udp", {"en":"unavailable","zh-Hant":"明確標示服務不可用","zh-Hans":"明确标明服务不可用"})]:
@@ -1558,7 +1590,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_group_type route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options route_ns_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_group_type route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options route_ns_options route_soa_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")

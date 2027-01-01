@@ -820,7 +820,7 @@ kokorobox-dns query "$session" split.test SOA tcp
 - 例如 `ns.split.test. hostmaster.split.test. 2026010101 3600 600 86400 0` 的序號是 2026010101。MINIMUM 為 0 不代表 SOA 記錄本身的 TTL 為 0。查到序號無法證明所有伺服器已同步。
 - 完整的空答案若為 NODATA 或 NXDOMAIN 且 Authority 有一筆 IN SOA，會加上 `negative_soa`，只列 `ttl` 與 `minimum`。既有 `soa_ttl` 是兩者較小值。缺少 SOA 時不補 0，重複或格式錯誤會拒絕解析。截斷時請自行改用 TCP。Authority 裡的 SOA 不算 SOA 查詢的正面答案。
 - 可把這兩個數值用於[負回覆的 SOA 驗收](#負回覆的-soa-驗收)，請遵守樣本的數值範圍。查詢輸出與比對樣本格式不同。觀測值無法推算 MosDNS 或 AGH 實際快取多久。
-- 查詢只送往受管回環入口。工具不追查父區委派、不連向回覆中列出的主機，也不讀取整個區域。沒有查到 Answer 不代表沒有委派。可另行編輯[本地 NS 記錄](#本地-ns-記錄)。未提供權威區域託管、本地 SOA 編輯或 DNSSEC 驗證。
+- 查詢只送往受管回環入口。工具不追查父區委派、不連向回覆中列出的主機，也不讀取整個區域。沒有查到 Answer 不代表沒有委派。可另行編輯[本地 NS](#本地-ns-記錄) 和 [SOA 記錄](#本地-soa-記錄)。未提供權威區域託管或 DNSSEC 驗證。
 
 **按類型分流與略過快取**　將以下範例合併至 `examples/policy.json` 的副本。NS 沿用本地上游並可快取，SOA 走境外且每次略過後端快取。前置 AGH 仍可獨立快取。若想在多批群組補查缺少的類型，可另設 `"retry_nodata_types": ["NS", "SOA"]`。這可能增加查詢或改變過濾結果。
 
@@ -1056,10 +1056,11 @@ CASES
 - 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
 - `ptr_source=manual|hosts|local_rr|none` 核對靜態反查來源。`ptr_ttl=0s..86400s|none` 核對 PTR 自身的 TTL，須帶秒數單位。`none` 表示未走靜態反查。`static_ptr` 可加 `ptr_target=nas.home.arpa` 核對目標。參閱[手動 PTR 與位址反查](#手動-ptr-與位址反查)。
+- `soa_serial=42` 或 `soa=ns.test:admin.site.test:42:3600:600:86400:0` 核對[本地 SOA](#本地-soa-記錄) 的序號或完整資料，只用於預期為 `SOA static` 的案例。
 - `ns=ns1.test,ns2.test` 核對[本地 NS 記錄](#本地-ns-記錄)的完整目標集合，只用於預期為 `NS static` 的案例。
 - `mx=null` 核對唯一的 Null MX。一般郵件主機用 `mx=10:mail.test,20:backup.test` 核對完整集合，限預期為 `MX static` 的案例。參閱 [Null MX 與郵件主機優先值](#null-mx-與郵件主機優先值)。
 - `local_count=` 核對 `records.local_rr` 中所查類型的配置筆數。1–4 表示有紀錄，0 表示名稱已匹配但該類型沒有紀錄，`none` 表示未使用這條路徑（含 Hosts）。不計轉址的 CNAME，不核對位址內容。
-- `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)、[HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄)、[CAA](#本地-caa-記錄) 或 [NS](#本地-ns-記錄) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
+- `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)、[HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄)、[CAA](#本地-caa-記錄)、[NS](#本地-ns-記錄) 或 [SOA](#本地-soa-記錄) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
 - `group_cname=` 核對[群組 CNAME 拒絕清單](#按群組拒絕-cname-目標)。啟用填 `deny`，群組未啟用填 `off`，未選用群組填 `none`。不核對清單內容或全域過濾。
 - `group_ips=` 核對[群組回覆 IP 清單](#按群組拒絕回覆-ip)的啟用狀態。只啟用允許或拒絕清單分別填 `allow` 或 `deny`，同時啟用填 `both`，選中群組但兩者都停用填 `off`，未選用群組填 `none`。不包含全域拒絕清單，也不核對網段內容。
@@ -1369,7 +1370,7 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 | `records` 欄位 | 語法與處理 |
 |---|---|
 | `hosts` | `nas.home.arpa 192.0.2.5 2001:db8::5`。精確匹配，僅接受一筆主機名配一個或多個位址。未設定的記錄類型回空答案，不轉發。 |
-| `local_rr` | 開發版支援[自訂 TTL 的 A／AAAA](#本地位址與-ttl)、[TXT 及 MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)、[HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄)、[CAA](#本地-caa-記錄)、[NS](#本地-ns-記錄)。TXT、MX、HTTPS、SVCB、CAA 及 NS 可與同名的精確 Hosts 並存。 |
+| `local_rr` | 開發版支援[自訂 TTL 的 A／AAAA](#本地位址與-ttl)、[TXT 及 MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)、[HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄)、[CAA](#本地-caa-記錄)、[NS](#本地-ns-記錄)、[SOA](#本地-soa-記錄)。TXT、MX、HTTPS、SVCB、CAA、NS 及 SOA 可與同名的精確 Hosts 並存。 |
 | `wildcard_hosts` | `*.lab.home.arpa 192.0.2.7 2001:db8::7`。僅限最左側一個完整標籤，固定後綴至少兩段，不能重複，最多 256 筆。 |
 | `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 預設 60 秒。開發版可在行尾加 `ttl=300`。找不到本地記錄時預設回 REFUSED。 |
 | `ptr_nxdomain` | 開發版選填反向區後綴陣列，例如 `["127.in-addr.arpa","ip6.arpa"]`。靜態 PTR 優先，命中此區的其餘 PTR 回 NXDOMAIN。未命中仍拒絕，不向上游轉發。 |
@@ -1463,6 +1464,46 @@ v4.home.arpa AAAA static local_rr=nodata local_count=0
 
 [核心測試](../tests/trusted.py) 以 UDP 和 TCP 查詢多筆位址、別名、PTR 與缺少類型，並檢查合成上游沒有收到本地查詢。[雙核心測試](../tests/agh.py) 在前端快取關閉時核對 0 和 86400 秒的回覆及 AGH 過濾與重寫優先序。這些測試無法保證其他前端或用戶端的快取期限。
 
+#### 本地 SOA 記錄
+
+**0.4.0 之後的開發版**。若內網工具會向解析器查詢某個名稱的 SOA，可設定固定回答，並在更換策略前核對序號。Web「本地紀錄 → 固定解析」可逐行編輯 `local_rr`。儲存只會建立草稿。以下範例可合併到 `examples/policy.json` 的副本做離線試算。
+
+```json
+{
+  "records": {
+    "hosts": ["office.home.arpa 192.0.2.10", "ns1.home.arpa 192.0.2.11"],
+    "local_rr": [
+      "office.home.arpa 60 NS ns1.home.arpa",
+      "office.home.arpa 60 SOA ns1.home.arpa admin.office.home.arpa 42 3600 600 86400 0"
+    ]
+  }
+}
+```
+
+每個名稱只接受一筆 SOA，欄位用單一空格分隔。
+
+| 欄位 | 範例與限制 |
+|---|---|
+| 名稱、TTL、類型 | `office.home.arpa 60 SOA`。精確名稱，TTL 可為 0–86400 秒。 |
+| 主伺服器 MNAME | `ns1.home.arpa`。至少兩段的 ASCII 主機名，省略尾點，不接受 IP 或策略中的轉址來源。 |
+| 信箱 RNAME | `admin.office.home.arpa` 代表信箱 `admin@office.home.arpa`。首段保留大小寫，後接至少兩段的網域，省略尾點。只接受簡單主機名格式，不接受 @ 或跳脫字元。 |
+| SERIAL | `42`。由操作者指定，不自動遞增。 |
+| REFRESH、RETRY、EXPIRE、MINIMUM | `3600 600 86400 0`，單位為秒。這四項及序號都須是 0–4294967295 的十進位整數。零值有效。 |
+
+Web 批次試算與 CLI `route-check` 可用以下五行核對。每行可選 `soa_serial=` 比對序號，或用 `soa=` 依上表順序比對七個資料欄位，另以 `local_rr=` 核對記錄 TTL。缺少本地 SOA 時，預期序號為零也會失敗。單筆試算只列筆數、TTL、序號與計時值。批次差異以 `soa_serial_mismatch` 或 `soa_mismatch` 標示，均不回顯主伺服器與信箱。
+
+```text
+office.home.arpa SOA static soa_serial=42 local_rr=60s local_count=1 cache=none
+office.home.arpa SOA static soa=ns1.home.arpa:admin.office.home.arpa:42:3600:600:86400:0
+office.home.arpa NS static ns=ns1.home.arpa
+office.home.arpa A static local_rr=none
+child.office.home.arpa SOA refused
+```
+
+**影響範圍**　精確名稱未配置的類型在本地回空答案，請另外保留所需的 A／AAAA 或 Hosts。子網域沿用原有分流與私有區規則。這筆 SOA 僅用於 Answer，不會自動加入負面回覆的 Authority。MINIMUM 不會設定 MosDNS 或 AGH 的快取時間。沒有區域傳送、同步、授權委派或自動刷新。
+
+試算不會送出查詢。「運行狀態 → 實際查詢」會顯示完整的 SOA，包括信箱，請勿放入機密。[雙核心測試](../tests/agh.py) 在 AGH 關閉快取的隔離環境核對 UDP／TCP、TTL 和欄位邊界，並區分本地空答案與[上游的負面 SOA](#查詢-ns-與-soa-記錄)。若 UDP 回覆被截斷，請以 TCP 重查。
+
 #### 本地 NS 記錄
 
 **0.4.0 之後的開發版**。如果內網工具查詢 `office.home.arpa` 的 NS，可讓 MosDNS 直接回覆指定的名稱伺服器。在 Web「本地紀錄 → 固定解析」把以下 `local_rr` 的內容逐行填入本地記錄欄位，兩筆主機位址則填入固定解析。儲存只建立草稿。若要從 CLI 離線試算，可將下列欄位合併到 `examples/policy.json` 的副本。
@@ -1482,7 +1523,7 @@ v4.home.arpa AAAA static local_rr=nodata local_count=0
 
 - 每行填查詢名稱、TTL 秒數、`NS` 和一個目標，欄位以單一空格分開。兩個名稱都使用至少兩段的 ASCII 主機名，不加尾點。目標不可填 IP、萬用字元或策略中已知的轉址來源。每個名稱最多四筆 NS，大小寫不同視為同一目標，不可重複，TTL 必須相同且為 0–86400 的整數。
 - 過濾仍可先攔截。精確 Hosts 可與 NS 並存，停用 Hosts 不會停用 NS。**只填 NS 會使同名未列出的類型在本地回空答案**。要保留同名位址，請一併配置 A／AAAA 或精確 Hosts。
-- 這只提供精確名稱的 Answer。子網域仍依既有私有區、過濾和分流規則處理，不會改向上述主機查詢。目標位址需另外配置或解析。沒有自動補入的 glue 記錄、權威委派、SOA 產生或區域傳送，也不探測目標服務。
+- 這只提供精確名稱的 Answer。子網域仍依既有私有區、過濾和分流規則處理，不會改向上述主機查詢。目標位址需另外配置或解析。沒有自動補入的 glue 記錄、權威委派、SOA 自動產生或區域傳送，也不探測目標服務。
 
 在 Web 批次試算或 CLI `route-check` 核對下列案例。目標順序不限，缺少、多出或替換任一目標都會失敗。單筆試算顯示筆數和 TTL，批次不符時回報 `ns_mismatch`，兩者均不列出目標。試算不會送出 DNS 查詢。
 

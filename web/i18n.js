@@ -2,6 +2,11 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["同名限一筆，例如 office.home.arpa 60 SOA ns.test admin.site.test 42 3600 600 86400 0。主伺服器和信箱用 DNS 名稱，省略尾點。依序填序號、更新、重試、到期和 MINIMUM，後四項單位為秒。",["One SOA per name, e.g. office.home.arpa 60 SOA ns.test admin.site.test 42 3600 600 86400 0 (primary and mailbox in DNS form without trailing dots, serial, then refresh, retry, expire and MINIMUM in seconds).","同名限一条，例如 office.home.arpa 60 SOA ns.test admin.site.test 42 3600 600 86400 0。主服务器和邮箱用 DNS 名称，省略尾点。依次填序号、刷新、重试、过期和 MINIMUM，后四项单位为秒。"]],
+  ["用 soa_serial=42 核對序號，或用 soa=ns.test:admin.site.test:42:3600:600:86400:0 比對本地 SOA 全部資料。TTL 另用 local_rr=60s。",["Use soa_serial=42 for the serial or soa=ns.test:admin.site.test:42:3600:600:86400:0 for all local SOA data. Check TTL separately with local_rr=60s.","用 soa_serial=42 核对序号，或用 soa=ns.test:admin.site.test:42:3600:600:86400:0 比较本地 SOA 全部数据。TTL 另用 local_rr=60s。"]],
+  ["SOA 序號 {0} · 更新 {1} 秒 · 重試 {2} 秒 · 到期 {3} 秒 · MINIMUM {4} 秒。只回覆此名稱，不設定負面快取時間。",["SOA serial {0} · refresh {1} s · retry {2} s · expire {3} s · MINIMUM {4} s. Exact answer only. Negative caching is unaffected.","SOA 序号 {0} · 刷新 {1} 秒 · 重试 {2} 秒 · 过期 {3} 秒 · MINIMUM {4} 秒。只响应此名称，不设置负缓存时间。"]],
+  ["本地 SOA 資料不符或缺少回答",["Local SOA data differs or the answer is missing","本地 SOA 数据不符或缺少响应"]],
+  ["本地 SOA 序號不符或缺少回答",["Local SOA serial differs or the answer is missing","本地 SOA 序号不符或缺少响应"]],
   ["例如 office.home.arpa 60 NS ns1.home.arpa。請填完整主機名，省略尾點。同名最多四筆，TTL 須相同。只回覆精確名稱的 NS，不委派子網域，也不測試名稱伺服器。",["Enter a full hostname without a trailing dot, e.g. office.home.arpa 60 NS ns1.home.arpa (up to four records per name with the same TTL). Only the exact name is answered. No delegation or connectivity test.","例如 office.home.arpa 60 NS ns1.home.arpa。请填完整主机名，省略尾点。同名最多四条，TTL 须相同。只响应精确名称的 NS，不委派子域名，也不测试名称服务器。"]],
   ["只回覆精確名稱的 NS，不委派子網域，也不測試名稱伺服器。",["Exact NS answer only. No delegation or connectivity test.","只响应精确名称的 NS，不委派子域名，也不测试名称服务器。"]],
   ["用 ns=ns1.test,ns2.test 核對完整本地 NS 集合。順序不限，試算不列出目標。",["Use ns=ns1.test,ns2.test to check the full local NS set in any order. Reports omit target names.","用 ns=ns1.test,ns2.test 核对完整本地 NS 集合。顺序不限，试算不列出目标。"]],
@@ -636,7 +641,7 @@ const messages = new Map([
   ["保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。", ["Keep the entries and suspend derived PTR records. Public names may reach upstreams. Private redirects require active static hosts.","保留 Hosts 内容，暂停由它生成的 PTR。非私有名称可能发送至上游，私有重定向仍需启用固定解析。"]],
   ["固定解析 · Hosts", ["Static hosts","固定解析 · Hosts"]],
   ["每行填寫完整主機名，再以空格分隔一個或多個 IP。", ["Enter one hostname per line followed by space-separated IPs.","每行填写完整主机名，再以空格分隔一个或多个 IP。"]],
-  ["本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS",["Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB / CAA / NS","本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS"]],
+  ["本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS／SOA",["Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB / CAA / NS / SOA","本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS／SOA"]],
   ["位址每行填名稱、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同類型最多四筆，TTL 須一致。不可與精確 Hosts 同名。可在「反向解析」開啟自動 PTR。",["For each address, enter the name, TTL and A with IPv4 or AAAA with IPv6. Use up to four records with one TTL per name and type. Avoid exact Hosts names. You can enable automatic PTR records under Reverse records.","地址每行填名称、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同类型最多四条，TTL 须一致。不可与精确 Hosts 同名。可在“反向解析”开启自动 PTR。"]],
   ["每行填名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和郵件主機。精確名稱未設定的類型回空答案。停用 Hosts 後這些紀錄仍有效。",["Enter a name, TTL (0–86400 seconds) and TXT with text or MX with preference and a mail host per line. Missing types return empty answers. These records remain active when Hosts is off.","每行填名称、TTL（0–86400 秒）、TXT 和文本，或 MX、优先级和邮件主机。精确名称未设置的类型返回空响应。停用 Hosts 后这些记录仍有效。"]],
   ["SRV 格式為 _服務._tcp.網域 或 _服務._udp.網域、TTL、SRV、優先值、權重、連接埠（1–65535）和主機名。用 0 0 0 . 明確標示服務不可用。",["For SRV, enter _service._tcp.domain or _service._udp.domain, TTL, SRV, priority, weight, port (1–65535) and hostname. Use 0 0 0 . to mark the service unavailable.","SRV 格式为 _服务._tcp.域名 或 _服务._udp.域名、TTL、SRV、优先级、权重、端口（1–65535）和主机名。用 0 0 0 . 明确标记服务不可用。"]],

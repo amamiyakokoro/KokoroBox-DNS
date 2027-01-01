@@ -235,14 +235,20 @@ impl Language {
                 "同標籤的 CAA 簽發者重複或與空值衝突",
                 "同标签的 CAA 签发者重复或与空值冲突",
             ),
-            "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB, CAA or NS data" => (
-                "請填寫名稱、TTL（0–86400 秒）與 A、AAAA、TXT、MX、SRV、HTTPS、SVCB、CAA 或 NS 資料",
-                "请填写名称、TTL（0–86400 秒）与 A、AAAA、TXT、MX、SRV、HTTPS、SVCB、CAA 或 NS 数据",
+            "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB, CAA, NS or SOA data" => (
+                "請填寫名稱、TTL（0–86400 秒）與 A、AAAA、TXT、MX、SRV、HTTPS、SVCB、CAA、NS 或 SOA 資料",
+                "请填写名称、TTL（0–86400 秒）与 A、AAAA、TXT、MX、SRV、HTTPS、SVCB、CAA、NS 或 SOA 数据",
             ),
             "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 ." => (
                 "SRV 名稱須以 _服務._tcp 或 _服務._udp 開頭，資料為優先值、權重、連接埠及主機名，或 0 0 0 .",
                 "SRV 名称须以 _服务._tcp 或 _服务._udp 开头，数据为优先级、权重、端口及主机名，或 0 0 0 .",
             ),
+            "expected SOA primary, mailbox name and five decimal integers in 0..4294967295" => (
+                "SOA 須填主伺服器、DNS 格式信箱及五個 0–4294967295 的十進位整數",
+                "SOA 须填主服务器、DNS 格式邮箱及五个 0–4294967295 的十进制整数",
+            ),
+            "expected one SOA per name" => ("同名只能有一筆 SOA","同名只能有一条 SOA"),
+            "SOA primary cannot be a redirect source" => ("SOA 主伺服器不可為轉址來源","SOA 主服务器不可为重定向来源"),
             "expected NS target hostname without a trailing dot" => (
                 "NS 目標須為不含尾點的完整主機名",
                 "NS 目标须为不含尾点的完整主机名",

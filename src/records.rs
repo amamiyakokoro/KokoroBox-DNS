@@ -128,7 +128,8 @@ pub(crate) fn service_owner(name: &str) -> bool {
         && valid_rr_owner(name)
 }
 
-const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB, CAA or NS data";
+const INVALID_RR: &str =
+    "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB, CAA, NS or SOA data";
 const INVALID_SRV: &str =
     "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 .";
 pub(crate) const UNAVAILABLE: &str = "0 0 0 .";
@@ -237,8 +238,57 @@ pub(crate) fn ns_data(value: &str) -> Option<String> {
     Some(format!("{}.", hostname(value).ok()?))
 }
 
+const INVALID_SOA: &str =
+    "expected SOA primary, mailbox name and five decimal integers in 0..4294967295";
+
+pub(crate) struct Soa {
+    pub row: String,
+    pub numbers: [u32; 5],
+}
+
+pub(crate) fn soa_number(raw: &str) -> Option<u32> {
+    raw.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| raw.parse().ok())?
+}
+
+// Keep the mailbox's first label intact. Only the simple DNS form is
+// accepted, so escaped labels and zone-file directives never reach MosDNS.
+pub(crate) fn soa_data(value: &str, compiled: bool) -> Option<Soa> {
+    let mut parts = value.split(' ');
+    let mut next_name = || {
+        let s = parts.next()?;
+        if compiled {
+            s.strip_suffix('.')
+        } else {
+            Some(s)
+        }
+    };
+    let primary = ns_data(next_name()?)?;
+    let mailbox = next_name()?;
+    let (local, domain) = mailbox.split_once('.')?;
+    let domain = ns_data(domain)?;
+    if !valid_name(mailbox) {
+        return None;
+    }
+    let mut numbers = [0; 5];
+    for field in &mut numbers {
+        *field = soa_number(parts.next()?)?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    let [serial, refresh, retry, expire, minimum] = numbers;
+    Some(Soa {
+        row: format!("{primary} {local}.{domain} {serial} {refresh} {retry} {expire} {minimum}"),
+        numbers,
+    })
+}
+
 #[derive(Default)]
 struct NameServers {
+    soa_owners: BTreeSet<String>,
+    primaries: BTreeMap<String, usize>,
     owners: BTreeSet<String>,
     // Remember the source row for diagnostics if a redirect makes this an alias.
     targets: BTreeMap<String, usize>,
@@ -368,6 +418,12 @@ fn local_record(
             "CAA",
             caa_data(value, false).ok_or(INVALID_CAA)?,
         )),
+        "SOA" if !owner.contains('_') => Ok((
+            owner,
+            ttl,
+            "SOA",
+            soa_data(value, false).ok_or(INVALID_SOA)?.row,
+        )),
         "NS" if !owner.contains('_') => Ok((owner, ttl, "NS", ns_data(value).ok_or(INVALID_NS)?)),
         "MX" if !owner.contains('_') => Ok((owner, ttl, "MX", mx_data(value, false)?)),
         _ => Err(INVALID_RR),
@@ -401,6 +457,13 @@ fn local_records(
         }
         if kind == "CAA" && !caa_compatible(values, &value) {
             return Err(error(CAA_CONFLICT));
+        }
+        if kind == "SOA" {
+            if !ns.soa_owners.insert(owner.clone()) {
+                return Err(error("expected one SOA per name"));
+            }
+            let (primary, _) = value.split_once(". ").ok_or_else(|| error(INVALID_SOA))?;
+            ns.primaries.insert(primary.to_owned(), i);
         }
         if ttl != *seconds || values.len() >= 4 || !values.insert(value.clone()) {
             return Err(error(
@@ -644,6 +707,13 @@ impl Records {
             }
             Ok(())
         })?;
+        for (target, i) in ns.primaries {
+            if redirects.contains_key(&target) {
+                return Err(format!(
+                    "records.local_rr[{i}]: SOA primary cannot be a redirect source"
+                ));
+            }
+        }
         for (target, i) in ns.targets {
             if redirects.contains_key(&target) {
                 return Err(format!(
@@ -730,6 +800,7 @@ impl Records {
                 (&bindings, "binding_hosts", "qtype 64 65"),
                 (&caa_names, "caa_hosts", "qtype 257"),
                 (&ns.owners, "ns_hosts", "qtype 2"),
+                (&ns.soa_owners, "soa_hosts", "qtype 6"),
             ] {
                 let shared: Vec<_> = owners
                     .intersection(&names)

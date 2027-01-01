@@ -306,6 +306,8 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut ptr_ttl = None;
         let mut ptr_target = None;
         let mut binding = None;
+        let mut soa = None;
+        let mut soa_serial = None;
         let mut ns = None;
         let mut mx = None;
         let mut caa = None;
@@ -335,6 +337,20 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if cache_rule.is_none() =>
                 {
                     cache_rule = Some(v)
+                }
+                Some(("soa", v))
+                    if soa.is_none() && soa_serial.is_none() && expected == "static" =>
+                {
+                    soa = Some(
+                        crate::records::soa_data(&v.replace(':', " "), false)
+                            .ok_or_else(invalid)?
+                            .row,
+                    );
+                }
+                Some(("soa_serial", v))
+                    if soa.is_none() && soa_serial.is_none() && expected == "static" =>
+                {
+                    soa_serial = Some(crate::records::soa_number(v).ok_or_else(invalid)?);
                 }
                 Some(("ns", v)) if ns.is_none() && expected == "static" => {
                     let mut rows = BTreeSet::new();
@@ -491,7 +507,8 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         if ptr_target.is_some() && kind != 12 {
             return Err(invalid());
         }
-        if (ns.is_some() && kind != 2)
+        if ((soa.is_some() || soa_serial.is_some()) && kind != 6)
+            || (ns.is_some() && kind != 2)
             || (caa.is_some() && kind != 257)
             || (mx.is_some() && kind != 15)
         {
@@ -500,6 +517,16 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut exact_rows = BTreeSet::new();
         let result = dispatch_collect(&plugins, &name, kind, &mut exact_rows)
             .ok_or("unsupported compiled policy")?;
+        let wrong_soa =
+            soa.is_some_and(|wanted| exact_rows.len() != 1 || !exact_rows.contains(&wanted));
+        let wrong_serial = soa_serial.is_some_and(|wanted| {
+            result
+                .get("local_rr")
+                .and_then(|rr| rr.get("soa"))
+                .and_then(|data| data.get("serial"))
+                .and_then(Value::as_u64)
+                != Some(u64::from(wanted))
+        });
         let wrong_ns = ns.is_some_and(|wanted| wanted != exact_rows);
         let wrong_caa = caa.is_some_and(|wanted| wanted != exact_rows);
         let wrong_mx = mx.is_some_and(|wanted| wanted != exact_rows);
@@ -698,6 +725,8 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         };
         if actual != expected
             || wrong_target
+            || wrong_soa
+            || wrong_serial
             || wrong_ns
             || wrong_mx
             || wrong_caa
@@ -747,6 +776,12 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);
                 failure["expected_srv"] = json!(v);
+            }
+            if wrong_soa {
+                failure["soa_mismatch"] = json!(true);
+            }
+            if wrong_serial {
+                failure["soa_serial_mismatch"] = json!(true);
             }
             if wrong_ns {
                 failure["ns_mismatch"] = json!(true);

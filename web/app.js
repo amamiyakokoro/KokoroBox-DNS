@@ -2188,7 +2188,7 @@ function describeRoute(result) {
     refused:"REFUSED", nxdomain:"NXDOMAIN"};
   const reasons = {suppress_aaaa_domains:"命中 AAAA 停用清單", suppress_upstream_aaaa:"停止向上游查詢 AAAA", suffix:"網域後綴", default:"未分類網域", filter:"過濾規則", ptr_zone:"反查區",
     qtype:"記錄類型", private_zone:"私有網域", unlisted_ptr:"未列出的反查", ptr:"PTR",
-    hosts:"Hosts", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
+    hosts:"Hosts", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS／SOA", wildcard_hosts:"萬用字元固定解析", localhost:"localhost"};
   const why = result.rule ? t("優先規則第 {0} 行", result.rule) : t(reasons[result.reason] || result.reason || "情境資料缺漏或矛盾，無法判定。");
   const title = result.route === "group"
     ? (result.lookup?.group ? "group:" + result.lookup.group : t("無法判定上游路徑"))
@@ -2233,12 +2233,19 @@ function describeRoute(result) {
       mx.minimum >= 0 && mx.minimum <= 65535 && Number.isInteger(mx.preferred) &&
       mx.preferred > 0 && mx.preferred <= rr.count && (mx.minimum < 65535 || mx.preferred === rr.count);
     const invalidMx = hasMx ? !nullMx && !mailHosts : mx !== undefined;
-    if (invalidMx || invalidCaa || (hasBinding ? (!targets.has(rr.binding) || (rr.binding === "mixed" && rr.count < 2)) : rr?.binding !== undefined)) {
+    const soa = rr?.soa;
+    const hasSoa = result.qtype === 6 && rr?.count > 0;
+    const invalidSoa = hasSoa ? rr.count !== 1 || !soa ||
+      ![soa.serial,soa.refresh,soa.retry,soa.expire,soa.minimum].every(n => Number.isInteger(n) && n >= 0 && n <= 4294967295)
+      : soa !== undefined;
+    if (invalidSoa || invalidMx || invalidCaa || (hasBinding ? (!targets.has(rr.binding) || (rr.binding === "mixed" && rr.count < 2)) : rr?.binding !== undefined)) {
       lines.push(t("情境資料缺漏或矛盾，無法判定。"));
     } else if (rr?.count === 0 && rr.ttl === null) lines.push(t("本地未設定此類型，回覆 NODATA"));
     else if (Number.isInteger(rr?.count) && rr.count >= 1 && rr.count <= 4 &&
              Number.isInteger(rr.ttl) && rr.ttl >= 0 && rr.ttl <= 86400) {
       lines.push(t("本地紀錄 {0} 筆，TTL {1} 秒",rr.count,rr.ttl));
+      if (hasSoa) lines.push(t("SOA 序號 {0} · 更新 {1} 秒 · 重試 {2} 秒 · 到期 {3} 秒 · MINIMUM {4} 秒。只回覆此名稱，不設定負面快取時間。",
+        soa.serial,soa.refresh,soa.retry,soa.expire,soa.minimum));
       if (result.qtype === 2) lines.push(t("只回覆精確名稱的 NS，不委派子網域，也不測試名稱伺服器。"));
       if (hasMx) lines.push(nullMx ? t("Null MX（0 .）明示不收信。") :
         t("MX 最低優先值為 {0}，首選共 {1} 筆。未測試郵件服務。",mx.minimum,mx.preferred));
@@ -2477,6 +2484,8 @@ async function explain(active, batch = false) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
+          (r.soa_mismatch === true ? " · " + t("本地 SOA 資料不符或缺少回答") : "") +
+          (r.soa_serial_mismatch === true ? " · " + t("本地 SOA 序號不符或缺少回答") : "") +
           (r.ns_mismatch === true ? " · " + t("本地 NS 集合不符或沒有本地 NS 回答") : "") +
           (r.mx_mismatch === true ? " · " + t("本地 MX 集合不符或沒有本地 MX 回答") : "") +
           (r.caa_mismatch === true ? " · " + t("本地 CAA 集合不符或沒有本地 CAA 回答") : "") +
@@ -2555,7 +2564,7 @@ const labels = {
   local_secondary:"本地第二上游", remote_secondary:"境外第二上游", ordered_rules:"優先規則",
   default:"未分類網域", local_domains:"本地網域", remote_domains:"境外網域", remote_path:"境外代理",
   enabled:"過濾開關", cname_domains:"封鎖的 CNAME 目標", rules:"過濾規則", response:"封鎖回應", query_log:"查詢摘要",
-  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", ptr_from_local_rr:"從本地 A／AAAA 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
+  ptr_nxdomain:"反查 NXDOMAIN 後綴", hosts:"固定解析", local_rr:"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA／NS／SOA", wildcard_hosts:"萬用字元固定解析", disable_hosts:"停用固定解析", ptr:"反向解析", ptr_from_hosts:"從 Hosts 產生 PTR", ptr_from_local_rr:"從本地 A／AAAA 產生 PTR", redirects:"重新導向", private_domains:"私有網域",
   local_cache_entries:"本地快取筆數", remote_cache_entries:"境外快取筆數", gray_cache_entries:"灰名單快取筆數", fallback_cache_entries:"計時回退快取筆數",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",

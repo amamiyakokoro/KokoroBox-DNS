@@ -832,7 +832,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
     dispatch_collect(p, query, kind, &mut BTreeSet::new())
 }
 
-// Keep literal NS, MX and CAA rows out of JSON, including failed batch checks.
+// Keep literal SOA, NS, MX and CAA rows out of JSON, including failed batch checks.
 fn dispatch_collect(
     p: &Plugins,
     query: &str,
@@ -945,6 +945,7 @@ fn dispatch_collect(
                 let mut found = false;
                 let mut count = 0;
                 let mut ttl = None;
+                let mut local_soa = None;
                 let mut srv = None;
                 let mut binding = None;
                 let mut binding_values = std::collections::BTreeSet::new();
@@ -965,6 +966,7 @@ fn dispatch_collect(
                         "AAAA" => 28,
                         "TXT" => 16,
                         "NS" => 2,
+                        "SOA" => 6,
                         "MX" => 15,
                         "SRV" => 33,
                         "SVCB" => 64,
@@ -983,6 +985,20 @@ fn dispatch_collect(
                         }
                     }
                     if code == kind {
+                        if kind == 6 {
+                            let soa = crate::records::soa_data(value, true)?;
+                            if name.contains('_')
+                                || count != 0
+                                || soa.row != value
+                                || !exact_rows.insert(soa.row)
+                            {
+                                return None;
+                            }
+                            let [serial, refresh, retry, expire, minimum] = soa.numbers;
+                            local_soa = Some(
+                                json!({"serial":serial,"refresh":refresh,"retry":retry,"expire":expire,"minimum":minimum}),
+                            );
+                        }
                         if matches!(kind, 2 | 15 | 257) {
                             let (row, compatible) = if kind == 2 {
                                 (crate::records::ns_data(value.strip_suffix('.')?)?, true)
@@ -1038,6 +1054,9 @@ fn dispatch_collect(
                     return None;
                 }
                 report["local_rr"] = json!({"count":count,"ttl":ttl});
+                if let Some(data) = local_soa {
+                    report["local_rr"]["soa"] = data;
+                }
                 if kind == 15 && count > 0 {
                     report["local_rr"]["mx"] = if exact_rows.contains(crate::records::NULL_MX) {
                         json!({"mode":"null"})
@@ -1781,6 +1800,27 @@ mod tests {
                 .compile()
                 .unwrap_err();
             assert!(err.contains("group cache_ttl_max requires"), "{err}");
+        }
+    }
+
+    #[test]
+    fn local_soa_refuses_inconsistent_compiled_rows() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["records"] = json!({"local_rr":["x.test 1 SOA ns.test admin.x.test 0 1 2 3 4"]});
+        let model: Policy = serde_json::from_value(p).unwrap();
+        let cfg = model.compile().unwrap();
+        let row = "x.test. 1 IN SOA ns.test. admin.x.test. 0 1 2 3 4";
+        for rules in [
+            json!([row, row]),
+            json!([row.replace("ns.test.", "ns.test")]),
+            json!([row.replace("admin.x.test.", "admin.x.test")]),
+            json!([row.replace("0 1", "4294967296 1")]),
+            json!([row.replace("0 1", "0")]),
+        ] {
+            let args = json!({"rules":rules});
+            let mut plugins = Plugins::load(&cfg, &model).unwrap();
+            plugins.tags.insert("local_rr", &args);
+            assert!(dispatch(&plugins, "x.test", 6).is_none());
         }
     }
 
