@@ -418,7 +418,7 @@ impl Resolution {
         }
         if self.bypass_types().is_none() {
             return Err(
-                "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SRV, SVCB or HTTPS names"
+                "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SRV, SVCB, HTTPS, NS or SOA names"
                     .into(),
             );
         }

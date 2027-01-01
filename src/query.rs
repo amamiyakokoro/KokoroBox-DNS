@@ -38,6 +38,11 @@ fn name(data: &[u8], pos: &mut usize) -> Option<String> {
 }
 
 fn read_name(data: &[u8], pos: &mut usize, compressed: bool) -> Option<String> {
+    read_labels(data, pos, compressed, false)
+}
+
+fn read_labels(data: &[u8], pos: &mut usize, compressed: bool, mailbox: bool) -> Option<String> {
+    let mut wire_len = 0;
     let mut cursor = *pos;
     let mut jumped = false;
     let mut value = String::new();
@@ -62,14 +67,21 @@ fn read_name(data: &[u8], pos: &mut usize, compressed: bool) -> Option<String> {
             }
             return Some(if value.is_empty() { ".".into() } else { value });
         }
-        if len > 63 || value.len() + len + 1 > 254 {
+        wire_len += len + 1;
+        if len > 63 || wire_len > 254 {
             return None;
         }
         for b in data.get(cursor..cursor + len)? {
             if !b.is_ascii_graphic() || *b == b'.' || *b == b'\\' {
-                return None;
+                if !mailbox {
+                    return None;
+                }
+                // A dot in a SOA mailbox label is data, not a label boundary.
+                use std::fmt::Write;
+                write!(value, "\\{b:03}").ok()?;
+            } else {
+                value.push(*b as char);
             }
-            value.push(*b as char);
         }
         value.push('.');
         cursor += len;
@@ -211,6 +223,23 @@ fn service_binding(data: &[u8]) -> Option<String> {
     Some(out)
 }
 
+// SOA names may use compression, but both names and exactly five u32s
+// must occupy this RR. Keep the serial unsigned even above i32::MAX.
+fn soa(data: &[u8], mut at: usize, end: usize) -> Option<(String, String, [u32; 5])> {
+    let packet = data.get(..end)?;
+    let primary = name(packet, &mut at)?;
+    let mailbox = read_labels(packet, &mut at, true, true)?;
+    let tail = packet.get(at..)?;
+    if tail.len() != 20 {
+        return None;
+    }
+    let mut fields = [0; 5];
+    for (slot, bytes) in fields.iter_mut().zip(tail.chunks_exact(4)) {
+        *slot = u32::from_be_bytes(bytes.try_into().ok()?);
+    }
+    Some((primary, mailbox, fields))
+}
+
 fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
     if data.len() < q.len()
         || q[..2] != data[..2]
@@ -226,7 +255,7 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
     let tc = data[2] & 2 != 0;
     let mut rows = Vec::new();
     let mut at = q.len();
-    let mut soa_ttl = None;
+    let mut authority_soa = None;
     if !tc {
         for section in [6, 8, 10] {
             for _ in 0..number(data, section)? {
@@ -240,13 +269,10 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
                 let mut cursor = at;
                 at += len;
                 if section == 8 && class == 1 && kind == 6 {
-                    name(data, &mut cursor)?;
-                    name(data, &mut cursor)?;
-                    if cursor + 20 != at {
+                    let (_, _, fields) = soa(data, cursor, at)?;
+                    if authority_soa.replace((ttl, fields[4])).is_some() {
                         return None;
                     }
-                    let minimum = u32::from_be_bytes(data.get(at - 4..at)?.try_into().ok()?);
-                    soa_ttl = Some(ttl.min(minimum));
                 }
                 if section != 6 {
                     continue;
@@ -281,7 +307,14 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
                         }
                         Some(format!("{preference} {target}"))
                     }
-                    5 | 12 => {
+                    6 => {
+                        let (primary, mailbox, [serial, refresh, retry, expire, minimum]) =
+                            soa(data, cursor, at)?;
+                        Some(format!(
+                            "{primary} {mailbox} {serial} {refresh} {retry} {expire} {minimum}"
+                        ))
+                    }
+                    2 | 5 | 12 => {
                         let target = name(data, &mut cursor)?;
                         if cursor != at {
                             return None;
@@ -299,6 +332,7 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
             return None;
         }
     }
+    let soa_ttl = authority_soa.map(|(ttl, minimum)| ttl.min(minimum));
     let status = match code {
         _ if tc => "TRUNCATED",
         0 if count == 0 && soa_ttl.is_some() => "NODATA",
@@ -310,9 +344,15 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
         5 => "REFUSED",
         _ => "OTHER",
     };
-    Some(
-        json!({"rcode":code,"status":status,"truncated":tc,"answer_count":count,"answers":rows,"soa_ttl":soa_ttl}),
-    )
+    let mut result = json!({"rcode":code,"status":status,"truncated":tc,"answer_count":count,"answers":rows,"soa_ttl":soa_ttl});
+    // Only report the two observed numbers for empty negative replies.
+    // Do not export the authority mailbox or infer actual cache duration.
+    if count == 0 && matches!(code, 0 | 3) {
+        if let Some((ttl, minimum)) = authority_soa {
+            result["negative_soa"] = json!({"ttl":ttl,"minimum":minimum});
+        }
+    }
+    Some(result)
 }
 
 pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
@@ -508,6 +548,13 @@ mod tests {
             parse(&q, &p)
         };
         assert_eq!(
+            record(2, b"\x02ns\xc0\x0c").unwrap()["answers"][0]["value"],
+            "ns.office.test."
+        );
+        for invalid in [&b"\xc0"[..], b"\xc0\x0c\x00", b"\xc0\x00", b""] {
+            assert!(record(2, invalid).is_none());
+        }
+        assert_eq!(
             record(257, b"\x80\x05issueca.test; a=1").unwrap()["answers"][0]["value"],
             r#"128 issue "ca.test; a=1""#
         );
@@ -653,6 +700,77 @@ mod tests {
             let tc = parse(&q, &p).unwrap();
             assert_eq!(tc["status"], "TRUNCATED");
             assert_eq!(tc["answers"], json!([]));
+        }
+    }
+
+    #[test]
+    fn zone_records_distinguish_answer_authority_and_incomplete_replies() {
+        let q = question("zone.test", 6);
+        let mut data = b"\x02ns\xc0\x0c\x03a.b\xc0\x0c".to_vec();
+        for n in [u32::MAX, 3600, 600, 86400, 0] {
+            data.extend_from_slice(&n.to_be_bytes());
+        }
+        let packet = |bytes: &[u8], section: usize, rcode: u8| {
+            let mut p = q.clone();
+            p[2] = 0x81;
+            p[3] = 0x80 | rcode;
+            p[section + 1] = 1;
+            p.extend_from_slice(&[192, 12, 0, 6, 0, 1, 0, 0, 0, 42]);
+            p.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+            p.extend_from_slice(bytes);
+            p
+        };
+        let reply = parse(&q, &packet(&data, 6, 0)).unwrap();
+        assert_eq!(
+            reply["answers"][0]["value"],
+            r"ns.zone.test. a\046b.zone.test. 4294967295 3600 600 86400 0"
+        );
+        assert_eq!(reply["answers"][0]["ttl"], 42);
+        assert!(reply["soa_ttl"].is_null() && reply.get("negative_soa").is_none());
+        for (rcode, status) in [(0, "NODATA"), (3, "NXDOMAIN")] {
+            let p = packet(&data, 8, rcode);
+            let r = parse(&q, &p).unwrap();
+            assert_eq!(r["status"], status);
+            assert_eq!(r["negative_soa"], json!({"ttl":42,"minimum":0}));
+            assert_eq!(r["soa_ttl"], 0);
+            assert!(!r.to_string().contains("zone.test"));
+            let mut duplicate = p.clone();
+            duplicate[9] = 2;
+            duplicate.extend_from_slice(&p[q.len()..]);
+            assert!(parse(&q, &duplicate).is_none());
+        }
+        for (section, rcode) in [(8, 2), (10, 0)] {
+            assert!(parse(&q, &packet(&data, section, rcode))
+                .unwrap()
+                .get("negative_soa")
+                .is_none());
+        }
+        let mut long = data.clone();
+        *long.last_mut().unwrap() = 90;
+        let negative = parse(&q, &packet(&long, 8, 0)).unwrap();
+        assert_eq!(negative["negative_soa"], json!({"ttl":42,"minimum":90}));
+        assert_eq!(negative["soa_ttl"], 42);
+        let mut positive = packet(&data, 6, 0);
+        positive[9] = 1;
+        positive.extend_from_slice(&packet(&long, 8, 0)[q.len()..]);
+        let r = parse(&q, &positive).unwrap();
+        assert_eq!(r["status"], "NOERROR");
+        assert!(r.get("negative_soa").is_none());
+        let mut truncated = packet(&data, 8, 0);
+        truncated[2] |= 2;
+        assert!(parse(&q, &truncated).unwrap().get("negative_soa").is_none());
+        for section in [6, 8] {
+            for n in 0..data.len() {
+                assert!(parse(&q, &packet(&data[..n], section, 0)).is_none());
+            }
+            let mut bad = data.clone();
+            bad.push(0);
+            assert!(parse(&q, &packet(&bad, section, 0)).is_none());
+            for idx in [4, 10] {
+                let mut bad = data.clone();
+                bad[idx] = 255;
+                assert!(parse(&q, &packet(&bad, section, 0)).is_none());
+            }
         }
     }
 

@@ -25,10 +25,11 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [查詢 NS 與 SOA 記錄](docs/guide.zh-Hant.md#查詢-ns-與-soa-記錄)（0.4.0 之後的開發版）顯示名稱伺服器與區域序號，分列空答案的 SOA TTL 和 MINIMUM。 | CLI、Web 支援手動查詢，兩套編輯器可設定分流、過濾、略過快取和缺少類型備援。[雙核心測試](tests/agh.py)核對 NS 命中、SOA 更新、UDP／TCP 與加密上游。不驗證委派鏈或區域同步。 |
 | P1 | [分開設定 A 與 AAAA 空位址備援](docs/guide.zh-Hant.md#分開設定-a-與-aaaa-空位址備援)（0.4.0 之後的開發版）可限制具名群組只在一種位址缺失時補查。既有開關保留雙棧預設。 | CLI 與雙 Web 以 `nodata_retry=` 分別驗收。[雙核心測試](tests/agh.py)比對 UDP／TCP、兩個經 SOCKS5 的加密上游、快取及末批空回答。待命、逾時等條件仍可啟動備援。 |
 | P1 | [本地 HTTPS 與 SVCB 服務記錄](docs/guide.zh-Hant.md#本地-https-與-svcb-服務記錄)（0.4.0 之後的開發版）以 MosDNS 回覆 ServiceMode 優先值、目標、ALPN 與連接埠。 | CLI 與雙 Web 可用 `binding=` 核對目標類別。[雙核心回環](tests/agh.py)核對 UDP／TCP、同名 Hosts、缺失類型與過濾。不含 AliasMode、ECH 或服務連通性驗證。 |
 | P1 | [分網域快取寫入 TTL 上限](docs/guide.zh-Hant.md#分網域快取寫入-ttl-上限)（0.4.0 之後的開發版）按後綴縮短 MosDNS 保存時間，疊加全域及群組限制。 | CLI 與雙 Web 以 `cache_suffix_ttl=` 核對。[雙核心回環](tests/agh.py) 比對 AGH 到期後的 A／AAAA 回源、負面快取、灰名單及計時回退。[快照](tests/persistence.py) 驗證收緊後舊資料失效。未驗證正式流量及長期負載。 |
-| P1 | [按類型備援](docs/guide.zh-Hant.md#按類型備援)（0.4.0 之後的開發版）具名群組可為七種非位址類型選擇在 NOERROR 缺少所求紀錄時換批。 | CLI 和雙 Web 支援 `nodata_retry=` 與故障試算。[雙核心回環](tests/agh.py) 驗證七種類型、CNAME 鏈、末批、代理及兩層快取。未驗證正式解析器或實際出口。 |
+| P1 | [按類型備援](docs/guide.zh-Hant.md#按類型備援)（0.4.0 之後的開發版）具名群組可為九種非位址類型選擇在 NOERROR 缺少所求紀錄時換批。 | CLI 和雙 Web 支援 `nodata_retry=` 與故障試算。[雙核心回環](tests/agh.py) 驗證七種類型、CNAME 鏈、末批、代理及兩層快取。未驗證正式解析器或實際出口。 |
 | P1 | [內建路徑快取筆數](docs/guide.zh-Hant.md#內建路徑快取筆數)（0.4.0 之後的開發版）本地、境外、灰名單和計時回退可分別繼承、停用或指定容量。 | CLI 與雙 Web 用 `cache_source=` 核對來源。[雙核心回環](tests/agh.py) 核對獨立快取、DDNS、TTL 和統計，[重啟](tests/persistence.py) 驗證單路徑恢復與改容量後舊快照失效。未驗證正式負載與記憶體佔用。 |
 | P1 | [CAA 查詢與快取隔離](docs/guide.zh-Hant.md#查詢-caa-記錄與快取隔離)（0.4.0 之後的開發版）可按類型分流、過濾、試算與查詢。QTYPE 大於 255 時略過 MosDNS 快取。 | [雙核心回環](tests/agh.py) 驗證同名 A／CAA、UDP／TCP、分流、TTL 和快取統計。[三語 Web](tests/browser.py) 核對手動查詢及試算。未驗證正式憑證簽發或公網解析。 |
 | P1 | [按群組拒絕 CNAME 目標](docs/guide.zh-Hant.md#按群組拒絕-cname-目標)（0.4.0 之後的開發版）在寫入快取前捨棄命中的回答並使用備援，保留全域過濾順序。 | CLI、雙 Web 支援目標試算與 `group_cname=`。[雙核心回環](tests/agh.py) 核對中間目標、A／AAAA 備援、雙層快取、並行單批、末批 SERVFAIL 與恢復。未驗證正式清單或真實出口。 |
@@ -49,7 +50,7 @@
 | P1 | [限制後端快取 TTL](docs/guide.zh-Hant.md#限制後端快取-ttl)（0.4.0 之後的開發版）可對 NOERROR 設定寫入前的上限，與回覆上限分開管理。 | CLI、雙 Web 與批次試算支援 `cache_ttl=`。[回環測試](tests/trusted.py) 核對灰名單、備援、群組、略過和負面回答。[AGH](tests/agh.py) 與[快照](tests/persistence.py) 核對到期回源。NXDOMAIN 和 SERVFAIL 的固定期限仍由核心決定。未驗證正式負載及客戶端。 |
 | P1 | [群組快取筆數](docs/guide.zh-Hant.md#群組快取筆數)（0.4.0 之後的開發版）可繼承、獨立啟用或停用每組 MosDNS 快取，CLI 與雙 Web 支援 `entries=` 驗收。 | [回環測試](tests/trusted.py) 核對 DDNS、略過與計數。[雙層快取](tests/agh.py) 區分 AGH 到期與回源。[快照測試](tests/persistence.py) 核對群組重啟、容量變更與 64 分片邊界。未驗證實際記憶體與正式負載。 |
 | P1 | [限制群組回覆 IP](docs/guide.zh-Hant.md#限制群組回覆-ip)（0.4.0 之後的開發版）可指定每組允許的 IPv4／IPv6 網段，捨棄含範圍外位址的整份回答。 | CLI、兩套 Web 編輯器及故障試算共用策略。[核心驗證](tests/trusted.py) 涵蓋直連並行、SOCKS5、混合答案、全域拒絕、末批失敗與恢復。[AGH 串接](tests/agh.py) 核對備援快取。未驗證正式網段或出口，無法證明回覆真偽。 |
-| P1 | [按網域和記錄類型分流](docs/guide.zh-Hant.md#按網域和記錄類型分流)（0.4.0 之後的開發版）可在優先規則限定九種查詢類型，支援具名群組。 | CLI、雙 Web 編輯器、試算定位及批次驗收共用規則。[MosDNS 測試](tests/trusted.py) 核對 UDP／TCP、轉址、直連及 SOCKS5 實收查詢。[AGH 測試](tests/agh.py) 核對同名 A／AAAA 與快取隔離。未驗證正式清單與代理出口。 |
+| P1 | [按網域和記錄類型分流](docs/guide.zh-Hant.md#按網域和記錄類型分流)（0.4.0 之後的開發版）可在優先規則限定十一種查詢類型，支援具名群組。 | CLI、雙 Web 編輯器、試算定位及批次驗收共用規則。[MosDNS 測試](tests/trusted.py) 核對 UDP／TCP、轉址、直連及 SOCKS5 實收查詢。[AGH 測試](tests/agh.py) 核對同名 A／AAAA 與快取隔離。未驗證正式清單與代理出口。 |
 | P1 | [按網域控制 AAAA](docs/guide.zh-Hant.md#按網域控制-aaaa)（0.4.0 之後的開發版）可選全域或指定後綴停用，保留雙棧例外。 | CLI、雙 Web 編輯器、草稿和批次試算共用編譯規則。[MosDNS 回環案例](tests/trusted.py) 核對轉址、過濾、快取、直連及 SOCKS5 實收查詢。[AGH 串接](tests/agh.py) 核對停用先於群組備援、例外維持正常分流。未驗證現場客戶端快取和 IPv6 網路。 |
 | P1 | [空位址備援](docs/guide.zh-Hant.md#空位址備援)（0.4.0 之後的開發版）可逐群組選擇在非末批缺少所求 A／AAAA 時重試，預設關閉。 | CLI、兩套 Web 編輯器與並行試算共用策略。[MosDNS 案例](tests/trusted.py) 涵蓋主批、並行、SOCKS5、別名、末批與拒絕 IP。[AGH 案例](tests/agh.py) 核對兩層快取和最終 CNAME 封鎖。未驗證正式上游過濾、出口與長期影響。 |
 | P1 | [過濾上游 CNAME 目標](docs/guide.zh-Hant.md#過濾上游-cname-目標)（0.4.0 之後的開發版）支援獨立後綴清單、CLI 與雙 Web 的假設目標試算。 | [MosDNS 回環案例](tests/trusted.py) 涵蓋多段別名、灰名單、計時回退、具名群組、DDNS、UDP／TCP 快取與三種回覆。[AGH 串接](tests/agh.py) 檢查 NODATA 和封鎖計數。僅檢查選定回答中的 CNAME 目標，未驗證別名鏈、正式清單與用戶端快取。 |

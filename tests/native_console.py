@@ -1314,6 +1314,41 @@ class Native(unittest.TestCase):
                 self.assertEqual(f.api("explain-active",q)["lookup"]["cache_entries"],0)
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_zone_types_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        group = dict(name="zone",path="remote",upstreams=[p["local"],p["remote"]],
+                     retry_nodata_types=["NS","SOA"])
+        settings = dict(ordered_rules=["group:zone qtype:NS domain:split.test",
+                                       "local qtype:SOA domain:split.test"],
+                        upstream_groups=[group],
+                        resolution=dict(cache_entries=128,cache_bypass_types=["NS"],
+                                        cache_bypass_rules=["SOA fresh.split.test"]),
+                        filter=dict(enabled=True,response="nodata",
+                                    rules=["||ads.split.test^$dnstype=NS|SOA"]))
+        body = dict(revision=0, settings=settings)
+        with f.running():
+            trial = dict(body,name="split.test",qtype="NS",outcomes="NODATA\nNODATA")
+            result = f.api("explain",trial)
+            self.assertEqual(result,reference.request("/api/explain",trial))
+            steps = result["outcome_sample"]["batches"]
+            self.assertEqual([s["possibilities"][0]["action"] for s in steps],["next_batch","negative_reply"])
+            batch = dict(body,cases="split.test NS group:zone 1 cache=bypass nodata_retry=on\n"
+                         "split.test 6 local 2 cache=eligible\nfresh.split.test SOA local 2 cache=bypass\n"
+                         "ads.split.test 2 blocked\nads.split.test SOA blocked\nsplit.test A remote")
+            report = f.api("route-check",batch)
+            self.assertEqual(report["passed"],6,report)
+            self.assertEqual(report,reference.request("/api/route-check",batch))
+            self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+            a,b = f.api("save",body),reference.request("/api/save",body)
+            self.assertEqual((f.workspace/a["folder"]/"mosdns.json").read_bytes(),
+                             (reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+            self.assertEqual(f.api("explain-active",dict(name="split.test",qtype="NS"))["route"],"remote")
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_caa_routing_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

@@ -367,7 +367,9 @@ pub(crate) fn compile_expression(expr: &str, count: &mut usize) -> Option<String
 pub(crate) fn record_type(token: &str) -> Option<u16> {
     match token {
         "A" => Some(1),
+        "NS" => Some(2),
         "CNAME" => Some(5),
+        "SOA" => Some(6),
         "MX" => Some(15),
         "TXT" => Some(16),
         "AAAA" => Some(28),

@@ -259,7 +259,7 @@ cdn.video.test A remote 5
 
 在 Web「分流與代理 → 優先規則」新增或編輯一行，選擇「限定記錄類型」並核對預覽。保留「所有類型」會沿用舊格式。上方較寬的規則仍可能先命中，請把例外排在通用規則之前。加入表單與儲存草稿都不會變更運行中的 DNS。
 
-- 格式為 `動作 qtype:類型 名稱條件`。每行只選一個大寫的 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS 或 CAA。適用於 `local`、`remote`、`gray`、`fallback`、`nodata`、`refused` 和具名群組，例如 `group:media qtype:AAAA wildcard:*.video.test`。群組須先定義。支援既有五種名稱條件，必須同時符合名稱和查詢類型。
+- 格式為 `動作 qtype:類型 名稱條件`。每行只選一個大寫的 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA、NS 或 SOA。適用於 `local`、`remote`、`gray`、`fallback`、`nodata`、`refused` 和具名群組，例如 `group:media qtype:AAAA wildcard:*.video.test`。群組須先定義。支援既有五種名稱條件，必須同時符合名稱和查詢類型。
 - 比對單筆 IN 問題，轉址後採用目標名稱。PTR、本地紀錄、私有區、廣告過濾及 AAAA 停用仍優先。`qtype:CNAME` 只選擇查詢類型，回覆別名另見 [CNAME 目標過濾](#過濾上游-cname-目標)。`HTTPS` 指記錄類型，傳輸方式仍由上游決定。
 - 不接受缺少名稱條件的轉送、數字類型、PTR 或多種類型的組合。原有 `nxdomain qtype:65` 是獨立的 HTTPS 封鎖特例。匯入 `domain_set` 仍會產生不限定類型的規則。敏感名稱要逐類型核對未命中時會走的路徑。
 
@@ -641,7 +641,7 @@ private.video.example A remote 1 nodata_retry=none
 
 **0.4.0 之後的開發版，預設關閉。** 如果首批解析器經常漏回 HTTPS 記錄，可在 Web「分流與代理 → 上游群組 → 按類型備援」勾選 HTTPS。先試算、預覽，再另存草稿。儲存不會更動運行中的服務。回退至 0.4.0 時請使用原策略。
 
-- 在[具名上游群組](#具名上游群組)的 `media` 物件加上 `"retry_nodata_types": ["HTTPS", "SVCB"]`。至少需要兩批，按 `concurrent` 分批。可選 CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA，須大寫且不可重複。全不選時省略欄位，策略檔拒絕空陣列及 `null`。A 和 AAAA 仍由[空位址備援](#空位址備援)獨立控制。
+- 在[具名上游群組](#具名上游群組)的 `media` 物件加上 `"retry_nodata_types": ["HTTPS", "SVCB"]`。至少需要兩批，按 `concurrent` 分批。可選 CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA、NS、SOA，須大寫且不可重複。全不選時省略欄位，策略檔拒絕空陣列及 `null`。A 和 AAAA 仍由[空位址備援](#空位址備援)獨立控制。
 - 在每個非末批，MosDNS 選出的回答必須是 NOERROR、查詢類型已勾選且 Answer 中缺少所求類型和類別，才會因這個條件捨棄回答。例如只回 CNAME 的 TXT 查詢可以換批，含 CNAME 及 TXT 時則不會。核心的 `has_wanted_ans` 不核對記錄擁有者、別名鏈或 SOA。末批保留空回答，仍執行既有過濾。備援失敗不會取回已捨棄的回答。
 - NXDOMAIN、SERVFAIL 與 REFUSED 由 `retry_rcodes` 控制。上游傳輸失敗、回覆防護、時間門檻及同步待命仍獨立生效。同一批中較慢的成員不會因新條件重新參選。快取命中及本機直接回覆不觸發換批。
 - **空回答可能合法，亦可能是上游的過濾結果。** 只在願意讓其他批次收到名稱時啟用。此條件無法判定污染，也不驗證記錄內容。
@@ -769,9 +769,44 @@ kokorobox-dns query runtime/policy.web/session.json localhost A udp
 kokorobox-dns query runtime/policy.web/session.json localhost AAAA tcp
 ```
 
-支援 A、AAAA、CNAME 和反向名稱 PTR。開發版另支援 TXT、MX、SRV、[CAA](#查詢-caa-記錄與快取隔離)、[HTTPS 與 SVCB](#查詢-https-與-svcb-記錄)。SRV 顯示優先值、權重、連接埠及目標名稱。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
+支援 A、AAAA、CNAME 和反向名稱 PTR。開發版另支援 TXT、MX、SRV、[NS 與 SOA](#查詢-ns-與-soa-記錄)、[CAA](#查詢-caa-記錄與快取隔離)、[HTTPS 與 SVCB](#查詢-https-與-svcb-記錄)。SRV 顯示優先值、權重、連接埠及目標名稱。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
 
 不使用系統解析器或額外代理，無 EDNS，單次時限約兩秒。UDP 截斷時明示 TRUNCATED，請自行用 TCP 重查。傳輸失敗不改走其他路徑。查詢結果不能證明實際勝出的上游、代理出口、快取命中或 DNSSEC 驗證。
+
+#### 查詢 NS 與 SOA 記錄
+
+**0.4.0 之後的開發版**。要對照名稱伺服器或檢查區域更新，可在受管實例的「運行狀態 → 實際查詢」選 NS（2）或 SOA（6），填入區域名稱，手動選 UDP 或 TCP。以下命令各送出一次查詢，請使用受控測試名稱。
+
+```sh
+kokorobox-dns query "$session" split.test NS udp
+kokorobox-dns query "$session" split.test SOA tcp
+```
+
+- NS 顯示 Answer 中的名稱伺服器。SOA 的 `value` 依序為主伺服器、管理信箱的 DNS 名稱、無號序號、REFRESH、RETRY、EXPIRE 和 MINIMUM。最後四項以秒計，記錄本身的 TTL 另列。信箱標籤內的點以 `\046` 顯示。分享實際回答前請遮蔽內部名稱與信箱。
+- 例如 `ns.split.test. hostmaster.split.test. 2026010101 3600 600 86400 0` 的序號是 2026010101。MINIMUM 為 0 不代表 SOA 記錄本身的 TTL 為 0。查到序號無法證明所有伺服器已同步。
+- 完整的空答案若為 NODATA 或 NXDOMAIN 且 Authority 有一筆 IN SOA，會加上 `negative_soa`，只列 `ttl` 與 `minimum`。既有 `soa_ttl` 是兩者較小值。缺少 SOA 時不補 0，重複或格式錯誤會拒絕解析。截斷時請自行改用 TCP。Authority 裡的 SOA 不算 SOA 查詢的正面答案。
+- 可把這兩個數值用於[負回覆的 SOA 驗收](#負回覆的-soa-驗收)，請遵守樣本的數值範圍。查詢輸出與比對樣本格式不同。觀測值無法推算 MosDNS 或 AGH 實際快取多久。
+- 查詢只送往受管回環入口。工具不追查父區委派、不連向回覆中列出的主機，也不讀取整個區域。沒有查到 Answer 不代表沒有委派。未提供權威區域託管、NS／SOA 本地記錄編輯或 DNSSEC 驗證。
+
+**按類型分流與略過快取**　將以下範例合併至 `examples/policy.json` 的副本。NS 沿用本地上游並可快取，SOA 走境外且每次略過後端快取。前置 AGH 仍可獨立快取。若想在多批群組補查缺少的類型，可另設 `"retry_nodata_types": ["NS", "SOA"]`。這可能增加查詢或改變過濾結果。
+
+```json
+{
+  "ordered_rules": ["local qtype:NS domain:split.test", "remote qtype:SOA domain:split.test"],
+  "resolution": {"cache_entries": 128, "cache_bypass_rules": ["SOA split.test"]},
+  "filter": {"enabled": true, "response": "nodata", "rules": ["||blocked.split.test^$dnstype=NS|SOA"]}
+}
+```
+
+以下案例可貼入兩套 Web 編輯器或 CLI `route-check` 離線驗收。試算不查詢 DNS，也不會套用草稿。實際查詢限受管服務。
+
+```text
+split.test NS local 1 cache=eligible
+split.test SOA remote 2 cache=bypass cache_rule=matched
+split.test A remote - cache=eligible
+blocked.split.test NS blocked via=none
+blocked.split.test SOA blocked via=none
+```
 
 #### 查詢 CAA 記錄與快取隔離
 
@@ -899,7 +934,7 @@ bin=./target/debug/kokorobox-dns
 "$bin" explain examples/advanced.json remote.example HTTPS --proxy off
 ```
 
-[explain](../src/explain.rs) 先編譯策略，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用策略的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA 或 1–65535 的十進位編號。
+[explain](../src/explain.rs) 先編譯策略，依產生的 dispatch 順序預測單筆 IN 查詢。名稱沿用策略的 ASCII 規則，可帶一個尾點。查詢類型接受 A、AAAA、PTR、CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA、NS、SOA 或 1–65535 的十進位編號。
 
 - JSON 固定標示 `mode: offline`。`route` 和 `reason` 分別指出處理路徑及原因，另列 `redirected`、`filter_exception` 和明確拒絕時的 `rcode`。靜態路徑不保證該記錄類型有答案。
 - CLI 和 Web 的試算在進入優先規則後才產生 `ordered_trace`。如果有匹配或標記提示，`matches` 依順序列出符合條件的規則編號與類型，只有第一條決定結果。`rule` 是從 1 起算的 `ordered_rules` 項次，包含 `nxdomain qtype:65`。轉址後以目標比對。提早命中過濾或本地答案時不掃描後續優先規則。
@@ -1219,7 +1254,7 @@ localhost A loopback cache=none suffix_ttl=none ttl=none
 }
 ```
 
-- 每行填大寫查詢類型、一個空格和後綴，最多 256 行。類型可用 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS。後綴至少兩段，包含自身與子網域，可用 `_acme-challenge` 等底線開頭的標籤。不加星號、前導點或尾點。同一類型與後綴組合不可重複，網域不分大小寫。
+- 每行填大寫查詢類型、一個空格和後綴，最多 256 行。類型可用 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS、NS、SOA。後綴至少兩段，包含自身與子網域，可用 `_acme-challenge` 等底線開頭的標籤。不加星號、前導點或尾點。同一類型與後綴組合不可重複，網域不分大小寫。
 - 依轉址後名稱和問題的 QTYPE 比對。同一行兩項都符合才命中，多行之間任一命中即略過。既有網域清單、全域查詢類型或 DDNS 仍能獨立觸發略過。重疊只計一次。靜態回答、過濾、分流與代理順序不變。
 - 已啟用快取的路徑若命中，不讀寫 MosDNS 快取，也不套用寫入上限，包含 NXDOMAIN 和 NODATA。一般回覆上限與 DDNS 上限仍有效。略過不會清空舊資料，也不會清除 AGH、用戶端或上游快取。
 - Web 與 CLI 的 `explain` 在路徑啟用快取且有此清單時顯示 `lookup.cache_bypass_rule_match`。批次試算以 `cache_rule=` 核對本清單，另以 `cache=` 核對所有原因合併後的結果。一旦結果不符，報告包含 `expected_cache_rule` 及 `cache_rule`。試算只檢查設定。省略或空清單沿用原有行為，正式 0.4.0 不認得新欄位。儲存草稿不套用至運行服務。
@@ -1250,7 +1285,7 @@ localhost A loopback cache_rule=none cache=none
 ```
 
 - [CAA 等高編號類型](#查詢-caa-記錄與快取隔離)自動略過快取，無需加入類型或網域與類型清單。
-- 可選 `A`、`AAAA`、`CNAME`、`MX`、`TXT`、`SRV`、`SVCB`、`HTTPS`，須使用大寫且不可重複。省略或空陣列保留原行為。比對問題的 QTYPE，例如 A 回覆中含 CNAME 仍按 A 判斷。PTR 另走本地處理。
+- 可選 `A`、`AAAA`、`CNAME`、`MX`、`TXT`、`SRV`、`SVCB`、`HTTPS`、`NS`、`SOA`，須使用大寫且不可重複。省略或空陣列保留原行為。比對問題的 QTYPE，例如 A 回覆中含 CNAME 仍按 A 判斷。PTR 另走本地處理。
 - 套用於所有網域及已啟用快取的路徑，包含具名群組、灰名單和備援。只要命中類型、網域或 DDNS 其中一項，便跳過 MosDNS 的快取讀寫和 `cache_ttl_max`，含負面回答。重疊只計一次略過。DDNS 和一般回覆 TTL 上限仍有效。本地紀錄、攔截、分流及上游選擇的優先順序不變。
 - `explain` 在有類型清單且該路徑啟用快取時回傳 `lookup.cache_bypass_type_match`。該路徑停用快取時仍為 `cache=off`，沒有上游查找時為 `cache=none`。以 `examples/policy.json` 合併上例，可作以下離線批次試算。
 
@@ -1668,7 +1703,7 @@ kokorobox status --json | "$bin" run "$policy" runtime/via-cli.json /absolute/pa
 }
 ```
 
-- `$dnstype=` 限用於以上兩種後綴格式，包含名稱本身與子網域。接受大寫 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA，以 `|` 分隔。空值、重複、數字、反選、其他修飾符或套在純網域與 Hosts 行都會被拒絕。關閉過濾時仍驗證語法。PTR 依原本的反查策略處理。
+- `$dnstype=` 限用於以上兩種後綴格式，包含名稱本身與子網域。接受大寫 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA、NS、SOA，以 `|` 分隔。空值、重複、數字、反選、其他修飾符或套在純網域與 Hosts 行都會被拒絕。關閉過濾時仍驗證語法。PTR 依原本的反查策略處理。
 - 同一名稱與類型只要有符合的例外，即可略過當次過濾，包括沒有指定類型的封鎖。未指定類型的例外也適用於指定類型的封鎖。例外不會跳過其他分流規則，轉址目標會再次過濾。`$dnstype=CNAME` 只看問題中的查詢類型。要檢查其他類型回覆中的 CNAME，請使用下一節的目標清單。預覽分列通用及限定類型的編譯項目數。多類型規則每類各計一次，同一類型的重複項目只計一次。
 - `filter.response` 適用於**所有封鎖**。建議選 `nodata`，由 MosDNS 回 NOERROR（RCODE 0）且不提供所求記錄，轉址可能保留 CNAME。預設 `nxdomain` 代表整個名稱不存在，下游快取可能影響其他類型。`refused` 代表拒絕查詢。請另行核對實際用戶端的快取及重試行為。
 - 可將範例的 `filter` 加入 [範例策略](../examples/policy.json)，在 Web 或 `kokorobox-dns route-check POLICY.json` 的標準輸入使用以下案例。另用 `kokorobox-dns explain POLICY.json media.example HTTPS` 檢查 `blocked` 與 `rcode: 0`。試算僅檢查後端設定，不發 DNS 查詢。AGH 的前端封鎖或快取可能先行回答。

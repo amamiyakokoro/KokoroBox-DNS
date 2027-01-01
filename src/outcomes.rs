@@ -632,10 +632,10 @@ mod tests {
         let mut p = policy();
         let members:Vec<_>=(1..=5).map(|n| json!({"transport":"dot","server_name":"one.test","dial_ip":format!("192.0.2.{n}"),"port":853})).collect();
         p["upstream_groups"] = json!([{"name":"edge","path":"direct","concurrent":2,"upstreams":members,
-            "retry_nodata_types":["CNAME","MX","TXT","SRV","SVCB","HTTPS","CAA"],"retry_rcodes":[]}]);
+            "retry_nodata_types":["CNAME","MX","TXT","SRV","SVCB","HTTPS","CAA","SOA"],"retry_rcodes":[]}]);
         p["default"] = json!("group:edge");
         for kind in [
-            "CNAME", "MX", "TXT", "SRV", "64", "HTTPS", "CAA", "257", "A", "AAAA", "2",
+            "CNAME", "MX", "TXT", "SRV", "64", "HTTPS", "CAA", "257", "SOA", "6", "A", "AAAA", "2",
         ] {
             let active = !matches!(kind, "A" | "AAAA" | "2");
             let sample = run(

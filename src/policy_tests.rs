@@ -1554,6 +1554,8 @@ fn typed_routes_are_strict_and_keep_group_limits() {
     let kinds = [
         ("A", 1),
         ("AAAA", 28),
+        ("NS", 2),
+        ("SOA", 6),
         ("CNAME", 5),
         ("MX", 15),
         ("TXT", 16),
@@ -2877,7 +2879,9 @@ fn scoped_bypass_pairs_are_strict_and_legacy_defaults_are_stable() {
         p["resolution"]["cache_bypass_rules"] = json!(rows);
         assert_eq!(compile(p.clone()).is_ok(), n == 256);
     }
-    let kinds = ["A", "AAAA", "TXT", "CNAME", "MX", "SRV", "SVCB", "HTTPS"];
+    let kinds = [
+        "A", "AAAA", "TXT", "CNAME", "MX", "SRV", "SVCB", "HTTPS", "NS", "SOA",
+    ];
     let rows: Vec<_> = kinds.iter().map(|t| format!("{t} One.Test")).collect();
     p["resolution"]["cache_bypass_rules"] = json!(rows);
     let model: Policy = serde_json::from_value(p).unwrap();

@@ -421,7 +421,7 @@ fn localized_help_keeps_the_same_syntax() {
             "ptr_ttl=0s..86400s|none",
             "binding=owner|target|mixed|none",
             "srv=targets|unavailable|none",
-            "A|AAAA|CNAME|PTR|MX|TXT|SRV|SVCB|HTTPS|CAA",
+            "A|AAAA|CNAME|PTR|MX|TXT|SRV|SVCB|HTTPS|CAA|NS|SOA",
             "threshold=1ms..5000ms|none",
             "cache_ttl=1s..86400s",
             "ttl=1s..86400s",
@@ -541,9 +541,13 @@ fn typed_filter_cli_explain_and_validation() {
     let source = dir.join("policy.json");
     let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
     p["filter"] = serde_json::json!({"enabled":true,"response":"nodata",
-        "rules":["||ads.example^$dnstype=HTTPS|SVCB|CAA","@@||ok.ads.example^$dnstype=HTTPS|CAA"]});
+        "rules":["||ads.example^$dnstype=HTTPS|SVCB|CAA|NS|SOA","@@||ok.ads.example^$dnstype=HTTPS|CAA|SOA"]});
     std::fs::write(&source, p.to_string()).unwrap();
     for (name, kind, route, exception) in [
+        ("ads.example", "ns", "blocked", false),
+        ("ads.example", "SOA", "blocked", false),
+        ("ok.ads.example", "6", "remote", true),
+        ("ok.ads.example", "2", "blocked", false),
         ("ads.example", "svcb", "blocked", false),
         ("ads.example", "caa", "blocked", false),
         ("ok.ads.example", "257", "remote", true),

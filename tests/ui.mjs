@@ -21,7 +21,7 @@ const ids = new Map(Array.from(html.matchAll(/\bid="([^"]+)"/g), m => [m[1], {..
 function get(id) { assert(ids.has(id), id); return ids.get(id); }
 const typeBoxes = Array.from(html.matchAll(/<input id="(bypass_[A-Z]+)" [^>]*value="([A-Z]+)"/g),
   ([,id,value]) => Object.assign(get(id), {type:"checkbox",value,checked:false}));
-assert.deepEqual(typeBoxes.map(box => box.value), ["A","AAAA","CNAME","MX","TXT","SRV","SVCB","HTTPS"]);
+assert.deepEqual(typeBoxes.map(box => box.value), ["A","AAAA","CNAME","MX","TXT","SRV","SVCB","HTTPS","NS","SOA"]);
 get("cache_bypass_types").elements = typeBoxes;
 const tabs = Array.from(html.matchAll(/data-view="([^"]+)"/g), m => ({...element(), dataset:{view:m[1]}}));
 const show = id => {

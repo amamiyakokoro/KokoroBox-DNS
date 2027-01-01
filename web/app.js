@@ -201,7 +201,7 @@ const retryCodes = ["SERVFAIL","REFUSED","NXDOMAIN"];
 function validRetryCodes(codes) {
   return Array.isArray(codes) && codes.every(code => retryCodes.includes(code)) && new Set(codes).size === codes.length;
 }
-const nodataTypes = ["CNAME","MX","TXT","SRV","SVCB","HTTPS","CAA"];
+const nodataTypes = ["CNAME","MX","TXT","SRV","SVCB","HTTPS","CAA","NS","SOA"];
 function retriesNodata({lookup, qtype}) {
   const types = lookup.retry_nodata_types;
   const families = lookup.retry_address_types;
@@ -599,7 +599,7 @@ function updateField(field, value) {
 }
 function splitRule(line) {
   if (line === "nxdomain qtype:65") return {action:"nxdomain", kind:"qtype", value:"65"};
-  const match = /^(local|remote|gray|fallback|nodata|refused|nxdomain|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT|SRV|CAA) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
+  const match = /^(local|remote|gray|fallback|nodata|refused|nxdomain|group:[a-z][a-z0-9-]{0,31}) (?:qtype:(A|AAAA|HTTPS|SVCB|CNAME|MX|TXT|SRV|CAA|NS|SOA) )?(domain|full|keyword|wildcard|regexp):(.+)$/.exec(line);
   if (!match) return null;
   const [,action,qtype,kind,value] = match;
   return {action,qtype,kind,value};
@@ -1205,7 +1205,7 @@ async function cacheNext(mode) {
 }
 el("skip_snapshot").onclick = () => cacheNext("cold");
 el("keep_snapshot").onclick = () => cacheNext("save");
-const recordTypes = {1:"A", 5:"CNAME", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA", 33:"SRV", 64:"SVCB", 65:"HTTPS", 257:"CAA"};
+const recordTypes = {1:"A", 2:"NS", 5:"CNAME", 6:"SOA", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA", 33:"SRV", 64:"SVCB", 65:"HTTPS", 257:"CAA"};
 function describeAnswer(result) {
   const lines = [result.transport.toUpperCase() + " · 127.0.0.1:" + result.listen_port +
     " · " + result.status + " (" + result.rcode + ") · " + (result.elapsed_us / 1000).toFixed(2) + " ms"];
@@ -1215,11 +1215,20 @@ function describeAnswer(result) {
       lines.push([r.owner, recordTypes[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
     }
     if (result.answer_count > result.answers.length) lines.push(t("只顯示前 64 筆回答。"));
-    else if ([64,65,257].includes(result.qtype) && result.rcode === 0 &&
+    else if ([2,6,64,65,257].includes(result.qtype) && result.rcode === 0 &&
              !result.answers.some(r => r.type === result.qtype)) {
       lines.push(t("回覆未包含所查的 {0} 記錄。",recordTypes[result.qtype]));
     }
-    if (result.soa_ttl != null) lines.push("SOA TTL ≤ " + result.soa_ttl + " s");
+    const negative = result.negative_soa;
+    if (negative && result.answer_count === 0 && !result.answers.length &&
+        ((result.rcode === 0 && result.status === "NODATA") || (result.rcode === 3 && result.status === "NXDOMAIN")) &&
+        [negative.ttl,negative.minimum].every(n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff) &&
+        result.soa_ttl === Math.min(negative.ttl, negative.minimum)) {
+      lines.push(t("負面回答的 SOA · TTL {0} 秒 · MINIMUM {1} 秒 · 較小值 {2} 秒。實際快取時間未知。",
+        negative.ttl,negative.minimum,result.soa_ttl));
+    } else if (negative !== undefined || result.soa_ttl != null) {
+      lines.push(t("無法從這份回覆判定負快取時間。"));
+    }
   }
   return lines.join("\n");
 }

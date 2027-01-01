@@ -113,9 +113,9 @@ impl Language {
             crate::explain::INVALID_ANSWER => ("請輸入 1 至 32 個與 A 或 AAAA 相符的回覆 IP，限 2048 位元組","请输入 1 至 32 个与 A 或 AAAA 匹配的响应 IP，限 2048 字节"),
             "--answer-ips and --proxy on both require stdin" => ("--answer-ips 和 --proxy on 都需要標準輸入，無法併用","--answer-ips 和 --proxy on 都需要标准输入，无法同时使用"),
             "invalid query name" => ("查詢名稱無效", "查询名称无效"),
-            "expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS, CAA or 1..65535" => (
-                "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS、CAA 或 1..65535",
-                "查询类型须为 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS、CAA 或 1..65535",
+            "expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS, CAA, NS, SOA or 1..65535" => (
+                "查詢類型須為 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS、CAA、NS、SOA 或 1..65535",
+                "查询类型须为 A、AAAA、CNAME、PTR、MX、TXT、SRV、SVCB、HTTPS、CAA、NS、SOA 或 1..65535",
             ),
             "missing plugins" => ("缺少外掛清單", "缺少插件清单"),
             "missing tag" => ("缺少外掛標籤", "缺少插件标签"),
@@ -192,8 +192,8 @@ impl Language {
                 "同步待命需要至少两批上游",
             ),
             "invalid group retry_nodata_types" => (
-                "請指定不重複的 CNAME、MX、TXT、SRV、SVCB、HTTPS 或 CAA",
-                "请指定不重复的 CNAME、MX、TXT、SRV、SVCB、HTTPS 或 CAA",
+                "請指定不重複的 CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA、NS 或 SOA",
+                "请指定不重复的 CNAME、MX、TXT、SRV、SVCB、HTTPS、CAA、NS 或 SOA",
             ),
             "retry_nodata_types requires a backup batch" => (
                 "按類型備援需要至少兩批上游",
@@ -336,9 +336,9 @@ impl Language {
                 "请填入大写查询类型、空格和有效域名后缀，组合不可重复",
             ),
             "cache_bypass_rules allows at most 256 rows" => ("網域與類型快取規則最多 256 筆","域名与类型缓存规则最多 256 条"),
-            "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SRV, SVCB or HTTPS names" => (
-                "略過快取的類型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS，不可重複",
-                "跳过缓存的类型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB 或 HTTPS，不可重复",
+            "cache_bypass_types requires unique A, AAAA, CNAME, MX, TXT, SRV, SVCB, HTTPS, NS or SOA names" => (
+                "略過快取的類型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS、NS 或 SOA，不可重複",
+                "跳过缓存的类型限 A、AAAA、CNAME、MX、TXT、SRV、SVCB、HTTPS、NS 或 SOA，不可重复",
             ),
             "cache_bypass_domains requires valid domain suffixes" => (
                 "略過快取清單須使用有效網域後綴",

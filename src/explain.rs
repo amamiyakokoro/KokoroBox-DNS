@@ -1065,8 +1065,9 @@ fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
     if !valid_name(&query) && !crate::records::valid_rr_owner(&query) {
         return Err("invalid query name");
     }
-    let kind = qtype(kind)
-        .ok_or("expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS, CAA or 1..65535")?;
+    let kind = qtype(kind).ok_or(
+        "expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS, CAA, NS, SOA or 1..65535",
+    )?;
     Ok((query, kind))
 }
 

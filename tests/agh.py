@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -486,7 +487,7 @@ def typed_retry_checks(root, core, agh, openssl):
             Relay(first.addr, secondary=second.addr) as relay:
         nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
                  for s,n in [(first,"local.test"),(second,"resolver.test")]]
-        types = ["HTTPS","MX","CNAME","TXT","SRV","SVCB","CAA"]
+        types = ["HTTPS","MX","CNAME","TXT","SRV","SVCB","CAA","NS","SOA"]
         group = dict(name="edge", path="require_socks5", upstreams=nodes, threshold_ms=2500,
                      retry_nodata_types=types, retry_rcodes=[])
         with start(root, core, trusted, first, second, relay, True, "resolver.test",
@@ -496,7 +497,9 @@ def typed_retry_checks(root, core, agh, openssl):
                    ordered=["group:edge domain:edge.test","group:web domain:web.test",
                             "group:ipv4 domain:ipv4.test","group:ipv6 domain:ipv6.test"]) as backend, \
                 frontend(root, agh, backend, cache=True) as front:
-            for kind, values in [(5,[]),(15,[b"\0\x0a\x04mail\x04test\0"]),(16,["backup"]),
+            for kind, values in [(2,[b"\x02ns\x04test\0"]),
+                                 (6,[b"\x02ns\x04test\0\x04mail\x04test\0" + struct.pack("!5I",1,2,3,4,5)]),
+                                 (5,[]),(15,[b"\0\x0a\x04mail\x04test\0"]),(16,["backup"]),
                                  (33,[(0,1,443,"srv.test")]),(64,[b"\0\x01\0"]),
                                  (65,[b"\0\x01\0"]),(257,[b"\0\x05issueca.test"])]:
                 key = (f"data{kind}.edge.test",kind)
@@ -558,7 +561,7 @@ def typed_retry_checks(root, core, agh, openssl):
         assert not (relay.errors or first.errors or second.errors)
         assert set(relay.targets) == {first.addr,second.addr}
         assert sorted(first.peers + second.peers) == sorted(relay.peers)
-    print("PASS typed NODATA: 7 types, terminal reply, aliases, RCODEs, SOCKS5 DoT/DoH and both caches",flush=True)
+    print("PASS typed NODATA: 9 types, terminal reply, aliases, RCODEs, SOCKS5 DoT/DoH and both caches",flush=True)
 
 
 def route_cache_checks(root, core, agh, openssl):
@@ -617,6 +620,58 @@ def route_cache_checks(root, core, agh, openssl):
                 assert sent == udp_sent() and server.questions.count((name,1)) == 2
         check_connections(local, remote, relay, True)
     print("PASS route cache: local, remote, gray, fallback, DDNS, TTL, counts and independent AGH hits",flush=True)
+
+
+def zone_checks(root, core, agh, openssl):
+    """Compare actual upstream requests with managed query output and the AGH path."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    opts = dict(cache_entries=512, cache_bypass_rules=["SOA split.test"])
+    rules = ["remote qtype:SOA domain:split.test", "local qtype:NS domain:split.test"]
+    filtering = dict(enabled=True, response="nodata", rules=["||blocked.split.test^$dnstype=NS|SOA"])
+    ns = b"\x02ns\x05split\x04test\0"
+    zone = ns + b"\x0ahostmaster\x05split\x04test\0"
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  opts, ordered=rules, filtering=filtering) as backend, \
+            frontend(root, agh, backend, cache=False) as front:
+        session = root / "policy.web" / "session.json"
+        def ask(name, kind, tcp):
+            result = json.loads(subprocess.check_output([CLI,"query",session,name,kind,
+                                "tcp" if tcp else "udp"],timeout=10))
+            assert not result["truncated"]
+            return result
+        name = "split.test"
+        local.records[name,2] = (0,60,[ns])
+        for tcp in (False,True):
+            serial = 4294967294 + int(tcp)
+            remote.records[name,6] = (0,60,[zone + struct.pack("!5I",serial,3600,600,86400,0)])
+            for kind, qtype, value in [("NS",2,"ns.split.test."),
+                    ("SOA",6,f"ns.split.test. hostmaster.split.test. {serial} 3600 600 86400 0")]:
+                r = ask(name,kind,tcp)
+                row, = r["answers"]
+                assert r["status"] == "NOERROR" and r["qtype"] == row["type"] == qtype
+                assert row["value"] == value and row["ttl"] > 0 and r["soa_ttl"] is None, r
+                assert "negative_soa" not in r
+                wire, = answers(front,tcp,name,qtype)
+                assert wire[0] == qtype and wire[1] > 0
+                if qtype == 6:
+                    assert wire[2][-20:] == struct.pack("!5I",serial,3600,600,86400,0)
+                assert not answers(backend,tcp,"blocked.split.test",qtype)
+        assert local.questions == [(name,2)],local.questions
+        assert remote.questions == [(name,6)]*4,remote.questions
+        for code,status in [(0,"NODATA"),(3,"NXDOMAIN")]:
+            negative = f"missing{code}.split.test"
+            remote.records[negative,6] = (code,47,[])
+            r = ask(negative,"SOA",bool(code))
+            assert r["status"] == status and not r["answers"],r
+            assert r["negative_soa"] == dict(ttl=47,minimum=47) and r["soa_ttl"] == 47,r
+            assert "hostmaster" not in json.dumps(r)
+    check_connections(local, remote, relay, True)
+    print("PASS zone queries: NS cached, SOA serial refresh, managed CLI + AGH UDP/TCP, typed filter, DoT/SOCKS5 DoH, negative SOA",flush=True)
 
 
 def caa_checks(root, core, agh, openssl):
@@ -1273,6 +1328,8 @@ if __name__ == "__main__":
         typed_retry_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         route_cache_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        zone_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         caa_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

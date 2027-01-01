@@ -46,7 +46,7 @@ kokorobox-dns plan SESSION.json
 kokorobox-dns prepare SESSION.json REVISION
 kokorobox-dns metrics SESSION.json
 kokorobox-dns upstream-stats < LOG_WINDOW
-kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR|MX|TXT|SRV|SVCB|HTTPS|CAA udp|tcp
+kokorobox-dns query SESSION.json NAME A|AAAA|CNAME|PTR|MX|TXT|SRV|SVCB|HTTPS|CAA|NS|SOA udp|tcp
 kokorobox-dns diagnose SESSION.json NAME
 kokorobox-dns status SESSION.json [NAME QTYPE]
 kokorobox-dns status SESSION.json NAME A|AAAA --answer-ips < IPS.txt
@@ -81,6 +81,7 @@ plan compares startup and saved policy. prepare writes candidate and rollback fi
 metrics summarizes queries, cache and forwards from --web-log. upstream-stats reads up to 512 KiB on stdin.
 diagnose sends four live A/AAAA queries over UDP and TCP. Inspect each result.
 query sends one real lookup to the managed DNS listener. It may contact upstreams.
+NS shows nameservers. SOA shows primary, mailbox, serial, refresh, retry, expire and minimum.
 CAA shows flags, tag and quoted value. Types above 255 bypass the MosDNS cache.
 SVCB and HTTPS show advertised targets and service hints only. No service connection is tested.
 status shows the managed child and saved draft, or predicts a route using the startup policy.
@@ -137,6 +138,7 @@ plan 比較啟動策略與已儲存草稿。prepare 只產生候選和回退檔�
 metrics 彙整 --web-log 中的查詢、快取與轉送。upstream-stats 從標準輸入讀取最多 512 KiB。
 diagnose 透過 UDP、TCP 實際查詢 A 和 AAAA，共四次。請核對各項結果。
 query 對受管 DNS 執行一次實際查詢，可能連到上游。
+NS 顯示名稱伺服器。SOA 顯示主伺服器、信箱、序號、刷新、重試、到期與最小值。
 CAA 顯示旗標、標籤與引號內的值。類型編號大於 255 時略過 MosDNS 快取。
 SVCB 與 HTTPS 只顯示回覆中的目標與服務提示，不測試服務連線。
 status 顯示受管程序及已儲存草稿，或依啟動策略試算分流。
@@ -192,6 +194,7 @@ plan 比较启动策略与已保存草稿。prepare 只生成候选和回退文�
 metrics 汇总 --web-log 中的查询、缓存和转发。upstream-stats 从标准输入读取最多 512 KiB。
 diagnose 通过 UDP、TCP 实际查询 A 和 AAAA，共四次。请核对各项结果。
 query 对受管 DNS 执行一次实际查询，可能连接上游。
+NS 显示名称服务器。SOA 显示主服务器、邮箱、序列号、刷新、重试、过期和最小值。
 CAA 显示标志、标签和引号内的值。类型编号大于 255 时跳过 MosDNS 缓存。
 SVCB 和 HTTPS 只显示响应中的目标和服务提示，不测试服务连接。
 status 显示受管进程及已保存草稿，或按启动策略试算分流。

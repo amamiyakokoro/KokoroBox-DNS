@@ -947,7 +947,7 @@ def check_typed_routes(tab, lang):
     assert tab.js("""(() => {
         const c=el('rule_qtype'); c.focus();
         return document.activeElement===c && c.labels.length===1 && !c.value &&
-            c.getAttribute('aria-describedby')==='rule_scope_hint' && c.options.length===10 && [...c.options].some(o=>o.value==='CAA');
+            c.getAttribute('aria-describedby')==='rule_scope_hint' && c.options.length===12 && ['CAA','NS','SOA'].every(t=>[...c.options].some(o=>o.value===t));
     })()""")
     assert tab.js("el('rule_qtype').labels[0].textContent") == {
         "en":"Record type constraint", "zh-Hans":"限定记录类型","zh-Hant":"限定記錄類型"}[lang]
@@ -973,6 +973,14 @@ def check_typed_routes(tab, lang):
     tab.click("#rule_apply")
     assert not tab.text("test_result")
     assert "#1 wildcard · A" in trial("A")
+    for kind in ("NS","SOA"):
+        tab.click("#show_priority")
+        tab.click(".rule-edit")
+        set_type("rule_qtype",kind)
+        tab.click("#rule_apply")
+        assert "#1 wildcard · "+kind in trial(kind)
+        assert "#1 wildcard" not in trial("A")
+    print("PASS zone routing, labels and negative SOA evidence",lang,flush=True)
     tab.click("#show_priority")
     tab.click(".rule-edit")
     set_type("rule_kind","qtype")
@@ -1313,17 +1321,25 @@ def check_languages(tab, editor, tmp):
         assert tab.js("el('listen_port').value") == port and not tab.text("edit_state")
         assert original in tab.text("notice")
         check_overview(tab, lang, hasattr(editor, "pid"))
-        assert tab.js("el('live_kind').getAttribute('aria-describedby')==='live_binding_hint' && el('live_kind').labels.length===1")
+        assert tab.js("el('live_kind').getAttribute('aria-describedby')==='live_binding_hint live_zone_hint' && el('live_kind').labels.length===1")
         assert {"en":"Connectivity is untested","zh-Hant":"未測試連線","zh-Hans":"未测试连接"}[lang] in tab.text("live_binding_hint")
         assert "CAA" in tab.text("live_binding_hint")
+        assert {"en":"nameservers","zh-Hant":"名稱伺服器","zh-Hans":"名称服务器"}[lang] in tab.text("live_zone_hint")
         assert tab.js("""['live_kind','typed_kind','test_qtype'].every(id=>el(id).labels.length===1 &&
-            [...el(id).options].some(o=>o.value==='CAA'))""")
+            ['CAA','NS','SOA'].every(t=>[...el(id).options].some(o=>o.value===t)))""")
         assert tab.js("el('live_result').getAttribute('aria-atomic')==='true'")
         alias_only = dict(transport="udp", listen_port=15353, status="NOERROR", rcode=0, elapsed_us=0,
                           qtype=64, answers=[dict(owner="a.test.",type=5,value="b.test.",ttl=1)], answer_count=1)
         marker = {"en":"contains no SVCB", "zh-Hant":"未包含所查的 SVCB", "zh-Hans":"没有所查的 SVCB"}[lang]
         assert marker in tab.js(f"describeAnswer({json.dumps(alias_only)})")
         assert marker.replace("SVCB","CAA") in tab.js(f"describeAnswer({json.dumps(dict(alias_only,qtype=257))})")
+        for kind,code in [("SOA",6),("NS",2)]:
+            assert marker.replace("SVCB",kind) in tab.js(f"describeAnswer({json.dumps(dict(alias_only,qtype=code))})")
+        neg = dict(alias_only,qtype=6,status="NODATA",answers=[],answer_count=0,soa_ttl=0,negative_soa=dict(ttl=35,minimum=0))
+        text = tab.js(f"describeAnswer({json.dumps(neg)})")
+        assert "TTL 35" in text and "MINIMUM 0" in text and {"en":"lower value 0","zh-Hant":"較小值 0","zh-Hans":"较小值 0"}[lang] in text,text
+        for bad in [dict(truncated=True),dict(negative_soa={}),dict(soa_ttl=35),dict(rcode=2),dict(answer_count=1)]:
+            assert "MINIMUM" not in tab.js(f"describeAnswer({json.dumps({**neg,**bad})})")
         for partial in [dict(answer_count=65), dict(truncated=True), dict(status="REFUSED",rcode=5)]:
             assert marker not in tab.js(f"describeAnswer({json.dumps(dict(alias_only,**partial))})")
         assert tab.text("show_route_test") == {"en":"Test routing","zh-Hant":"分流試算","zh-Hans":"分流试算"}[lang]
@@ -1450,7 +1466,7 @@ def check_languages(tab, editor, tmp):
         assert "AGH" in tab.text("bypass_hint")
         assert tab.js("""el('cache_bypass_types').getAttribute('aria-describedby') === 'bypass_type_hint'
             && el('cache_bypass_types').querySelector('legend').textContent.length > 0
-            && el('cache_bypass_types').elements.length === 8
+            && el('cache_bypass_types').elements.length === 10
             && Array.from(el('cache_bypass_types').elements).every(b =>
                b.labels.length === 1 && b.getAttribute('role') === 'switch' && !b.checked)""")
         assert "AGH" in tab.text("bypass_type_hint")
@@ -1890,7 +1906,7 @@ def check_languages(tab, editor, tmp):
         assert tab.js("""(() => {
             const fields = [...el('group_list').querySelectorAll('.nodata-retries input')];
             fields[5].focus();
-            return fields.length===7 && document.activeElement===fields[5] && fields.every(c =>
+            return fields.length===9 && document.activeElement===fields[5] && fields.every(c =>
                 !c.disabled && !c.checked && c.labels.length===1 && c.getAttribute('role')==='switch' &&
                 c.getAttribute('aria-describedby')==='nodata_hint');
         })()""")
@@ -2610,6 +2626,9 @@ def live_lookup(tab, root):
             assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
             for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example."),
                                             ("SRV",33,b"\x00\x01\x00\x02\x01\xbb\x03api\x04test\x00","1 2 443 api.test."),
+                                            ("NS",2,b"\x02ns\xc0\x0c","ns.isolated.example."),
+                                            ("SOA",6,b"\x02ns\xc0\x0c\x03<b>\xc0\x0c"+b"\xff"*4+b"\x00"*16,
+                                             "ns.isolated.example. <b>.isolated.example. 4294967295 0 0 0 0"),
                                             ("CAA",257,b"\x80\x05issue<b>\n",'128 issue "<b>\\010"'),
                                             ("SVCB",64,b"\0\0\x03api\x04test\0","0 api.test."),
                                             ("HTTPS",65,b"\0\1\0\0\1\0\4\3<b>\0\3\0\2\1\xbb","1 . alpn=<b> port=443")]:
@@ -2623,6 +2642,20 @@ def live_lookup(tab, root):
                 tab.wait("el('live_result').textContent.includes('TTL 0 s')")
                 assert shown in tab.text("live_result") and kind in tab.text("live_result")
                 assert tab.js("!el('live_result').children.length")
+            tab.fill("live_kind","SOA")
+            tab.click("#live_send")
+            packet,peer = udp.recvfrom(512)
+            assert packet[12:] == question("isolated.example",6)[12:]
+            data = b"\x02ns\xc0\x0c\x04mail\xc0\x0c"+bytes(20)
+            wire = (packet[:2]+b"\x81\x80\x00\x01\x00\x00\x00\x01\x00\x00"+packet[12:]
+                    + b"\xc0\x0c\0\6\0\1\0\0\0\x2a\0"+bytes([len(data)])+data)
+            udp.sendto(wire,peer)
+            tab.wait("el('live_result').textContent.includes('MINIMUM 0')")
+            text = tab.text("live_result")
+            assert "TTL 42" in text and "NODATA" in text and "較小值 0" in text and "mail" not in text,text
+            assert "4294967295" not in text and "alpn=" not in text
+            print("PASS live NS/SOA, inert mailbox text and authority-only negative TTL zero",flush=True)
+            tab.fill("live_kind","HTTPS")
             # Do not mistake an empty response, truncation or a malformed
             # parameter for a usable service. No automatic TCP retries.
             for flags, data, marker in [(b"\x81\x80", None, "未包含所查的 HTTPS"),
