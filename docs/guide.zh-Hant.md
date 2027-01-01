@@ -962,7 +962,7 @@ CASES
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
 - `ptr_source=manual|hosts|local_rr|none` 核對靜態反查來源。`ptr_ttl=0s..86400s|none` 核對 PTR 自身的 TTL，須帶秒數單位。`none` 表示未走靜態反查。參閱[從本地位址產生 PTR](#從本地位址產生-ptr)。
 - `local_count=` 核對 `records.local_rr` 中所查類型的配置筆數。1–4 表示有紀錄，0 表示名稱已匹配但該類型沒有紀錄，`none` 表示未使用這條路徑（含 Hosts）。不計轉址的 CNAME，不核對位址內容。
-- `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx) 或 [SRV](#本地-srv-服務探索) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
+- `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索) 或 [HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
 - `group_cname=` 核對[群組 CNAME 拒絕清單](#按群組拒絕-cname-目標)。啟用填 `deny`，群組未啟用填 `off`，未選用群組填 `none`。不核對清單內容或全域過濾。
 - `group_ips=` 核對[群組回覆 IP 清單](#按群組拒絕回覆-ip)的啟用狀態。只啟用允許或拒絕清單分別填 `allow` 或 `deny`，同時啟用填 `both`，選中群組但兩者都停用填 `off`，未選用群組填 `none`。不包含全域拒絕清單，也不核對網段內容。
@@ -1269,7 +1269,7 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 | `records` 欄位 | 語法與處理 |
 |---|---|
 | `hosts` | `nas.home.arpa 192.0.2.5 2001:db8::5`。精確匹配，僅接受一筆主機名配一個或多個位址。未設定的記錄類型回空答案，不轉發。 |
-| `local_rr` | 開發版支援[自訂 TTL 的 A／AAAA](#本地位址與-ttl)、[TXT 及 MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)。TXT 及 MX 可與同名的精確 Hosts 並存。 |
+| `local_rr` | 開發版支援[自訂 TTL 的 A／AAAA](#本地位址與-ttl)、[TXT 及 MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)、[HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄)。TXT、MX、HTTPS 及 SVCB 可與同名的精確 Hosts 並存。 |
 | `wildcard_hosts` | `*.lab.home.arpa 192.0.2.7 2001:db8::7`。僅限最左側一個完整標籤，固定後綴至少兩段，不能重複，最多 256 筆。 |
 | `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。找不到本地記錄時預設回 REFUSED。 |
 | `ptr_nxdomain` | 開發版選填反向區後綴陣列，例如 `["127.in-addr.arpa","ip6.arpa"]`。靜態 PTR 優先，命中此區的其餘 PTR 回 NXDOMAIN。未命中仍拒絕，不向上游轉發。 |
@@ -1283,7 +1283,7 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 
 **0.4.0 之後的開發版**。若希望正查與反查一起維護，在 Web「本地紀錄 → 反向解析」勾選「從本地 A／AAAA 產生 PTR」，或在下節範例的 `records` 內加入 `"ptr_from_local_rr": true`。此開關預設關閉，與 `ptr_from_hosts` 分開控制。
 
-- 每個位址各產生一筆 PTR。手動 `ptr` 優先，固定 60 秒。精確 Hosts 衍生的 PTR 也是 60 秒，`local_rr` 衍生的 PTR 則沿用各自的 0–86400 秒。停用 Hosts 不影響後者。別名、萬用字元、TXT、MX 和 SRV 不參與。
+- 每個位址各產生一筆 PTR。手動 `ptr` 優先，固定 60 秒。精確 Hosts 衍生的 PTR 也是 60 秒，`local_rr` 衍生的 PTR 則沿用各自的 0–86400 秒。停用 Hosts 不影響後者。別名、萬用字元、TXT、MX、SRV、HTTPS 和 SVCB 不參與。
 - 若啟用的來源中有多個名稱共用同一 IP，請以 `ptr` 指定反查名稱，否則策略檢查失敗。靜態反查先於 `ptr_nxdomain` 和過濾。即使正查遭封鎖，反查仍可能顯示該名稱。
 - 在下節範例開啟此選項後，可用 `route-check` 或 Web 批次試算核對下列三筆。第一筆有明列反查，第二筆沿用 A 的零秒，第三筆沒有靜態反查。
 
@@ -1297,7 +1297,7 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 
 #### 本地位址與 TTL
 
-**0.4.0 之後的開發版**。若同一個服務的 IPv4 經常變更、IPv6 相對穩定，可為兩種位址設定不同的保留時間。在 Web「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV」每行填一筆，或將以下內容合併至策略。預覽與儲存只影響草稿。
+**0.4.0 之後的開發版**。若同一個服務的 IPv4 經常變更、IPv6 相對穩定，可為兩種位址設定不同的保留時間。在 Web「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB」每行填一筆，或將以下內容合併至策略。預覽與儲存只影響草稿。
 
 ```json
 {
@@ -1327,9 +1327,43 @@ v4.home.arpa AAAA static local_rr=nodata local_count=0
 
 [核心測試](../tests/trusted.py) 以 UDP 和 TCP 查詢多筆位址、別名、PTR 與缺少類型，並檢查合成上游沒有收到本地查詢。[雙核心測試](../tests/agh.py) 在前端快取關閉時核對 0 和 86400 秒的回覆及 AGH 過濾與重寫優先序。這些測試無法保證其他前端或用戶端的快取期限。
 
+#### 本地 HTTPS 與 SVCB 服務記錄
+
+**0.4.0 之後的開發版**。要讓支援服務探索的用戶端取得非標準連接埠或可用協定，可在「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB」每行填一筆，或合併下例。儲存草稿不會套用到執行中的服務。
+
+```json
+{
+  "records": {
+    "hosts": ["office.home.arpa 192.0.2.7 2001:db8::7"],
+    "local_rr": [
+      "office.home.arpa 0 HTTPS 1 . alpn=h2,h3 port=8443",
+      "office.home.arpa 0 HTTPS 2 spare.home.arpa port=65535",
+      "_dns.home.arpa 60 SVCB 1 ns.home.arpa alpn=dot,doq port=853",
+      "edge.test 30 HTTPS 1 ."
+    ]
+  }
+}
+```
+
+- 每列依序為名稱、TTL 秒數（0–86400）、大寫類型、優先值、服務目標及選填參數。欄位間用一個空格。同名同類型最多四筆，TTL 須一致，正規化後不可重複。
+- 僅支援 ServiceMode。優先值與選填的 `port` 均為 1–65535 的十進位整數，不加正號或前導零。較小優先值較優先，用戶端決定如何選擇。目標 `.` 代表記錄本身。名稱含底線時必須指定主機。名稱及指定主機至少兩段，省略尾點。
+- `alpn` 與 `port` 各至多一次，順序不限。ALPN 用逗號分隔 1–8 個不同的協定識別碼，區分大小寫，每個限 1–32 個 ASCII 英數字或 `-./`，不加引號。不接受優先值 0 的 AliasMode、位址提示、ECH、其他參數或任意區域檔語法。
+- 過濾、私有區保護及轉址仍然適用。可與精確 Hosts 同名。停用 Hosts 仍保留這些服務記錄。精確名稱缺少所查類型時回空答案，不向萬用字元或上游補查。AGH 可能先攔截或快取。請另行設定並核對服務主機的 A／AAAA。
+- Web 與 CLI 試算只顯示目標類別、筆數和 TTL。批次用 `binding=owner` 核對全為 `.`，`target` 核對全為明列主機，`mixed` 核對兩者並存。明列與原名相同的主機也算 `target`。`none` 只表示這次查詢沒有本地服務記錄答案，請搭配路徑及 `local_rr=` 區分空答案、其他類型與轉送。
+
+```text
+office.home.arpa HTTPS static binding=mixed local_rr=0s local_count=2 via=none
+office.home.arpa SVCB static binding=none local_rr=nodata
+office.home.arpa A static binding=none local_rr=none
+_dns.home.arpa SVCB static binding=target local_rr=60s
+edge.test HTTPS static binding=owner local_rr=30s
+```
+
+試算不發出查詢。要確認 DNS 回覆的實際參數，請在受控實例[手動查詢 HTTPS 與 SVCB](#查詢-https-與-svcb-記錄)。提供記錄不會開啟服務埠或改變 MosDNS 的上游。DNS 回答無法證明目標可用、TLS 憑證有效或用戶端採用了這些參數。
+
 #### 本地 SRV 服務探索
 
-**0.4.0 之後的開發版**。服務探索可以讓用戶端從 DNS 取得一組主機和連接埠。在「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV」每行填入一筆，或合併以下策略。儲存草稿不會套用到執行中的服務。
+**0.4.0 之後的開發版**。服務探索可以讓用戶端從 DNS 取得一組主機和連接埠。在「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB」每行填入一筆，或合併以下策略。儲存草稿不會套用到執行中的服務。
 
 ```json
 {
@@ -1360,7 +1394,7 @@ _sip._tcp.home.arpa AAAA static local_rr=nodata srv=none
 
 #### 本地 TXT 及 MX
 
-**0.4.0 之後的開發版**。在「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV」每行輸入一筆，或將下例合併至策略。Web 儲存只產生草稿，必須另外啟用新設定才會改變查詢結果。省略或清空清單可保留原本的解析行為。
+**0.4.0 之後的開發版**。在「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB」每行輸入一筆，或將下例合併至策略。Web 儲存只產生草稿，必須另外啟用新設定才會改變查詢結果。省略或清空清單可保留原本的解析行為。
 
 ```json
 {

@@ -638,6 +638,58 @@ def caa_checks(root, core, agh, openssl):
     print("PASS CAA: managed CLI, AGH UDP/TCP, A cache isolation, bypass counts, TTL, typed filter and DoT/proxied DoH split", flush=True)
 
 
+def local_binding_checks(root, core, agh, openssl):
+    """Exercise arbitrary service records without connecting to advertised services."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    site = "office.home.arpa"
+    dns = "_dns.home.arpa"
+    records = dict(hosts=[f"{site} 192.0.2.1 2001:db8::1"], wildcard_hosts=["*.lab.test 192.0.2.7"],
+                   redirects=["alias.home.arpa office.home.arpa"],
+                   local_rr=[f"{site} 0 HTTPS 1 . port=8443 alpn=h2,h3",
+                             f"{site} 0 HTTPS 2 Spare.Home.Arpa port=65535",
+                             f"{site} 60 TXT companion",
+                             f"{dns} 86400 SVCB 65535 NS.home.arpa alpn=dot,doq port=853",
+                             "node.lab.test 30 HTTPS 1 .",
+                             "node.lab.test 40 SVCB 1 backend.test alpn=http/1.1",
+                             "hidden.test 90 HTTPS 2 ."])
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  dict(cache_entries=128, response_ttl_max=2,cache_ttl_max=1),records=records,
+                  ordered=["remote domain:lab.test","remote domain:home.arpa"],
+                  filtering=dict(enabled=True,rules=["||hidden.test^$dnstype=HTTPS"])) as backend, \
+            frontend(root, agh, backend, cache=False) as front:
+        session = root / "policy.web" / "session.json"
+        web = [b"\0\1\0\0\1\0\6\2h2\2h3\0\3\0\2\x20\xfb",
+               b"\0\2\5spare\4home\4arpa\0\0\3\0\2\xff\xff"]
+        resolver = b"\xff\xff\2ns\4home\4arpa\0\0\1\0\10\3dot\3doq\0\3\0\2\3\x55"
+        for tcp in (False,True):
+            for port in (backend,front):
+                assert sorted(answers(port,tcp,site,65)) == [(65,0,data) for data in web]
+                assert answers(port,tcp,dns,64) == [(64,86400,resolver)]
+                assert answers(port,tcp,site,1)[0][2] == ip_address("192.0.2.1").packed
+                assert answers(port,tcp,site,28)[0][2] == ip_address("2001:db8::1").packed
+                assert answers(port,tcp,site,16) == [(16,60,b"\x09companion")]
+                assert not answers(port,tcp,site,64)
+                assert not answers(port,tcp,"node.lab.test",1)
+                assert answers(port,tcp,"node.lab.test",65) == [(65,30,b"\0\1\0")]
+            assert not answers(backend,tcp,"hidden.test",65,3)
+            assert not answers(backend,tcp,"unknown.home.arpa",64,5)
+            assert [r[0] for r in answers(backend,tcp,"alias.home.arpa",65)] == [5,65,65]
+            for name, kind, expected in [
+                    (site,"HTTPS",["1 . alpn=h2,h3 port=8443","2 spare.home.arpa. port=65535"]),
+                    (dns,"SVCB",["65535 ns.home.arpa. alpn=dot,doq port=853"]),
+                    ("node.lab.test","SVCB",["1 backend.test. alpn=http/1.1"])]:
+                report = json.loads(subprocess.check_output([CLI,"query",session,name.upper()+".",
+                                    kind,"tcp" if tcp else "udp"],timeout=10))
+                assert not report["truncated"] and sorted(r["value"] for r in report["answers"]) == expected, report
+        assert not local.peers and not remote.peers and not relay.targets
+    print("PASS local HTTPS/SVCB: AGH UDP/TCP, CLI, ALPN, port, Hosts, NODATA, filters, redirect, zero upstream connections",flush=True)
+
+
 def binding_checks(root, core, agh, openssl):
     """Query real managed DNS by type. No client should follow targets or hints."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1193,6 +1245,8 @@ if __name__ == "__main__":
         route_cache_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         caa_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        local_binding_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         binding_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

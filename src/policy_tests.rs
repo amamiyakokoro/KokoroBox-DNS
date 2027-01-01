@@ -437,6 +437,117 @@ fn local_addresses_reject_ambiguous_owners_and_invalid_rrsets() {
 }
 
 #[test]
+fn local_bindings_remain_terminal_and_coexist_with_hosts() {
+    let mut p = policy();
+    p["records"] = json!({"hosts":["office.home.arpa 192.0.2.9","legacy.test 192.0.2.10"],
+        "wildcard_hosts":["*.lab.test 192.0.2.11"],"redirects":["alias.home.arpa office.home.arpa"],
+        "local_rr":["office.home.arpa 0 HTTPS 1 . port=8443 alpn=h2,h3",
+          "Office.Home.Arpa 0 HTTPS 2 Secret.Test port=65535",
+          "_dns.home.arpa 86400 SVCB 65535 secret.test alpn=doq",
+          "node.lab.test 22 HTTPS 1 .", "legacy.test 5 TXT hi","hidden.test 60 SVCB 1 ."]});
+    p["filter"] = json!({"enabled":true,"rules":["||hidden.test^$dnstype=SVCB"]});
+    p["ordered_rules"] = json!(["remote domain:home.arpa", "remote domain:lab.test"]);
+    let cfg = compile(p.clone()).unwrap();
+    let emitted = &plugin(&cfg, "local_rr")["args"]["rules"];
+    assert_eq!(
+        emitted[0],
+        "office.home.arpa. 0 IN HTTPS 1 . alpn=h2,h3 port=8443"
+    );
+    assert_eq!(
+        emitted[1],
+        "office.home.arpa. 0 IN HTTPS 2 secret.test. port=65535"
+    );
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    let plan = crate::explain::predict(&model, "OFFICE.home.arpa.", "HTTPS").unwrap();
+    assert_eq!(
+        plan["local_rr"],
+        json!({"count":2,"ttl":0,"binding":"mixed"})
+    );
+    for private in ["secret.test", "8443", "h2"] {
+        assert!(!plan.to_string().contains(private));
+    }
+    let cases =
+        "office.home.arpa HTTPS static binding=mixed local_count=2 local_rr=0s cache=none via=none
+        alias.home.arpa 65 static binding=mixed
+        office.home.arpa SVCB static local_rr=nodata binding=none
+        office.home.arpa A static local_rr=none binding=none
+        _dns.home.arpa 64 static binding=target local_rr=86400s
+        node.lab.test HTTPS static binding=owner
+        node.lab.test A static local_rr=nodata
+        legacy.test HTTPS static local_rr=none binding=none
+        hidden.test SVCB blocked binding=none
+        elsewhere.test SVCB remote binding=none";
+    let check = crate::explain::checks::check;
+    assert_eq!(check(&model, cases).unwrap()["passed"], 10);
+    let mismatch = check(&model, "office.home.arpa HTTPS static binding=target").unwrap();
+    assert_eq!(mismatch["failures"][0]["binding"], "mixed");
+    assert_eq!(mismatch["failures"][0]["expected_binding"], "target");
+    p["records"]["disable_hosts"] = json!(true);
+    let model = serde_json::from_value(p).unwrap();
+    assert_eq!(check(&model,"office.home.arpa A static local_rr=nodata\noffice.home.arpa HTTPS static binding=mixed").unwrap()["passed"],2);
+}
+
+#[test]
+fn local_bindings_reject_unsupported_parameters_and_conflicts() {
+    let mut p = policy();
+    for bad in [
+        "0 other.test",
+        "0 .",
+        "01 .",
+        "+1 .",
+        "65536 .",
+        "1",
+        "1  .",
+        "1 other.test.",
+        "1 192.0.2.1",
+        "1 localhost",
+        "1 x.localhost",
+        "1 _dns.other.test",
+        "1 . alpn=h2,",
+        "1 . alpn=h2,h2",
+        "1 . alpn=h2 alpn=h3",
+        "1 . alpn=",
+        "1 . alpn=h2;bad",
+        "1 . alpn=a,b,c,d,e,f,g,h,i",
+        "1 . alpn=abcdefghijklmnopqrstuvwxyz1234567",
+        "1 . port=0",
+        "1 . port=01",
+        "1 . port=65536",
+        "1 . port=1 port=1",
+        "1 . ipv4hint=192.0.2.1",
+        "1 . mandatory=alpn",
+        "1 . ech=a",
+        "1 .\nother.test 1 TXT abc",
+    ] {
+        p["records"] = json!({"local_rr":[format!("private.test 1 HTTPS {bad}")]});
+        let error = compile(p.clone()).unwrap_err();
+        assert!(
+            error.contains("records.local_rr[0]") && !error.contains("private.test"),
+            "{bad}"
+        );
+    }
+    for rows in [
+        json!(["_dns.home.arpa 1 SVCB 1 ."]),
+        json!(["x.test 1 HTTPS 1 .", "x.test 2 HTTPS 2 ."]),
+        json!([
+            "x.test 2 SVCB 1 Foo.test port=1 alpn=h2",
+            "X.test 2 SVCB 1 foo.test alpn=h2 port=1"
+        ]),
+    ] {
+        p["records"] = json!({"local_rr":rows});
+        assert!(compile(p.clone()).is_err());
+    }
+    let mut rows: Vec<_> = (1..=4)
+        .map(|n| format!("a.test 1 HTTPS {n} . port=1"))
+        .collect();
+    p["records"] = json!({"local_rr":rows});
+    compile(p.clone()).unwrap();
+    rows.push("a.test 1 HTTPS 5 .".to_owned());
+    p["records"]["local_rr"] = json!(rows);
+    assert!(compile(p).unwrap_err().contains("records.local_rr[4]"));
+}
+
+#[test]
 fn local_rr_is_optional_typed_and_terminal() {
     let mut p = policy();
     let ordinary = compile(p.clone()).unwrap();

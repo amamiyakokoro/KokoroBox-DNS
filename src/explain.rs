@@ -922,6 +922,8 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 let mut count = 0;
                 let mut ttl = None;
                 let mut srv = None;
+                let mut binding = None;
+                let mut binding_values = std::collections::BTreeSet::new();
                 let mut addresses = std::collections::BTreeSet::new();
                 let owner = format!("{name}.");
                 for rr in p.tags.get("local_rr")?["rules"].as_array()? {
@@ -940,6 +942,8 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                         "TXT" => 16,
                         "MX" => 15,
                         "SRV" => 33,
+                        "SVCB" => 64,
+                        "HTTPS" => 65,
                         _ => return None,
                     };
                     let value = fields.next()?;
@@ -953,6 +957,16 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                         }
                     }
                     if code == kind {
+                        if matches!(kind, 64 | 65) {
+                            let mode = crate::records::binding_mode(name, value)?;
+                            if !binding_values.insert(value) {
+                                return None;
+                            }
+                            binding = Some(match binding {
+                                Some(prev) if prev != mode => "mixed",
+                                _ => mode,
+                            });
+                        }
                         if kind == 33 {
                             let state = if value == crate::records::UNAVAILABLE {
                                 "unavailable"
@@ -976,6 +990,9 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                     return None;
                 }
                 report["local_rr"] = json!({"count":count,"ttl":ttl});
+                if let Some(mode) = binding {
+                    report["local_rr"]["binding"] = json!(mode);
+                }
                 if let Some(state) = srv {
                     report["local_rr"]["srv"] = json!(state);
                 }
@@ -1670,6 +1687,25 @@ mod tests {
                 .compile()
                 .unwrap_err();
             assert!(err.contains("group cache_ttl_max requires"), "{err}");
+        }
+    }
+
+    #[test]
+    fn invalid_compiled_binding_cannot_produce_a_successful_prediction() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["records"] = json!({"local_rr":["edge.test 1 HTTPS 1 ."]});
+        let model: Policy = serde_json::from_value(p).unwrap();
+        let cfg = model.compile().unwrap();
+        for rules in [
+            json!(["edge.test. 1 IN HTTPS 0 secret.test."]),
+            json!(["edge.test. 1 IN HTTPS 1 secret.test"]),
+            json!(["edge.test. 1 IN HTTPS 1 . port=0"]),
+            json!(["edge.test. 1 IN HTTPS 1 .", "edge.test. 1 IN HTTPS 1 ."]),
+        ] {
+            let args = json!({"rules":rules});
+            let mut plugins = Plugins::load(&cfg, &model).unwrap();
+            plugins.tags.insert("local_rr", &args);
+            assert!(dispatch(&plugins, "edge.test", 65).is_none());
         }
     }
 

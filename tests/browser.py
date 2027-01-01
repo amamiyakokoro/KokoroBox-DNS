@@ -1069,9 +1069,9 @@ def check_local_rr(tab,lang):
         const box = el('local_rr');
         box.focus();
         return document.activeElement===box && box.labels.length===1 &&
-            box.getAttribute('aria-describedby')==='local_rr_hint address_rr_hint srv_hint';
+            box.getAttribute('aria-describedby')==='local_rr_hint address_rr_hint srv_hint binding_hint';
     })()""")
-    label = {"en":"Local A / AAAA / TXT / MX / SRV","zh-Hans":"本地 A／AAAA／TXT／MX／SRV","zh-Hant":"本地 A／AAAA／TXT／MX／SRV"}[lang]
+    label = {"en":"Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB","zh-Hans":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB","zh-Hant":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB"}[lang]
     assert all(k in tab.text("address_rr_hint") for k in ("IPv4","IPv6","PTR"))
     assert "local_count=2" in tab.text("route_rr_options")
     assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_rr_options')")
@@ -1079,6 +1079,11 @@ def check_local_rr(tab,lang):
     tab.click("#preview")
     tab.wait("!el('workspace').inert")
     assert "records.local_rr[0]" in tab.text("notice") and "192.0.2.33" not in tab.text("notice")
+    assert "alpn=h2,h3" in tab.text("binding_hint") and "binding=owner" in tab.text("route_binding_options")
+    tab.fill("local_rr","mail.home.arpa 0 HTTPS 1 private.test port=0")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert "port" in tab.text("notice") and "private.test" not in tab.text("notice"),tab.text("notice")
     assert "65535" in tab.text("srv_hint") and "srv=targets" in tab.text("route_srv_options")
     assert tab.js("el('route_cases').getAttribute('aria-describedby').includes('route_srv_options')")
     tab.fill("local_rr","_sip._tcp.home.arpa 0 SRV 2 5 65536 private.test")
@@ -1093,6 +1098,8 @@ def check_local_rr(tab,lang):
     tab.fill("local_rr","mail.home.arpa 0 TXT hidden-text\nmail.home.arpa 20 MX 10 mail.test\n"
              "edge.home.arpa 0 A 192.0.2.33\nedge.home.arpa 0 A 192.0.2.34\n"
              "edge.home.arpa 86400 AAAA 2001:db8::33\n"
+             "edge.home.arpa 0 HTTPS 1 . port=8443 alpn=h2,h3\nedge.home.arpa 0 HTTPS 2 private.test\n"
+             "_dns.home.arpa 60 SVCB 1 private.test alpn=dot port=853\n"
              "_sip._tcp.home.arpa 90 SRV 2 5 5060 private.test\n_sip._udp.home.arpa 0 SRV 0 0 0 .")
     tab.click("#preview")
     tab.wait("!el('workspace').inert")
@@ -1106,6 +1113,22 @@ def check_local_rr(tab,lang):
         tab.wait("!el('workspace').inert")
         text = tab.text("test_result")
         assert label in text and phrase in text and "192.0.2." not in text and "2001:db8" not in text,text
+    for name,kind,mode,ttl in [("edge.home.arpa","HTTPS","mixed",0),("_dns.home.arpa","SVCB","target",60)]:
+        tab.fill("test_name",name)
+        tab.fill("test_qtype",kind)
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert {"en":"untested","zh-Hant":"尚未測試連線","zh-Hans":"尚未测试连接"}[lang] in text, text
+        assert f"TTL {ttl} " in text and "private.test" not in text and "8443" not in text
+        tab.fill("route_cases",f"{name} {kind} static binding=owner")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert mode in tab.text("batch_result") and "owner" in tab.text("batch_result")
+    assert tab.js("""[undefined,null,'mixed','other'].every(binding =>
+        describeRoute({route:'static',reason:'local_rr',qtype:65,local_rr:{count:1,ttl:2,binding}})
+        .includes(t('情境資料缺漏或矛盾，無法判定。')))""")
+    print("PASS local HTTPS/SVCB labels, invalid port, redaction, target mismatch and incomplete evidence",lang,flush=True)
     tab.fill("route_cases","edge.home.arpa A static local_rr=0s local_count=0")
     tab.click("#verify_routes")
     tab.wait("!el('workspace').inert")
@@ -1369,7 +1392,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")

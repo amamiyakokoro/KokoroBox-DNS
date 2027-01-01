@@ -1479,6 +1479,7 @@ class Native(unittest.TestCase):
         with f.running():
             for bad in (None, "test", [False], ["home.test 60 TXT a\nb.test 0 MX 0 c.test"],
                         ["home.test 0 TXT yes","home.test 10 TXT no"],
+                        ["home.test 2 HTTPS 0 other.test"], ["_dns.home.arpa 2 SVCB 1 ns.test port=0"],
                         ["_sip._udp.home.arpa 90 SRV 1 2 65536 invalid.test"],
                         ["_sip._udp.home.arpa 90 SRV 0 0 0 .", "_sip._udp.home.arpa 90 SRV 1 2 53 x.test"]):
                 invalid = dict(revision=0,settings=dict(records=dict(local_rr=bad)))
@@ -1487,6 +1488,8 @@ class Native(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         reference.request(action,invalid)
             rows=["check.home.arpa 0 TXT hidden-data","check.home.arpa 300 MX 5 mail.home.arpa",
+                  "check.home.arpa 0 HTTPS 1 . alpn=h2,h3 port=8443",
+                  "_dns.home.arpa 120 SVCB 1 private-target.test port=853",
                   "_sip._tcp.home.arpa 90 SRV 1 2 5060 private-target.test",
                   "_sip._udp.home.arpa 0 SRV 0 0 0 ."]
             q = dict(name="check.home.arpa",qtype="TXT")
@@ -1497,6 +1500,8 @@ class Native(unittest.TestCase):
                 if items:
                     self.assertEqual(plan["local_rr"],dict(count=1,ttl=0))
                     cases = ("check.home.arpa MX static local_rr=300s\ncheck.home.arpa A static local_rr=nodata\n"
+                             "check.home.arpa HTTPS static binding=owner local_rr=0s\n"
+                             "_dns.home.arpa SVCB static binding=target local_rr=120s\n"
                              "_sip._tcp.home.arpa SRV static srv=targets local_rr=90s\n"
                              "_sip._udp.home.arpa 33 static srv=unavailable local_rr=0s")
                     service = dict(body, name="_sip._tcp.home.arpa", qtype="SRV")
@@ -1504,8 +1509,13 @@ class Native(unittest.TestCase):
                     self.assertEqual(report,reference.request("/api/explain",service))
                     self.assertEqual(report["local_rr"],dict(count=1,ttl=90,srv="targets"))
                     self.assertNotIn("private-target",json.dumps(report))
+                    svc = dict(body, name="_dns.home.arpa", qtype="SVCB")
+                    report = f.api("explain",svc)
+                    self.assertEqual(report,reference.request("/api/explain",svc))
+                    self.assertEqual(report["local_rr"],dict(count=1,ttl=120,binding="target"))
+                    self.assertNotIn("private-target",json.dumps(report))
                     batch=f.api("route-check",dict(body,cases=cases))
-                    self.assertEqual(batch["passed"],4)
+                    self.assertEqual(batch["passed"],6)
                     self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
                 else:
                     self.assertEqual(plan["route"],"refused")

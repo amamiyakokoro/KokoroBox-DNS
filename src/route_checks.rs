@@ -292,6 +292,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut local_count = None;
         let mut ptr_source = None;
         let mut ptr_ttl = None;
+        let mut binding = None;
         let mut srv = None;
         let mut nodata_retry = None;
         let mut standby = None;
@@ -312,6 +313,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if cache_rule.is_none() =>
                 {
                     cache_rule = Some(v)
+                }
+                Some(("binding", v @ ("owner" | "target" | "mixed" | "none")))
+                    if binding.is_none() =>
+                {
+                    binding = Some(v)
                 }
                 Some(("srv", v @ ("targets" | "unavailable" | "none"))) if srv.is_none() => {
                     srv = Some(v)
@@ -561,6 +567,20 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             }
             _ => return Err("unsupported compiled policy".into()),
         };
+        let binding_mode = match (kind, local.as_str(), result["local_rr"].get("binding")) {
+            (_, "none" | "nodata", None) => "none",
+            (64 | 65, _, Some(state)) => match state.as_str() {
+                Some(mode @ ("owner" | "target")) => mode,
+                Some("mixed") if result["local_rr"]["count"].as_u64().is_some_and(|n| n > 1) => {
+                    "mixed"
+                }
+                _ => return Err("unsupported compiled policy".into()),
+            },
+            (64 | 65, _, None) | (_, _, Some(_)) => {
+                return Err("unsupported compiled policy".into())
+            }
+            _ => "none",
+        };
         let srv_mode = match (kind, local.as_str(), result["local_rr"].get("srv")) {
             (_, "none" | "nodata", None) => "none",
             (33, _, Some(state)) => match state.as_str() {
@@ -572,6 +592,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             _ => "none",
         };
         if actual != expected
+            || binding.is_some_and(|v| v != binding_mode)
             || srv.is_some_and(|v| v != srv_mode)
             || local_rr.is_some_and(|v| v != local)
             || local_count.is_some_and(|v| v != count)
@@ -604,6 +625,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = cache_rule {
                 failure["cache_rule"] = json!(scoped);
                 failure["expected_cache_rule"] = json!(v);
+            }
+            if let Some(v) = binding {
+                failure["binding"] = json!(binding_mode);
+                failure["expected_binding"] = json!(v);
             }
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);

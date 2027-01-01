@@ -110,7 +110,7 @@ pub(crate) fn service_owner(name: &str) -> bool {
         && valid_rr_owner(name)
 }
 
-const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX or SRV data";
+const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS or SVCB data";
 const INVALID_SRV: &str =
     "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 .";
 pub(crate) const UNAVAILABLE: &str = "0 0 0 .";
@@ -136,6 +136,78 @@ fn srv_data(value: &str) -> Result<String, &'static str> {
         return Err(INVALID_SRV);
     }
     Ok(format!("{priority} {weight} {port} {}.", hostname(target)?))
+}
+
+const INVALID_BINDING: &str =
+    "expected HTTPS/SVCB service priority, target and optional alpn or port";
+
+// Accept a small ServiceMode language, never pass arbitrary zone-file text
+// to the core. The offline reader also checks the emitted canonical form.
+fn binding_data(owner: &str, value: &str, compiled: bool) -> Result<String, &'static str> {
+    let positive = |s: &str| {
+        s.parse::<u16>()
+            .ok()
+            .filter(|n| *n > 0 && n.to_string() == s)
+            .ok_or(INVALID_BINDING)
+    };
+    let mut parts = value.split(' ');
+    let priority = positive(parts.next().ok_or(INVALID_BINDING)?)?;
+    let target = parts.next().ok_or(INVALID_BINDING)?;
+    let name = if target == "." && !owner.contains('_') {
+        ".".to_owned()
+    } else {
+        let target = if compiled {
+            target.strip_suffix('.').ok_or(INVALID_BINDING)?
+        } else {
+            target
+        };
+        if !target.contains('.') {
+            return Err(INVALID_BINDING);
+        }
+        format!("{}.", hostname(target).map_err(|_| INVALID_BINDING)?)
+    };
+    let mut alpn = None;
+    let mut port = None;
+    for part in parts {
+        match part.split_once('=') {
+            Some(("port", s)) if port.is_none() => port = Some(positive(s)?),
+            Some(("alpn", s)) if alpn.is_none() => {
+                let mut seen = BTreeSet::new();
+                for id in s.split(',') {
+                    if !(1..=32).contains(&id.len())
+                        || !id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-./".contains(&b))
+                        || !seen.insert(id)
+                        || seen.len() > 8
+                    {
+                        return Err(INVALID_BINDING);
+                    }
+                }
+                alpn = Some(s);
+            }
+            _ => return Err(INVALID_BINDING),
+        }
+    }
+    let mut data = format!("{priority} {name}");
+    if let Some(ids) = alpn {
+        data.push_str(&format!(" alpn={ids}"));
+    }
+    if let Some(n) = port {
+        data.push_str(&format!(" port={n}"));
+    }
+    Ok(data)
+}
+
+pub(crate) fn binding_mode(owner: &str, value: &str) -> Option<&'static str> {
+    if binding_data(owner, value, true).ok()? != value {
+        return None;
+    }
+    Some(if value.split(' ').nth(1)? == "." {
+        "owner"
+    } else {
+        "target"
+    })
 }
 
 fn local_record(
@@ -175,6 +247,15 @@ fn local_record(
         {
             Ok((owner, ttl, "TXT", format!("\"{value}\"")))
         }
+        "HTTPS" | "SVCB" => {
+            let data = binding_data(&owner, value, false)?;
+            Ok((
+                owner,
+                ttl,
+                if kind == "HTTPS" { "HTTPS" } else { "SVCB" },
+                data,
+            ))
+        }
         "SRV" => {
             if !service_owner(&owner) {
                 return Err(INVALID_SRV);
@@ -196,6 +277,7 @@ fn local_record(
 
 fn local_records(
     lines: &[String],
+    bindings: &mut BTreeSet<String>,
     mut on_address: impl FnMut(IpAddr, &str, u32) -> Result<(), &'static str>,
 ) -> Result<(BTreeSet<String>, Vec<String>), String> {
     let mut names = BTreeSet::new();
@@ -218,6 +300,9 @@ fn local_records(
                 "expected up to four distinct records with one TTL per name and type",
             ));
         }
+        if matches!(kind, "HTTPS" | "SVCB") {
+            bindings.insert(owner.clone());
+        }
         records.push(format!("{owner}. {ttl} IN {kind} {value}"));
         names.insert(owner);
     }
@@ -228,6 +313,7 @@ pub struct StaticHosts {
     names: BTreeSet<String>,
     entries: Vec<String>,
     rr_names: BTreeSet<String>,
+    bindings: BTreeSet<String>,
     records: Vec<String>,
 }
 
@@ -294,7 +380,8 @@ impl Records {
             entries.push(entry);
             Ok(())
         })?;
-        let (rr_names, forward) = local_records(&self.local_rr, |ip, name, ttl| {
+        let mut bindings = BTreeSet::new();
+        let (rr_names, forward) = local_records(&self.local_rr, &mut bindings, |ip, name, ttl| {
             // Avoid ambiguous ownership even while Hosts is disabled.
             if names.contains(name) {
                 return Err("local address conflicts with exact Hosts name");
@@ -313,6 +400,7 @@ impl Records {
                 names,
                 entries,
                 rr_names,
+                bindings,
                 records: forward,
             },
             records,
@@ -393,6 +481,7 @@ impl Records {
             names,
             entries,
             rr_names,
+            bindings,
             records,
         } = hosts;
         let exact = |name: &str| names.contains(name) || rr_names.contains(name);
@@ -492,6 +581,18 @@ impl Records {
             plugins.push(json!({"tag":"local_rr","type":"arbitrary","args":{"rules":records}}));
             plugins.push(json!({"tag":"local_rr_route","type":"sequence","args":[
                 {"exec":"$local_rr"},{"matches":["!has_resp"],"exec":"reject 0"}]}));
+            // Exact Hosts are terminal. Override their empty answer only
+            // for owners with explicit bindings, preserving legacy dispatch.
+            let shared: Vec<_> = bindings
+                .intersection(&names)
+                .map(|name| format!("full:{name}"))
+                .collect();
+            if !shared.is_empty() {
+                plugins.push(
+                    json!({"tag":"binding_hosts","type":"domain_set","args":{"exps":shared}}),
+                );
+                rules.push(json!({"matches":["qtype 64 65","qname $binding_hosts"],"exec":"goto local_rr_route"}));
+            }
             // Coexist with exact Hosts. Select TXT/MX before their NODATA guard.
             if !entries.is_empty() {
                 rules.push(json!({"matches":["qtype 15 16","qname $rr_names"],"exec":"goto local_rr_route"}));

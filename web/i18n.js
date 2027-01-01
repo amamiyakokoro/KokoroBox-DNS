@@ -2,6 +2,12 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["HTTPS／SVCB 服務記錄填優先值（1–65535）及主機名。一般名稱可用 . 代表自身，含底線的名稱須指定主機。可加 alpn=h2,h3 或 port=8443。",["For HTTPS/SVCB service records enter priority (1–65535) and a target host. Use . for the owner, except on names with underscores. Optionally add alpn=h2,h3 or port=8443.","HTTPS／SVCB 服务记录填优先级（1–65535）和主机名。普通名称可用 . 代表自身，含下划线的名称须指定主机。可加 alpn=h2,h3 或 port=8443。"]],
+  ["用 binding=owner、target、mixed 或 none 核對本地 HTTPS／SVCB 的目標寫法（自身、指定名稱、兩者都有或無本地回答）。不測試連線。",["For local HTTPS/SVCB use binding=owner for ., target for explicit names, mixed for both or none for no local binding. Connectivity is untested.","用 binding=owner、target、mixed 或 none 核对本地 HTTPS／SVCB 的目标写法（自身、指定名称、两者都有或无本地响应）。不测试连接。"]],
+  ["服務目標為自身，尚未測試連線。",["Service target is the owner. Connectivity untested.","服务目标为自身，尚未测试连接。"]],
+  ["服務目標為指定主機，尚未測試連線。",["Service targets are explicit hosts. Connectivity untested.","服务目标为指定主机，尚未测试连接。"]],
+  ["服務目標含自身與指定主機，尚未測試連線。",["Service targets include the owner and explicit hosts. Connectivity untested.","服务目标含自身与指定主机，尚未测试连接。"]],
+  ["服務目標預期 {0}，設定為 {1}",["Expected service targets {0}, configured {1}","服务目标预期 {0}，设置为 {1}"]],
   ["分網域快取寫入 TTL 上限",["Cache write TTL caps by domain","分域名缓存写入 TTL 上限"]],
   ["每行填網域後綴和秒數（1–86400）。須啟用快取。只限制可快取的 NOERROR，與群組及全域上限取最小值。到期後下次查詢才會回源。",["Enter one domain suffix and a limit in seconds (1–86400) per line. Requires caching. For eligible NOERROR replies the shortest domain, group or global limit wins. The next query after expiry fetches a fresh answer.","每行填域名后缀和秒数（1–86400）。须启用缓存。仅限制可缓存的 NOERROR，与组及全局上限取最小值。到期后下次查询才会回源。"]],
   ["網域快取寫入規則未命中",["No domain cache write rule matched","域名缓存写入规则未命中"]],
@@ -603,7 +609,7 @@ const messages = new Map([
   ["保留 Hosts 內容，暫停由它產生的 PTR。非私有名稱可能送往上游，私有轉址仍須有啟用的固定解析。", ["Keep the entries and suspend derived PTR records. Public names may reach upstreams. Private redirects require active static hosts.","保留 Hosts 内容，暂停由它生成的 PTR。非私有名称可能发送至上游，私有重定向仍需启用固定解析。"]],
   ["固定解析 · Hosts", ["Static hosts","固定解析 · Hosts"]],
   ["每行填寫完整主機名，再以空格分隔一個或多個 IP。", ["Enter one hostname per line followed by space-separated IPs.","每行填写完整主机名，再以空格分隔一个或多个 IP。"]],
-  ["本地 A／AAAA／TXT／MX／SRV",["Local A / AAAA / TXT / MX / SRV","本地 A／AAAA／TXT／MX／SRV"]],
+  ["本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB",["Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB","本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB"]],
   ["位址每行填名稱、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同類型最多四筆，TTL 須一致。不可與精確 Hosts 同名。可在「反向解析」開啟自動 PTR。",["For each address, enter the name, TTL and A with IPv4 or AAAA with IPv6. Use up to four records with one TTL per name and type. Avoid exact Hosts names. You can enable automatic PTR records under Reverse records.","地址每行填名称、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同类型最多四条，TTL 须一致。不可与精确 Hosts 同名。可在“反向解析”开启自动 PTR。"]],
   ["每行填名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和郵件主機。精確名稱未設定的類型回空答案。停用 Hosts 後這些紀錄仍有效。",["Enter a name, TTL (0–86400 seconds) and TXT with text or MX with preference and a mail host per line. Missing types return empty answers. These records remain active when Hosts is off.","每行填名称、TTL（0–86400 秒）、TXT 和文本，或 MX、优先级和邮件主机。精确名称未设置的类型返回空响应。停用 Hosts 后这些记录仍有效。"]],
   ["SRV 格式為 _服務._tcp.網域 或 _服務._udp.網域、TTL、SRV、優先值、權重、連接埠（1–65535）和主機名。用 0 0 0 . 明確標示服務不可用。",["For SRV, enter _service._tcp.domain or _service._udp.domain, TTL, SRV, priority, weight, port (1–65535) and hostname. Use 0 0 0 . to mark the service unavailable.","SRV 格式为 _服务._tcp.域名 或 _服务._udp.域名、TTL、SRV、优先级、权重、端口（1–65535）和主机名。用 0 0 0 . 明确标记服务不可用。"]],

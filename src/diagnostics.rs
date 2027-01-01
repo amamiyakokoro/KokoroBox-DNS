@@ -219,9 +219,13 @@ impl Language {
                 "本地 A／AAAA 與精確 Hosts 同名，請將該名稱的位址集中在一處",
                 "本地 A／AAAA 与精确 Hosts 同名，请将该名称的地址集中在一处",
             ),
-            "expected name TTL and A, AAAA, TXT, MX or SRV data" => (
-                "請填寫名稱、TTL（0–86400 秒）與 A、AAAA、TXT、MX 或 SRV 資料",
-                "请填写名称、TTL（0–86400 秒）与 A、AAAA、TXT、MX 或 SRV 数据",
+            "expected HTTPS/SVCB service priority, target and optional alpn or port" => (
+                "HTTPS／SVCB 須填服務優先值與目標，可選填 alpn 和 port",
+                "HTTPS／SVCB 须填服务优先级和目标，可选填 alpn 和 port",
+            ),
+            "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS or SVCB data" => (
+                "請填寫名稱、TTL（0–86400 秒）與 A、AAAA、TXT、MX、SRV、HTTPS 或 SVCB 資料",
+                "请填写名称、TTL（0–86400 秒）与 A、AAAA、TXT、MX、SRV、HTTPS 或 SVCB 数据",
             ),
             "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 ." => (
                 "SRV 名稱須以 _服務._tcp 或 _服務._udp 開頭，資料為優先值、權重、連接埠及主機名，或 0 0 0 .",
