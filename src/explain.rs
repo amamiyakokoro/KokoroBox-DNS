@@ -248,7 +248,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     let guards = crate::resolution::cache_guards(&crate::resolution::bypass_matchers(
         ddns_enabled,
         has_list,
-        &types,
+        &settings.combined_types(types),
         scoped,
     ));
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
@@ -497,7 +497,9 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     let entries = settings.entries;
     let cache_enabled = entries > 0;
     let high_type = cache_enabled && kind > u8::MAX.into();
+    let group_hit = settings.group_types.contains(&kind);
     let bypass = high_type
+        || group_hit
         || ttl.is_some()
         || listed
         || type_match == Some(true)
@@ -645,6 +647,13 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         info["group"] = json!(group);
         let plan = group_plan?;
         info["group_path"] = json!(plan.path);
+        info["group_cache_type"] = json!(if settings.group_types.is_empty() {
+            "off"
+        } else if group_hit {
+            "matched"
+        } else {
+            "unmatched"
+        });
         let mut sets = Vec::new();
         for (enabled, suffix, flag) in [
             (plan.answer_allow, "outside", "answer_allow_check"),
@@ -1611,6 +1620,37 @@ mod tests {
         let mut p = Plugins::load(&cfg, &model).unwrap();
         p.tags.remove("scoped_bypass");
         assert!(dispatch(&p, "x.test", 16).is_none());
+    }
+
+    #[test]
+    fn group_type_bypass_rejects_tampered_read_or_storage_guards() {
+        let mut input: Value =
+            serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        input["default"] = json!("group:edge");
+        input["resolution"] =
+            json!({"cache_entries":64,"cache_ttl_max":3,"cache_bypass_types":["MX"]});
+        input["upstream_groups"] = json!([{"name":"edge","path":"direct","cache_bypass_types":["TXT"],"upstreams":[input["local"]]}]);
+        let model: Policy = serde_json::from_value(input).unwrap();
+        let config = model.compile().unwrap();
+        for action in ["$group_edge_cache", "ttl 0-3"] {
+            let mut plugins = Plugins::load(&config, &model).unwrap();
+            let mut chain = plugins.tags["group_edge_lookup"].clone();
+            let row = chain
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|step| step["exec"] == action)
+                .unwrap();
+            let guard = row["matches"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|v| **v == "!qtype 15 16")
+                .unwrap();
+            *guard = json!("!qtype 15");
+            plugins.tags.insert("group_edge_lookup", &chain);
+            assert!(dispatch(&plugins, "site.test", 16).is_none());
+        }
     }
 
     #[test]

@@ -22,6 +22,8 @@ pub(super) struct Group {
     always_standby: bool,
     #[serde(default, deserialize_with = "explicit")]
     pub(super) cache_entries: Option<u32>,
+    #[serde(default, deserialize_with = "read_group_bypass")]
+    pub(super) cache_bypass_types: Vec<u16>,
     #[serde(default, deserialize_with = "explicit")]
     pub(super) cache_ttl_max: Option<u32>,
     #[serde(default, deserialize_with = "explicit")]
@@ -49,6 +51,14 @@ fn explicit<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
+}
+
+fn read_group_bypass<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<u16>, D::Error> {
+    Vec::<String>::deserialize(input)
+        .ok()
+        .and_then(|names| crate::resolution::selectable_types(&names))
+        .filter(|types| !types.is_empty())
+        .ok_or_else(|| serde::de::Error::custom("invalid group cache_bypass_types"))
 }
 
 fn read_cnames<'de, D: serde::Deserializer<'de>>(

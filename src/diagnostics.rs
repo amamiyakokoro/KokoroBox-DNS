@@ -364,6 +364,14 @@ impl Language {
                 "快取 TTL 上限須為 1 至 86400 秒",
                 "缓存 TTL 上限须为 1 至 86400 秒",
             ),
+            "invalid group cache_bypass_types" => (
+                "群組 cache_bypass_types 須為非空、不重複的可快取類型清單",
+                "组 cache_bypass_types 须为非空、不重复的可缓存类型列表",
+            ),
+            "group cache_bypass_types requires an enabled group cache" => (
+                "設定群組略過類型前，請先啟用該群組的快取",
+                "设置组跳过类型前，请先启用该组的缓存",
+            ),
             "group cache_ttl_max requires an enabled group cache" => (
                 "設定群組快取 TTL 上限前，請先啟用該群組的快取",
                 "设置组缓存 TTL 上限前，请先启用该组的缓存",

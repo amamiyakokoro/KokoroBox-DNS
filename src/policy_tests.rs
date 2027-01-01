@@ -3252,6 +3252,117 @@ fn caa_routes_filters_and_cache_type_boundaries() {
 }
 
 #[test]
+fn group_cache_types_extend_global_guards_only_on_the_selected_route() {
+    let mut p = policy();
+    p["query_log"] = json!(true);
+    p["resolution"] = json!({"cache_log":true,"cache_entries":128,"cache_bypass_types":["AAAA","MX"],
+        "cache_ttl_max":8,"cache_bypass_rules":["TXT overlap.edge.test"],
+        "ddns_limits":["overlap.edge.test 2"]});
+    p["upstream_groups"] = json!([
+        {"name":"edge","path":"remote","cache_ttl_max":4,"response_ttl_max":12,"upstreams":[p["remote"]]},
+        {"name":"normal","path":"direct","upstreams":[p["local"]]},
+        {"name":"cold","path":"direct","cache_entries":0,"upstreams":[p["remote"]]}]);
+    p["ordered_rules"] = json!([
+        "group:edge domain:edge.test",
+        "group:normal domain:normal.test",
+        "group:cold domain:cold.test"
+    ]);
+    p["records"] =
+        json!({"redirects":["alias.test x.edge.test"],"hosts":["fixed.edge.test 192.0.2.1"]});
+    let initial = compile(p.clone()).unwrap();
+    p["upstream_groups"][0]["cache_bypass_types"] = json!(["AAAA", "MX"]);
+    assert_eq!(initial, compile(p.clone()).unwrap());
+    p["upstream_groups"][0]["cache_bypass_types"] = json!(["TXT", "AAAA"]);
+    let cfg = compile(p.clone()).unwrap();
+    for tag in ["group_normal_lookup", "remote_lookup", "local_lookup"] {
+        assert_eq!(plugin(&initial, tag), plugin(&cfg, tag));
+    }
+    let chain = plugin(&cfg, "group_edge_lookup")["args"]
+        .as_array()
+        .unwrap();
+    let guards = &chain
+        .iter()
+        .find(|s| s["exec"] == "$group_edge_cache")
+        .unwrap()["matches"];
+    assert!(guards
+        .as_array()
+        .unwrap()
+        .contains(&json!("!qtype 15 16 28")));
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let result=check("alias.test TXT group:edge cache=bypass group_cache_type=matched cache_ttl=off ttl=12s
+        x.edge.test AAAA group:edge cache=bypass group_cache_type=matched
+        x.edge.test A group:edge cache=eligible group_cache_type=unmatched cache_ttl=4s
+        x.edge.test MX group:edge cache=bypass group_cache_type=unmatched
+        x.edge.test CAA group:edge cache=bypass group_cache_type=unmatched
+        overlap.edge.test TXT group:edge cache=bypass group_cache_type=matched cache_rule=matched ddns=2s
+        normal.test TXT group:normal cache=eligible group_cache_type=off cache_ttl=8s
+        cold.test TXT group:cold cache=off group_cache_type=off
+        fixed.edge.test TXT static cache=none group_cache_type=none
+        other.test TXT remote cache=eligible group_cache_type=none").unwrap();
+    assert_eq!(result["passed"], 10, "{result}");
+    let info = &crate::explain::predict(&model, "alias.test", "TXT").unwrap()["lookup"];
+    assert_eq!(info["cache_bypass_type_match"], false);
+    assert_eq!(info["cache_log"], "bypass");
+    let mismatch = check("x.edge.test TXT group:edge group_cache_type=off").unwrap();
+    assert_eq!(mismatch["failures"][0]["group_cache_type"], "matched");
+    assert_eq!(mismatch["failures"][0]["expected_group_cache_type"], "off");
+    for value in ["unknown", "on", "off group_cache_type=matched"] {
+        assert!(check(&format!(
+            "x.edge.test TXT group:edge group_cache_type={value}"
+        ))
+        .is_err());
+    }
+}
+
+#[test]
+fn group_cache_types_require_a_live_cache_and_valid_distinct_names() {
+    let mut p = policy();
+    p["upstream_groups"] = json!([{"name":"edge","path":"direct","upstreams":[p["local"]],"cache_bypass_types":["TXT"]}]);
+    assert!(compile(p.clone())
+        .unwrap_err()
+        .contains("group cache_bypass_types requires"));
+    p["resolution"] = json!({"cache_entries":128});
+    p["upstream_groups"][0]["cache_entries"] = json!(0);
+    assert!(compile(p.clone()).is_err());
+    p["resolution"] = json!({"cache_entries":0});
+    p["upstream_groups"][0]["cache_entries"] = json!(64);
+    for bad in [
+        Value::Null,
+        json!("private.test"),
+        json!([false]),
+        json!([]),
+        json!([16]),
+        json!(["16"]),
+        json!(["TXT", "TXT"]),
+        json!(["txt"]),
+        json!(["PTR"]),
+        json!(["AAAA "]),
+        json!(["CAA"]),
+        json!(["ANY"]),
+    ] {
+        p["upstream_groups"][0]["cache_bypass_types"] = bad;
+        let error = compile(p.clone()).unwrap_err();
+        assert!(
+            error.contains("invalid group cache_bypass_types") && !error.contains("private.test"),
+            "{error}"
+        );
+    }
+    p["upstream_groups"][0]["cache_bypass_types"] =
+        json!(["A", "AAAA", "TXT", "MX", "CNAME", "SRV", "SVCB", "HTTPS", "NS", "SOA"]);
+    p["default"] = json!("group:edge");
+    let model = serde_json::from_value(p).unwrap();
+    for kind in [
+        "A", "AAAA", "TXT", "MX", "CNAME", "SRV", "SVCB", "HTTPS", "NS", "SOA",
+    ] {
+        let info = &crate::explain::predict(&model, "example.test", kind).unwrap()["lookup"];
+        assert_eq!(info["group_cache_type"], "matched");
+        assert_eq!(info["cache_eligible"], false);
+        assert!(info.get("cache_bypass_type_match").is_none());
+    }
+}
+
+#[test]
 fn cache_type_bypass_is_optional_validated_and_disjoint_in_logs() {
     let mut p = policy();
     p["resolution"] = json!({"cache_entries":128});

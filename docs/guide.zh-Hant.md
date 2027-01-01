@@ -473,6 +473,40 @@ gray.test A gray 1 cache_source=route entries=64
 backup.test A fallback 2 cache_source=route entries=0
 ```
 
+#### 按群組和類型略過快取
+
+**0.4.0 之後的開發版**。若只有驗證用的上游群組需要每次重查 TXT，可在「分流與代理 → 上游群組」展開該群組，於「群組額外略過的快取類型」勾選 TXT。取消所有勾選會移除群組清單，仍保留全域規則。儲存草稿不會重載服務。
+
+將以下欄位合併到 `examples/policy.json`。這個範例讓所有群組略過 AAAA，只有 `verify` 額外略過 TXT。
+
+```json
+{
+  "resolution": {"cache_entries": 128, "cache_ttl_max": 10, "cache_bypass_types": ["AAAA"]},
+  "upstream_groups": [{
+    "name": "verify",
+    "path": "remote",
+    "cache_bypass_types": ["TXT"],
+    "response_ttl_max": 20,
+    "upstreams": [{"transport": "dot", "server_name": "remote-resolver.example", "dial_ip": "198.51.100.20", "port": 853}]
+  }],
+  "ordered_rules": ["group:verify domain:verify.test"]
+}
+```
+
+- 群組繼承或自訂的快取筆數須大於零。類型採用[全域清單](#按查詢類型略過後端快取)的十種大寫名稱。群組欄位可省略，填寫時拒絕空陣列、重複項、未知值及 `null`。
+- 依重寫後選定的群組及問題的 QTYPE 判斷，涵蓋主、並行和備援上游。命中後略過 MosDNS 快取讀寫及寫入 TTL 上限，包括負面回答。DDNS 和回覆 TTL 上限仍適用。多項條件重疊只計一次略過。
+- `explain` 的 `lookup.group_cache_type` 只反映群組清單。`lookup.cache_bypass_type_match` 仍只反映全域類型清單。使用下列 `route-check` 或 Web 批次試算同時檢查兩者的合併效果。
+
+```text
+x.verify.test TXT group:verify group_cache_type=matched cache=bypass cache_ttl=off ttl=20s
+x.verify.test A group:verify group_cache_type=unmatched cache=eligible cache_ttl=10s
+x.verify.test AAAA group:verify group_cache_type=unmatched cache=bypass
+other.test TXT remote group_cache_type=none cache=eligible
+localhost A loopback group_cache_type=none cache=none
+```
+
+試算只核對編譯後的設定，不會送出 DNS 查詢。符合快取資格不代表命中。AGH 和客戶端各有獨立快取，即使 MosDNS 已略過，使用者仍可能收到先前的答案。
+
 #### 群組快取筆數
 
 **0.4.0 之後的開發版**。可讓經代理的群組保留較多回答，讓需要立即取得最新結果的群組直接回源。在 Web「分流與代理 → 上游群組」展開群組，編輯「群組快取筆數」。預覽差異並另存草稿，不會重載服務或清除運行中的快取。
@@ -1059,6 +1093,7 @@ CASES
 |---|---|
 | `cache=eligible` | 所選路徑有快取，此名稱符合使用資格。是否命中仍未知。 |
 | `cache=bypass` | 路徑已啟用快取，查詢命中 DDNS、略過網域或查詢類型。 |
+| `group_cache_type=matched`、`unmatched`、`off`、`none` | [群組類型清單](#按群組和類型略過快取)依序表示命中、未命中、該群組未設定、未走群組。其他條件也可能觸發略過，請另用 `cache=` 核對最終快取資格。 |
 | `cache_rule=matched`、`unmatched` | [網域和類型規則](#按網域和類型略過快取)啟用時，核對是否有一條規則同時符合兩項條件。未命中仍可能因 DDNS 或其他清單而略過。 |
 | `cache_rule=off`、`none` | `off` 表示沒有這類規則或所選路徑停用快取，`none` 表示不進入上游查詢。 |
 | `cache=off` | 轉送路徑未啟用快取。依路徑、群組覆寫或全域值判斷，DDNS 上限仍可生效。 |
@@ -1272,6 +1307,8 @@ localhost A loopback cache_rule=none cache=none
 [隔離雙核心測試](../tests/agh.py) 中，將合成上游的 TXT 從 NXDOMAIN 改為有效答案後，直查 MosDNS 立即取得新值。同名 AAAA 和另一網域的 TXT 仍命中快取。另一次測試透過 AGH 先取得 TXT，後端更新後 AGH 仍回覆舊值。需要即時更新時，請分開檢查每一層。
 
 ### 按查詢類型略過後端快取
+
+若只想為指定上游群組增加略過條件，請參閱[按群組和類型略過快取](#按群組和類型略過快取)。
 
 **0.4.0 之後的開發版**。例如在網域驗證期間，希望 TXT 變更能立即由 MosDNS 向上游重查，同名的 A 和 AAAA 仍沿用快取。在 Web「解析策略 → 快取與 DDNS → 略過 MosDNS 快取的查詢類型」選取 TXT，或合併以下設定到策略。儲存只產生草稿，運行中的設定不變。
 

@@ -301,11 +301,13 @@ function describeGroup(row) {
   const value = key => row.querySelector('[data-field="' + key + '"]').value.trim();
   const items = row.querySelectorAll(".endpoint");
   const standby = row.querySelector('[data-field="always_standby"]');
+  const bypass = groupBypassTypes(row);
   row.querySelector("strong").textContent = value("name") || t("未命名群組");
   row.querySelector("small").textContent = t(groupPaths.get(value("path")) || "無法判定上游路徑")
     + " · " + t("{0} 個上游", items.length)
     + (standby.checked ? " · " + t("同步待命") : "")
     + (value("cache_entries") ? " · " + t("群組快取筆數") + " " + value("cache_entries") : "")
+    + (bypass.length ? " · " + t("群組額外略過的快取類型") + " " + bypass.join(", ") : "")
     + groupCaps.map(([key,label]) => value(key) ? " · " + t(label) + " " + value(key) : "").join("")
     + groupAnswerLists.map(({control,title}) =>
       row.querySelector('[data-field="' + control + '"]').checked ? " · " + t(title) : "").join("");
@@ -386,6 +388,31 @@ function addEndpoint(list, server = {}) {
   row.append(fields, buttons);
   list.append(row);
 }
+function groupBypassFields(row, selected = []) {
+  const panel = document.createElement("fieldset");
+  panel.className = "group-type-bypass";
+  const legend = document.createElement("legend");
+  legend.textContent = t("群組額外略過的快取類型");
+  const grid = document.createElement("div");
+  grid.className = "group-fields";
+  const names = bypassTypes.map(box => box.value);
+  panel.dataset.order = [...selected, ...names.filter(type => !selected.includes(type))].join(" ");
+  for (const type of names) {
+    const box = groupControl(grid, "skip_" + type, type, type);
+    box.type = "checkbox";
+    box.checked = selected.includes(type);
+    box.setAttribute("role","switch");
+    box.setAttribute("aria-describedby","group_bypass_hint");
+    box.parentElement.className = "switch";
+  }
+  panel.append(legend,grid);
+  row.append(panel);
+}
+function groupBypassTypes(row) {
+  const panel = row.querySelector(".group-type-bypass");
+  const chosen = new Set([...panel.querySelectorAll("input:checked")].map(box => box.value));
+  return panel.dataset.order.split(" ").filter(type => chosen.has(type));
+}
 function addGroup(group = {}) {
   const row = document.createElement("details");
   row.className = "group-row";
@@ -423,6 +450,7 @@ function addGroup(group = {}) {
   groupButton(actions, "append", "新增上游", () => addEndpoint(list));
   groupButton(actions, "delete", "移除群組", () => row.remove());
   row.append(fields);
+  groupBypassFields(row, group.cache_bypass_types);
   retryFields(row, group);
   for (const list of groupAnswerLists) groupAnswerScope(row, group[list.key], list);
   row.append(list, actions);
@@ -451,6 +479,13 @@ function readGroups() {
       const entries = number(capacity);
       if (entries > 1000000 || entries % 64 !== 0) throw Error(t("群組快取筆數須為 0 或 64 的倍數，最多 1000000"));
       group.cache_entries = entries;
+    }
+    const skip = groupBypassTypes(row);
+    if (skip.length) {
+      if (!(group.cache_entries ?? Number(el("cache_entries").value))) {
+        throw Error(t("設定群組略過類型前，請先啟用該群組的快取"));
+      }
+      group.cache_bypass_types = skip;
     }
     for (const [key] of groupCaps) {
       const text = read(row, key);
@@ -2228,6 +2263,8 @@ function describeRoute(result) {
     const hasMax = max !== undefined || lookup.effective_ttl_max !== undefined;
     const listed = lookup.cache_bypass_match;
     const typed = lookup.cache_bypass_type_match;
+    const groupType = lookup.group_cache_type;
+    const groupHit = groupType === "matched";
     const high = lookup.cache_bypass_high_type;
     const scoped = lookup.cache_bypass_rule_match;
     const storage = lookup.cache_ttl_max;
@@ -2246,6 +2283,9 @@ function describeRoute(result) {
         (custom ? result.route !== "group" : perRoute ? !builtIn : lookup.cache_source !== "resolution") ||
         !Number.isInteger(result.qtype) || result.qtype < 1 || result.qtype > 65535 ||
         high !== (lookup.cache_enabled && result.qtype > 255 ? true : undefined) ||
+        (result.route === "group" ? !(groupType === "off" ||
+          (lookup.cache_enabled && (groupHit || groupType === "unmatched"))) : groupType !== undefined) ||
+        (groupHit && !bypassTypes.some(box => box.value === recordTypes[result.qtype])) ||
         [listed,typed,scoped].some(hit => hit !== undefined && (!lookup.cache_enabled || typeof hit !== "boolean")) ||
         (storage !== null && (!lookup.cache_eligible || !Number.isInteger(storage) || storage < 1 || storage > 86400)) ||
         (writeSuffix !== undefined && (!lookup.cache_eligible ||
@@ -2256,7 +2296,7 @@ function describeRoute(result) {
         lookup.effective_ttl_max !== (capped ? Math.min(cap, max) : max))) ||
         typeof lookup.cache_enabled !== "boolean" || typeof lookup.ddns_enabled !== "boolean" ||
         (cap !== null && (!capped || !lookup.ddns_enabled)) ||
-        lookup.cache_eligible !== (lookup.cache_enabled && !capped && !listed && !typed && !scoped && !high)) {
+        lookup.cache_eligible !== (lookup.cache_enabled && !capped && !listed && !typed && !groupHit && !scoped && !high)) {
       lines.push(t("無法判定快取或 DDNS 設定"));
     } else {
       if (!lookup.cache_enabled) lines.push(t("未啟用路徑快取"));
@@ -2267,6 +2307,8 @@ function describeRoute(result) {
         if (listed) lines.push(t("清單命中，略過 MosDNS 快取"));
         if (capped) lines.push(t("動態 DNS 略過快取"));
       }
+      if (groupHit) lines.push(t("群組類型命中，略過 MosDNS 快取"));
+      if (groupType === "unmatched") lines.push(t("群組略過類型未命中"));
       if (scoped !== undefined) lines.push(t(scoped ? "網域與類型同時命中，略過 MosDNS 快取" : "網域與類型快取規則未命中"));
       const sizeLabel = perRoute ? labels[result.route + "_cache_entries"] : custom ? "群組快取筆數" : "全域快取筆數";
       lines.push(t(sizeLabel) + " · " + size);
@@ -2453,6 +2495,7 @@ async function explain(active, batch = false) {
           (r.expected_transport && r.expected_transport !== r.transport ? " · " + t("上游協定預期 {0}，設定為 {1}",r.expected_transport,r.transport) : "") +
           (r.expected_cache_source && r.expected_cache_source !== r.cache_source ? " · " + t("快取筆數來源預期 {0}，設定為 {1}",r.expected_cache_source,r.cache_source) : "") +
           (r.expected_entries !== undefined && r.expected_entries !== r.entries ? " · " + t("快取筆數預期 {0}，設定為 {1}",r.expected_entries,r.entries) : "") +
+          (r.expected_group_cache_type && r.expected_group_cache_type !== r.group_cache_type ? " · " + t("群組略過類型預期 {0}，設定為 {1}",r.expected_group_cache_type,r.group_cache_type) : "") +
           (r.expected_cache_rule && r.expected_cache_rule !== r.cache_rule ? " · " + t("網域與類型快取規則預期 {0}，設定為 {1}",r.expected_cache_rule,r.cache_rule) : "") +
           (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
           (r.expected_cache_ttl && r.expected_cache_ttl !== r.cache_ttl ? " · " + t("快取 TTL 上限預期 {0}，設定為 {1}",r.expected_cache_ttl,r.cache_ttl) : "") +

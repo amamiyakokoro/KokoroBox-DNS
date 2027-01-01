@@ -1681,6 +1681,54 @@ class Native(unittest.TestCase):
             self.assertEqual(f.revision,1)
         self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
 
+    def test_group_cache_bypass_types_in_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        p = json.loads(original[0])
+        def draft(revision, **opts):
+            group = dict(name="edge",path="direct",upstreams=[p["local"]],**opts)
+            return dict(revision=revision,settings=dict(default="group:edge",upstream_groups=[group],
+                        resolution=dict(cache_entries=128,cache_bypass_types=["AAAA"],cache_ttl_max=5)))
+        with f.running():
+            for bad in (None, [], ["CAA"], ["TXT","TXT"], ["private.test"], ["PTR"], ["txt"], 16):
+                body = draft(0,cache_bypass_types=bad)
+                for action in ("/api/preview","/api/save"):
+                    status, _, report = f.request(action,body)
+                    self.assertEqual(status,400)
+                    self.assertNotIn("private.test",str(report))
+                    with self.assertRaises(ValueError):
+                        reference.request(action,body)
+            body = draft(0,cache_entries=0,cache_bypass_types=["TXT"])
+            self.assertEqual(f.request("/api/save",body)[0],400)
+            with self.assertRaises(ValueError):
+                reference.request("/api/save",body)
+            for rev,opts in enumerate([dict(cache_bypass_types=["TXT","NS"]),{}]):
+                body = draft(rev,**opts)
+                q = dict(name="other.test",qtype="TXT")
+                report = f.api("explain",dict(body,**q))
+                self.assertEqual(report,reference.request("/api/explain",dict(body,**q)))
+                state = "matched" if not rev else "off"
+                self.assertEqual(report["lookup"]["group_cache_type"],state)
+                self.assertFalse(report["lookup"]["cache_bypass_type_match"])
+                self.assertEqual(report["lookup"]["cache_eligible"],bool(rev))
+                batch = dict(body,cases=f"other.test TXT group:edge group_cache_type={state}\n"
+                             f"other.test AAAA group:edge group_cache_type={'unmatched' if not rev else 'off'} cache=bypass")
+                result = f.api("route-check",batch)
+                self.assertEqual(result,reference.request("/api/route-check",batch))
+                self.assertEqual(result["passed"],2)
+                self.assertEqual(f.api("preview",body),reference.request("/api/preview",body))
+                a,b = f.api("save",body),reference.request("/api/save",body)
+                folder = f.workspace/a["folder"]
+                self.assertEqual((folder/"mosdns.json").read_bytes(),
+                                 (reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+                self.assertEqual(f.api("state"),reference.request("/api/state",{}))
+                self.assertEqual(f.policy["upstream_groups"],body["settings"]["upstream_groups"])
+                self.assertNotIn("group_cache_type",f.api("explain-active",q)["lookup"])
+                self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",folder/"policy.json"],
+                                 input=batch["cases"].encode())),result)
+        self.assertEqual((f.source.read_bytes(),f.config.read_bytes()),original)
+
     def test_group_cache_cli_and_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

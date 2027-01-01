@@ -113,6 +113,16 @@ fn selectable_type(name: &str) -> Option<u16> {
     crate::policy::record_type(name).filter(|&n| n <= u8::MAX.into())
 }
 
+pub(crate) fn selectable_types(names: &[String]) -> Option<Vec<u16>> {
+    let mut types = BTreeSet::new();
+    for token in names {
+        if !types.insert(selectable_type(token)?) {
+            return None;
+        }
+    }
+    Some(types.into_iter().collect())
+}
+
 // Each matcher is an independent reason to skip the cache.
 pub(crate) fn bypass_matchers(
     ddns: bool,
@@ -296,13 +306,7 @@ impl Resolution {
     }
 
     pub fn bypass_types(&self) -> Option<Vec<u16>> {
-        let mut types = BTreeSet::new();
-        for token in &self.cache_bypass_types {
-            if !types.insert(selectable_type(token)?) {
-                return None;
-            }
-        }
-        Some(types.into_iter().collect())
+        selectable_types(&self.cache_bypass_types)
     }
 
     // Local data and both query-filter passes have already run. An exception
@@ -521,7 +525,7 @@ impl Resolution {
         let bypass = bypass_matchers(
             !self.ddns_domains.is_empty() || !self.ddns_limits.is_empty(),
             !self.cache_bypass_domains.is_empty(),
-            &self.bypass_types().expect("validated in prepare"),
+            &cache.combined_types(self.bypass_types().expect("validated in prepare")),
             scoped,
         );
         let guards = cache_guards(&bypass);

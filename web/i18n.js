@@ -2,6 +2,13 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["群組額外略過的快取類型",["Additional cache bypass types for this group","组内额外跳过缓存的类型"]],
+  ["只影響本組的 MosDNS 快取，須先啟用快取。取消勾選仍沿用全域規則。AGH 可能繼續回覆已快取的答案。",["Enable caching for this group first. Selections only bypass its MosDNS cache. Clearing them keeps global rules. AGH may still serve cached answers.","只影响本组的 MosDNS 缓存，须先启用缓存。取消勾选仍沿用全局规则。AGH 可能继续返回已缓存的答案。"]],
+  ["設定群組略過類型前，請先啟用該群組的快取",["Enable the group cache before selecting bypass types","设置组跳过类型前，请先启用该组的缓存"]],
+  ["群組類型命中，略過 MosDNS 快取",["Group type matched. Bypassing the MosDNS cache.","组内类型命中，跳过 MosDNS 缓存"]],
+  ["群組略過類型未命中",["No group bypass type matched","组内跳过类型未命中"]],
+  ["群組略過類型預期 {0}，設定為 {1}",["Expected group type bypass {0}, configured {1}","组内跳过类型预期 {0}，配置为 {1}"]],
+  ["group_cache_type=matched 或 unmatched 核對群組額外略過的類型。off 表示群組未設定，none 表示未走群組。",["Use group_cache_type=matched or unmatched to check additional types. Use off for no group selection and none outside groups.","group_cache_type=matched 或 unmatched 核对组内额外跳过的类型。off 表示组内未设置，none 表示未走组。"]],
   ["MX 優先值可填 0–65535，數字較小者優先。若網域不收信，只填一筆 MX 0 .，不可混用其他 MX。",["MX preference ranges from 0 to 65535. Lower numbers come first. For a domain that accepts no mail, use MX 0 . as its only MX record.","MX 优先级可填 0–65535，数字较小者优先。若域名不收信，只填一条 MX 0 .，不可混用其他 MX。"]],
   ["用 mx=null 核對 Null MX，或用 mx=10:mail.test,20:backup.test 核對完整的本地 MX 優先值與主機集合。",["Use mx=null for Null MX or mx=10:mail.test,20:backup.test to check all local MX preferences and hosts.","用 mx=null 核对 Null MX，或用 mx=10:mail.test,20:backup.test 核对完整的本地 MX 优先级和主机集合。"]],
   ["Null MX（0 .）明示不收信。",["Null MX (0 .) explicitly declares no mail service.","Null MX（0 .）明确表示不收信。"]],

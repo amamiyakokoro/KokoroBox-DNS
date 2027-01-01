@@ -474,14 +474,25 @@ pub(crate) fn group_name(name: &str) -> bool {
 
 // Shared by the compiler and the compiled-route verifier. Capacity is
 // replaceable, while a group may only tighten either global TTL ceiling.
-#[derive(Clone, Copy)]
 pub(crate) struct RouteCache {
+    pub group_types: Vec<u16>,
     pub entries: u32,
     pub source: &'static str,
     pub storage: Option<u32>,
     pub response: Option<u32>,
     pub group_storage: Option<u32>,
     pub group_response: Option<u32>,
+}
+
+impl RouteCache {
+    // A group can only add bypasses. One canonical qtype matcher controls
+    // reads, write TTLs and metrics, even when both lists select a type.
+    pub fn combined_types(&self, mut global: Vec<u16>) -> Vec<u16> {
+        global.extend_from_slice(&self.group_types);
+        global.sort_unstable();
+        global.dedup();
+        global
+    }
 }
 
 impl Policy {
@@ -511,6 +522,9 @@ impl Policy {
         let group_storage = group.and_then(|g| g.cache_ttl_max);
         let group_response = group.and_then(|g| g.response_ttl_max);
         Some(RouteCache {
+            group_types: group
+                .map(|g| g.cache_bypass_types.clone())
+                .unwrap_or_default(),
             entries,
             source: match (size, group) {
                 (None, _) => "resolution",
@@ -706,6 +720,9 @@ impl Policy {
                 .map_err(|e| format!("upstream_groups[{i}]: {e}"))?;
             let name = format!("group_{}", group.name);
             let cache = cache_for(&name)?;
+            if !cache.group_types.is_empty() && cache.entries == 0 {
+                return Err(format!("upstream_groups[{i}]: group cache_bypass_types requires an enabled group cache"));
+            }
             if cache.group_storage.is_some() && cache.entries == 0 {
                 return Err(format!(
                     "upstream_groups[{i}]: group cache_ttl_max requires an enabled group cache"

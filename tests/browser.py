@@ -1277,6 +1277,49 @@ def check_required_proxy(tab, lang, summary):
     })()""")
     assert label in tab.js("el('group_list').querySelector('summary').textContent")
     tab.fill("ordered_rules","group:strict full:strict.test")
+    assert "AGH" in tab.text("group_bypass_hint") and "group_cache_type=" in tab.text("route_group_type")
+    assert tab.js("""(() => {
+        const row = el('group_list').firstElementChild;
+        const panel = row.querySelector('.group-type-bypass');
+        const boxes = [...panel.querySelectorAll('input')];
+        const txt = panel.querySelector('[data-field=skip_TXT]');
+        row.querySelector('[data-field=cache_entries]').value='64';
+        txt.focus();
+        return panel.querySelector('legend').textContent && boxes.length===10 &&
+          document.activeElement===txt && boxes.every(b => !b.disabled && !b.checked &&
+          b.labels.length===1 && b.getAttribute('role')==='switch' &&
+          b.getAttribute('aria-describedby')==='group_bypass_hint');
+    })()""")
+    for action in ("keyDown","keyUp"):
+        tab.call("Input.dispatchKeyEvent",type=action,key=" ",code="Space",windowsVirtualKeyCode=32)
+    assert tab.js("settings().upstream_groups[0].cache_bypass_types.join()==='TXT'")
+    assert "TXT" in tab.js("el('group_list').querySelector('summary').textContent")
+    tab.js("el('group_list').querySelector('[data-field=cache_entries]').value='0'")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert {"en":"Enable the group cache","zh-Hant":"請先啟用該群組","zh-Hans":"请先启用该组"}[lang] in tab.text("notice")
+    tab.js("el('group_list').querySelector('[data-field=cache_entries]').value='64'")
+    tab.click("#show_route_test")
+    tab.fill("test_name","strict.test")
+    tab.fill("test_qtype","TXT")
+    tab.click("#explain")
+    tab.wait("!el('workspace').inert")
+    assert {"en":"Group type matched","zh-Hant":"群組類型命中","zh-Hans":"组内类型命中"}[lang] in tab.text("test_result"),tab.text("test_result")
+    tab.fill("route_cases","strict.test TXT group:strict group_cache_type=matched cache=bypass\n"
+             "strict.test A group:strict group_cache_type=matched")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    result = tab.text("batch_result")
+    assert all(word in result for word in ("matched","unmatched","1 / 2")),result
+    assert tab.js("""[undefined,'unknown',null,'matched'].every(group_cache_type =>
+        describeRoute({route:'group',qtype:16,lookup:{group:'strict',upstreams:[],
+        cache_entries:64,cache_source:'group',cache_enabled:true,cache_eligible:true,group_cache_type,
+        cache_ttl_max:null,ddns_enabled:false,ddns_ttl:null}}).includes(t('無法判定快取或 DDNS 設定')))""")
+    tab.click("#show_groups")
+    tab.click("[data-field=skip_TXT]")
+    assert not tab.text("batch_result") and not tab.text("test_result")
+    assert tab.js("!('cache_bypass_types' in settings().upstream_groups[0])")
+    print("PASS group type bypass, keyboard, batch mismatch and invalidation",lang,flush=True)
     tab.click("#show_route_test")
     tab.fill("test_name","strict.test")
     tab.fill("test_qtype","A")
@@ -1491,7 +1534,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_group_type route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")

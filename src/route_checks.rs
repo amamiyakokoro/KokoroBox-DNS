@@ -56,7 +56,19 @@ fn cache_settings(lookup: &Value) -> Option<(&'static str, String, String, Strin
         }
         _ => return None,
     };
-    let mut bypass = !ttl.is_null();
+    let group_hit = match (lookup.get("group"), lookup.get("group_cache_type")) {
+        (None, None) => false,
+        (Some(Value::String(name)), Some(Value::String(mode))) if group_name(name) => {
+            match mode.as_str() {
+                "off" => false,
+                "matched" if enabled => true,
+                "unmatched" if enabled => false,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let mut bypass = group_hit || !ttl.is_null();
     for key in [
         "cache_bypass_high_type",
         "cache_bypass_match",
@@ -302,6 +314,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut threshold = None;
         let mut transport = None;
         let mut cache = None;
+        let mut group_cache_type = None;
         let mut cache_rule = None;
         let mut cache_source = None;
         let mut entries = None;
@@ -312,6 +325,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut cache_ttl = None;
         for field in fields {
             match field.split_once('=') {
+                Some(("group_cache_type", v @ ("matched" | "unmatched" | "off" | "none")))
+                    if group_cache_type.is_none() =>
+                {
+                    group_cache_type = Some(v)
+                }
                 Some(("cache_rule", v @ ("matched" | "unmatched" | "off" | "none")))
                     if cache_rule.is_none() =>
                 {
@@ -534,6 +552,13 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             }
             cache_settings(lookup).ok_or("unsupported compiled policy")?
         };
+        let group_type = if mode == "none" {
+            "none"
+        } else {
+            result["lookup"]["group_cache_type"]
+                .as_str()
+                .ok_or("unsupported compiled policy")?
+        };
         let suffix_setting = |enabled: bool, field: &str, effective: &str| match (
             path.via,
             enabled,
@@ -677,6 +702,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || cache_source.is_some_and(|v| v != origin)
             || entries.is_some_and(|v| v != size)
             || cache.is_some_and(|v| v != cache_mode)
+            || group_cache_type.is_some_and(|v| v != group_type)
             || cache_rule.is_some_and(|v| v != scoped)
             || ddns.is_some_and(|v| v != ddns_cap)
             || cache_suffix_ttl.is_some_and(|v| v != cache_suffix_cap)
@@ -689,6 +715,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = via {
                 failure["via"] = json!(path.via);
                 failure["expected_via"] = json!(v);
+            }
+            if let Some(v) = group_cache_type {
+                failure["group_cache_type"] = json!(group_type);
+                failure["expected_group_cache_type"] = json!(v);
             }
             if let Some(v) = cache_rule {
                 failure["cache_rule"] = json!(scoped);
@@ -1137,12 +1167,15 @@ mod tests {
 
     #[test]
     fn group_ttl_requires_consistent_evidence() {
-        let info = json!({"group":"edge","cache_enabled":true,"cache_entries":128,"cache_eligible":true,
+        let info = json!({"group":"edge","group_cache_type":"off","cache_enabled":true,"cache_entries":128,"cache_eligible":true,
             "ddns_enabled":false,"ddns_ttl":null,"cache_ttl_max":5,"group_cache_ttl_max":10,
             "response_ttl_max":3,"effective_ttl_max":3,"group_response_ttl_max":3});
         assert!(cache_settings(&info).is_some());
         for (field, value) in [
             ("group", Value::Null),
+            ("group_cache_type", json!("matched")),
+            ("group_cache_type", Value::Null),
+            ("group_cache_type", json!("unknown")),
             ("group_cache_ttl_max", json!(4)),
             ("group_response_ttl_max", json!(2)),
             ("group_cache_ttl_max", json!(86401)),

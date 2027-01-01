@@ -290,7 +290,12 @@ fn answer_samples_use_stdin_without_echoing_or_querying() {
         ("zh-Hans", "响应 IP"),
     ] {
         let output = run(lang, &["--proxy", "off"], b"192.0.2.1 192.0.2.128\n");
-        assert!(output.status.success() && output.stderr.is_empty());
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{lang}: {} {:?}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(result["answer_sample"]["decision"], "remote_backup");
         assert_eq!(result["mode"], "offline");
@@ -401,6 +406,7 @@ fn localized_help_keeps_the_same_syntax() {
             "entries=0..1000000|none",
             "cache_source=resolution|route|group|none",
             "ddns=1s..3600s",
+            "group_cache_type=matched|unmatched|off|none",
             "cache_rule=matched|unmatched|off|none",
             "nodata",
             "refused",
@@ -789,7 +795,12 @@ fn language_changes_messages_only() {
         let config = path.join(format!("{locale}.json"));
         let dest = config.to_str().unwrap();
         let out = run(&["render", policy, dest, "--proxy", "off"]);
-        assert!(out.status.success() && out.stdout.is_empty());
+        assert!(
+            out.status.success() && out.stdout.is_empty(),
+            "{locale}: {} {:?}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
         let out = run(&["check", policy, dest, "--proxy", "off"]);
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), ok);

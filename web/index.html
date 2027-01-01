@@ -374,6 +374,7 @@
       <p id="group_deny_hint">本組拒絕清單每行一個 IPv4、IPv6 或 CIDR，最多 64 筆。即使在允許範圍內，命中也會捨棄整份回答。全域拒絕清單仍有效。關閉並儲存會移除本組拒絕清單。</p>
       <p id="group_ttl_hint">群組 TTL 留白沿用全域設定。各填 1 至 86400 秒，與全域上限取較小值。寫入上限需要快取，回覆上限也適用於略過快取的查詢。</p>
       <p id="group_cache_hint">群組快取留白沿用全域設定。0 停用，正數須為 64 的倍數，最多 1000000 筆。只影響 MosDNS，AGH 仍可快取。</p>
+      <p id="group_bypass_hint">只影響本組的 MosDNS 快取，須先啟用快取。取消勾選仍沿用全域規則。AGH 可能繼續回覆已快取的答案。</p>
       <div id="group_list"></div>
       <p id="no_groups">尚無群組，可新增一組專用上游。</p>
       <details><summary>群組設定說明</summary>
@@ -586,6 +587,7 @@
       <p id="route_options">可加 via=direct、socks5、mixed 或 none 核對上游方式。用 transport=doh+dot 等組合核對完整協定集合（doh、doh3、dot、doq 或 none）。不驗證握手或實際出口。</p>
       <p id="route_cache_source">用 cache_source=resolution、route、group 或 none 核對快取筆數來自全域、內建路徑、群組或未轉送。</p>
       <p id="route_cache_options">entries=128 核對快取設定筆數，0 停用，none 不轉送。可加 cache=eligible（可用）、bypass（略過）、off（停用）或 none（不轉送）。ddns=20s 核對秒數上限，另可用 unmatched（未命中）、off 或 none。ttl=10s 核對適用的回覆上限，另可用 off 或 none。只核對設定。</p>
+      <p id="route_group_type">group_cache_type=matched 或 unmatched 核對群組額外略過的類型。off 表示群組未設定，none 表示未走群組。</p>
       <p id="route_cache_rule">cache_rule=matched 或 unmatched 核對網域與類型規則。off 表示未設定或快取停用，none 表示不轉送。</p>
       <p id="route_suffix_ttl">用 suffix_ttl=30s 核對網域回覆上限。unmatched 表示未命中，off 表示未設定，none 表示不轉送。</p>
       <p id="route_cache_suffix">用 cache_suffix_ttl=30s 核對網域寫入上限。unmatched 表示未命中，off 表示未設定或不適用，none 表示不轉送。</p>
@@ -601,7 +603,7 @@
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_nodata_options">多批群組用 nodata_retry=on 或 off 核對所查類型的空答案備援。其他路徑填 none。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_source route_cache_options route_cache_rule route_group_type route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
