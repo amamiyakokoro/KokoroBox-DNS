@@ -31,6 +31,8 @@ pub struct Resolution {
     #[serde(deserialize_with = "read_response_limits")]
     response_ttl_limits: Vec<String>,
     pub cache_ttl_max: Option<u32>,
+    #[serde(deserialize_with = "read_cache_limits")]
+    cache_ttl_limits: Vec<String>,
     ddns_ttl: Option<u32>,
     ddns_domains: Vec<String>,
     ddns_limits: Vec<String>,
@@ -63,6 +65,11 @@ fn read_route_size<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<
 fn read_bypass_rules<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
     Vec::<String>::deserialize(input)
         .map_err(|_| serde::de::Error::custom("cache_bypass_rules requires a list of strings"))
+}
+
+fn read_cache_limits<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    Vec::<String>::deserialize(input)
+        .map_err(|_| serde::de::Error::custom("cache_ttl_limits requires a list of strings"))
 }
 
 fn read_response_limits<'de, D: serde::Deserializer<'de>>(
@@ -140,7 +147,7 @@ pub(crate) struct SuffixPlan {
     pub steps: Vec<Value>,
 }
 
-// Both types of limit use the same grammar, but only DDNS bypasses storage.
+// All three kinds of limit use the same grammar, but only DDNS bypasses storage.
 fn parse_limits(
     rows: &[String],
     field: &str,
@@ -172,27 +179,36 @@ fn parse_limits(
     Ok(seen)
 }
 
+fn ttl_plan(rows: &[String], field: &str, prefix: &str) -> Result<SuffixPlan, String> {
+    let mut by_ttl = BTreeMap::new();
+    parse_limits(rows, field, 86400, &mut by_ttl)?;
+    if by_ttl.len() > 32 {
+        return Err(format!("{field} allows at most 32 distinct TTLs"));
+    }
+    let mut plan = SuffixPlan::default();
+    for (ttl, names) in by_ttl {
+        let tag = format!("{prefix}_{ttl}");
+        plan.sets
+            .push(json!({"tag":tag,"type":"domain_set","args":{"exps":names}}));
+        plan.steps
+            .push(json!({"matches":[format!("qname ${tag}")],"exec":format!("ttl 0-{ttl}")}));
+    }
+    Ok(plan)
+}
+
+pub(crate) const CACHE_LIMITS: &str = "cache_suffix_limits";
+
 impl Resolution {
     pub(crate) fn response_plan(&self) -> Result<SuffixPlan, String> {
-        let mut by_ttl = BTreeMap::new();
-        parse_limits(
+        ttl_plan(
             &self.response_ttl_limits,
             "response_ttl_limits",
-            86400,
-            &mut by_ttl,
-        )?;
-        if by_ttl.len() > 32 {
-            return Err("response_ttl_limits allows at most 32 distinct TTLs".into());
-        }
-        let mut plan = SuffixPlan::default();
-        for (ttl, names) in by_ttl {
-            let tag = format!("response_ttl_{ttl}");
-            plan.sets
-                .push(json!({"tag":tag,"type":"domain_set","args":{"exps":names}}));
-            plan.steps
-                .push(json!({"matches":[format!("qname ${tag}")],"exec":format!("ttl 0-{ttl}")}));
-        }
-        Ok(plan)
+            "response_ttl",
+        )
+    }
+
+    pub(crate) fn storage_plan(&self) -> Result<SuffixPlan, String> {
+        ttl_plan(&self.cache_ttl_limits, "cache_ttl_limits", "cache_ttl")
     }
 
     pub(crate) fn scoped_bypass(&self) -> Result<SuffixPlan, String> {
@@ -418,6 +434,14 @@ impl Resolution {
         plugins.extend(ddns.sets);
         let response = self.response_plan()?;
         plugins.extend(response.sets);
+        let storage = self.storage_plan()?;
+        if !storage.steps.is_empty() {
+            if !any_cache {
+                return Err("cache_ttl_limits requires an enabled cache".into());
+            }
+            plugins.extend(storage.sets);
+            plugins.push(json!({"tag":CACHE_LIMITS,"type":"sequence","args":storage.steps}));
+        }
         ip_set(
             plugins,
             "unsafe_ips",
@@ -534,17 +558,23 @@ impl Resolution {
         // MosDNS saves the reply when the cache continuation returns.
         // Cap fresh NOERROR records here, before gray can accept a local
         // answer. Bypassed names must retain their own downstream policy.
-        let storage_cap = cache.storage.map(|max| {
+        let mut storage_caps = Vec::new();
+        if cache_entries > 0 && (cache.storage.is_some() || !self.cache_ttl_limits.is_empty()) {
             let mut conditions = vec!["rcode 0".to_string()];
             conditions.extend(guards);
-            json!({"matches":conditions, "exec":format!("ttl 0-{max}")})
-        });
+            if let Some(max) = cache.storage {
+                storage_caps.push(json!({"matches":conditions, "exec":format!("ttl 0-{max}")}));
+            }
+            if !self.cache_ttl_limits.is_empty() {
+                storage_caps.push(json!({"matches":conditions,"exec":format!("${CACHE_LIMITS}")}));
+            }
+        }
         if name == "fallback" {
             steps.push(json!({"exec":"$standby"}));
         } else if name == "gray" {
             // No race: only explicitly opted-in A/AAAA routes go to local first.
             steps.push(json!({"matches":["qtype 1 28"],"exec":"$local_tls"}));
-            steps.extend(storage_cap.iter().cloned());
+            steps.extend_from_slice(&storage_caps);
             let mut checks = vec![
                 "qtype 1 28",
                 "rcode 0",
@@ -563,8 +593,8 @@ impl Resolution {
         } else {
             steps.push(json!({"exec":format!("${name}_tls")}));
         }
-        let capped = storage_cap.is_some();
-        steps.extend(storage_cap);
+        let capped = !storage_caps.is_empty();
+        steps.extend(storage_caps);
         if !self.deny_ips.is_empty() {
             // Drop inside the cache continuation. Only the outer chain creates SERVFAIL.
             steps.push(json!({"matches":["resp_ip $unsafe_ips"],"exec":"drop_resp"}));

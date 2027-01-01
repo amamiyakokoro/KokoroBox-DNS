@@ -344,6 +344,7 @@ impl Language {
                 "設定群組快取 TTL 上限前，請先啟用該群組的快取",
                 "设置组缓存 TTL 上限前，请先启用该组的缓存",
             ),
+            "cache_ttl_limits requires an enabled cache" => ("設定分網域快取寫入上限前，請先啟用快取","设置分域名缓存写入上限前，请先启用缓存"),
             "cache_ttl_max requires an enabled cache" => (
                 "設定快取 TTL 上限前，請先啟用全域或群組快取",
                 "设置缓存 TTL 上限前，请先启用全局或组缓存",
@@ -352,8 +353,11 @@ impl Language {
                 "轉送回覆的 TTL 上限須為 1 至 86400 秒",
                 "转发响应的 TTL 上限须为 1 至 86400 秒",
             ),
+            "cache_ttl_limits requires a list of strings" => ("分網域快取寫入 TTL 須為文字清單","分域名缓存写入 TTL 须为文本列表"),
             "response_ttl_limits requires a list of strings" => ("分網域回覆 TTL 須為文字清單","分域名响应 TTL 须为文本列表"),
+            "cache_ttl_limits allows at most 256 rows" => ("分網域快取寫入 TTL 最多 256 筆","分域名缓存写入 TTL 最多 256 条"),
             "response_ttl_limits allows at most 256 rows" => ("分網域回覆 TTL 最多 256 筆","分域名响应 TTL 最多 256 条"),
+            "cache_ttl_limits allows at most 32 distinct TTLs" => ("分網域快取寫入 TTL 最多 32 種秒數","分域名缓存写入 TTL 最多 32 种秒数"),
             "response_ttl_limits allows at most 32 distinct TTLs" => ("分網域回覆 TTL 最多 32 種秒數","分域名响应 TTL 最多 32 种秒数"),
             "expected unique suffix and 1..86400 seconds" => ("請填入不重複的網域後綴、空格和 1–86400 整數秒","请填入不重复的域名后缀、空格和 1–86400 整数秒"),
             "expected unique suffix and 1..3600 seconds" => (

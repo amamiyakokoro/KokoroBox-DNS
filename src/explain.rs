@@ -15,6 +15,7 @@ struct Plugins<'a> {
     check_cname: bool,
     ddns: crate::resolution::SuffixPlan,
     response: crate::resolution::SuffixPlan,
+    storage: crate::resolution::SuffixPlan,
     scoped: crate::resolution::SuffixPlan,
     ptrs: std::cell::OnceCell<Option<crate::records::PtrIndex>>,
     tags: BTreeMap<&'a str, &'a Value>,
@@ -65,12 +66,29 @@ impl<'a> Plugins<'a> {
                 return Err("inconsistent response TTL suffixes");
             }
         }
+        let storage = policy
+            .resolution
+            .storage_plan()
+            .map_err(|_| "invalid cache TTL policy")?;
+        let seq = tags.get(crate::resolution::CACHE_LIMITS);
+        if (storage.steps.is_empty() && seq.is_some())
+            || (!storage.steps.is_empty() && seq.and_then(|v| v.as_array()) != Some(&storage.steps))
+        {
+            return Err("inconsistent cache TTL sequence");
+        }
+        for set in &storage.sets {
+            let tag = set["tag"].as_str().ok_or("invalid cache TTL set")?;
+            if tags.get(tag).copied() != Some(&set["args"]) {
+                return Err("inconsistent cache TTL suffixes");
+            }
+        }
         let scoped = policy
             .resolution
             .scoped_bypass()
             .map_err(|_| "invalid cache bypass rules")?;
         Ok(Self {
             scoped,
+            storage,
             response,
             ddns,
             policy,
@@ -196,6 +214,7 @@ struct CachePlan {
     rule_match: Option<bool>,
     ttl: Option<u32>,
     suffix_ttl: Option<u32>,
+    cache_suffix_ttl: Option<u32>,
 }
 
 fn matching_cap(p: &Plugins, name: &str, steps: &[Value]) -> Option<Option<u32>> {
@@ -234,6 +253,12 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     ));
     let dynamic = ddns_enabled && matches_name(p, name, "$dynamic_names")?;
     let outer = p.tags.get(format!("{route}_route").as_str())?.as_array()?;
+    // A write cap outside the cache continuation would affect only
+    // outgoing replies, including hits. Never report it as a storage cap.
+    let call = format!("${}", crate::resolution::CACHE_LIMITS);
+    if outer.iter().any(|s| s["exec"] == call) {
+        return None;
+    }
     let outer = if let Some(max) = settings.response {
         let (cap, rest) = outer.split_last()?;
         if cap != &json!({"exec":format!("ttl 0-{max}")}) {
@@ -303,30 +328,40 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
     let first_step = chain.first()?;
     // Only count TTL rules inside the cache continuation. Both possible
     // gray answers must be covered, including the early local accept.
-    let max = settings.storage;
-    let mut caps = chain
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s["exec"].as_str().is_some_and(|v| v.starts_with("ttl ")));
-    if let Some(seconds) = max {
+    let by_name = entries > 0 && !p.storage.steps.is_empty();
+    let mut caps = chain.iter().enumerate().filter(|(_, s)| {
+        s["exec"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("ttl ") || v == call)
+    });
+    if settings.storage.is_some() || by_name {
         let mut conditions = vec!["rcode 0".to_owned()];
         conditions.extend(guards.iter().cloned());
-        let expected = json!({"matches":conditions,"exec":format!("ttl 0-{seconds}")});
+        let mut expected = Vec::new();
+        if let Some(seconds) = settings.storage {
+            expected.push(json!({"matches":conditions,"exec":format!("ttl 0-{seconds}")}));
+        }
+        if by_name {
+            expected.push(json!({"matches":conditions,"exec":call}));
+        }
         let sources = match route {
             "gray" => vec!["$local_tls".to_string(), "$remote_tls".to_string()],
             "fallback" => vec!["$standby".to_string()],
             _ => vec![format!("${route}_tls")],
         };
         for source in sources {
-            let (i, step) = caps.next()?;
-            if step != &expected || chain.get(i.checked_sub(1)?)?["exec"] != source {
-                return None;
+            let pos = chain.iter().position(|s| s["exec"] == source)?;
+            for (offset, step) in expected.iter().enumerate() {
+                if caps.next()? != (pos + 1 + offset, step) {
+                    return None;
+                }
             }
         }
     }
     if caps.next().is_some() {
         return None;
     }
+    let cache_suffix_ttl = matching_cap(p, name, &p.storage.steps)?;
     let cache_tag = format!("{route}_cache");
     match p.tags.get(cache_tag.as_str()) {
         Some(args) => {
@@ -358,6 +393,7 @@ fn cache_plan(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<CachePl
         rule_match,
         ttl,
         suffix_ttl,
+        cache_suffix_ttl,
     })
 }
 
@@ -456,6 +492,7 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
         rule_match,
         ttl,
         suffix_ttl,
+        cache_suffix_ttl,
     } = cache_plan(p, route, name, kind)?;
     let entries = settings.entries;
     let cache_enabled = entries > 0;
@@ -559,7 +596,15 @@ fn lookup(p: &Plugins, route: &str, name: &str, kind: u16) -> Option<Value> {
     if let Some(max) = settings.group_response {
         info["group_response_ttl_max"] = json!(max);
     }
-    info["cache_ttl_max"] = json!(settings.storage.filter(|_| cache));
+    if cache && !p.storage.steps.is_empty() {
+        info["cache_suffix_ttl_max"] = json!(cache_suffix_ttl);
+    }
+    info["cache_ttl_max"] = json!(settings
+        .storage
+        .into_iter()
+        .chain(cache_suffix_ttl)
+        .min()
+        .filter(|_| cache));
     info["cache_entries"] = json!(entries);
     info["cache_source"] = json!(settings.source);
     if (1..64).contains(&entries) {
@@ -1261,6 +1306,57 @@ pub fn predict_sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suffix_cache_ttl_requires_both_gray_guards_and_the_declared_sequence() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/advanced.json")).unwrap();
+        p["resolution"]["cache_ttl_limits"] = json!(["gray.example 2", "other.test 5"]);
+        let policy: Policy = serde_json::from_value(p).unwrap();
+        let cfg = policy.compile().unwrap();
+        let original = Plugins::load(&cfg, &policy).unwrap();
+        assert_eq!(
+            dispatch(&original, "x.gray.example", 1).unwrap()["lookup"]["cache_ttl_max"],
+            2
+        );
+        let steps = original.tags["gray_lookup"].as_array().unwrap();
+        let mut found = 0;
+        for (i, step) in steps.iter().enumerate() {
+            if step["exec"] != "$cache_suffix_limits" {
+                continue;
+            }
+            found += 1;
+            for bad in [
+                json!({"exec":"$cache_suffix_limits","matches":["rcode 0"]}),
+                json!({"exec":"accept"}),
+                json!({"exec":"ttl 0-2"}),
+            ] {
+                let mut changed = json!(steps);
+                changed[i] = bad;
+                let mut plugins = Plugins::load(&cfg, &policy).unwrap();
+                plugins.tags.insert("gray_lookup", &changed);
+                assert!(dispatch(&plugins, "x.gray.example", 1).is_none());
+            }
+        }
+        assert_eq!(found, 2);
+        let mut outer = original.tags["gray_route"].clone();
+        outer
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"exec":"$cache_suffix_limits"}));
+        let mut invalid = Plugins::load(&cfg, &policy).unwrap();
+        invalid.tags.insert("gray_route", &outer);
+        assert!(dispatch(&invalid, "x.gray.example", 1).is_none());
+        for tag in ["cache_suffix_limits", "cache_ttl_5", "cache_ttl_2"] {
+            let mut bad = cfg.clone();
+            bad["plugins"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|v| v["tag"] == tag)
+                .unwrap()["args"] = json!([]);
+            assert!(Plugins::load(&bad, &policy).is_err());
+        }
+    }
 
     #[test]
     fn cache_ttl_checks_both_gray_branches_and_bypass_guard() {

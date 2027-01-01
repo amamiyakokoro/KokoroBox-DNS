@@ -1954,14 +1954,23 @@ class Native(unittest.TestCase):
                 self.assertNotIn("cache_bypass_rule_match", f.api("explain-active", q)["lookup"])
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_suffix_storage_ttl_both_editors_and_cli(self):
+        self.check_suffix_limits("cache_ttl_limits", "cache_suffix_ttl_max",
+                                 "cache_suffix_ttl=1s cache_ttl=1s ttl=off",
+                                 "cache_suffix_ttl=off cache_ttl=off ttl=off")
+
     def test_suffix_response_ttl_both_editors_and_cli(self):
+        self.check_suffix_limits("response_ttl_limits", "suffix_ttl_max",
+                                 "suffix_ttl=1s ttl=1s", "suffix_ttl=off ttl=off")
+
+    def check_suffix_limits(self, field, key, enabled, cleared):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()
         reference = Editor(f.source, f.cli, f.root/"python", None)
         q = dict(name="child.fast.test", qtype="AAAA")
         with f.running():
             for bad in (None, "fast.test 1", [False], ["fast.test 0"], ["fast.test 1", "Fast.test 2"]):
-                body = dict(revision=0, settings=dict(resolution=dict(response_ttl_limits=bad)))
+                body = dict(revision=0, settings=dict(resolution={field:bad, "cache_entries":128}))
                 for action in ("/api/preview", "/api/save"):
                     status, _, error = f.request(action, body)
                     self.assertEqual(status, 400)
@@ -1969,17 +1978,17 @@ class Native(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         reference.request(action, body)
             for revision, limits in enumerate((["Fast.Test 86400", "child.fast.test 1"], [])):
-                body = dict(revision=revision, settings=dict(resolution=dict(response_ttl_limits=limits, cache_entries=128)))
+                body = dict(revision=revision, settings=dict(resolution={field:limits, "cache_entries":128}))
                 preview = f.api("preview", body)
                 self.assertEqual(preview, reference.request("/api/preview", body))
-                self.assertIn(dict(field="resolution.response_ttl_limits", added=0 if revision else 2,
+                self.assertIn(dict(field=f"resolution.{field}", added=0 if revision else 2,
                                    removed=2 if revision else 0), preview["diff"]["changes"])
                 self.assertNotIn("fast.test", json.dumps(preview["diff"]).lower())
                 plan = f.api("explain", dict(body, **q))
                 self.assertEqual(plan, reference.request("/api/explain", dict(body, **q)))
-                self.assertEqual(plan["lookup"].get("suffix_ttl_max"), 1 if limits else None)
+                self.assertEqual(plan["lookup"].get(key), 1 if limits else None)
                 self.assertTrue(plan["lookup"]["cache_eligible"])
-                cases = "child.fast.test AAAA remote cache=eligible " + ("suffix_ttl=1s ttl=1s" if limits else "suffix_ttl=off ttl=off")
+                cases = "child.fast.test AAAA remote cache=eligible " + (enabled if limits else cleared)
                 batch = f.api("route-check", dict(body, cases=cases))
                 self.assertEqual(batch, reference.request("/api/route-check", dict(body, cases=cases)))
                 self.assertEqual(batch["passed"], 1)
@@ -1988,8 +1997,8 @@ class Native(unittest.TestCase):
                 self.assertEqual((left/"mosdns.json").read_bytes(), (right/"mosdns.json").read_bytes())
                 self.assertEqual(json.loads(subprocess.check_output([f.cli,"route-check",left/"policy.json"],input=cases.encode())),batch)
                 self.assertEqual(f.api("state"), reference.request("/api/state", {}))
-                self.assertEqual(f.api("state")["settings"]["resolution"].get("response_ttl_limits", []), limits)
-                self.assertNotIn("suffix_ttl_max", f.api("explain-active", q)["lookup"])
+                self.assertEqual(f.api("state")["settings"]["resolution"].get(field, []), limits)
+                self.assertNotIn(key, f.api("explain-active", q)["lookup"])
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
     def test_ddns_limits_in_both_editors(self):

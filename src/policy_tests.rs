@@ -24,33 +24,89 @@ fn suffix_response_ttl_preserves_legacy_and_validates_limits() {
     let mut p = policy();
     p["resolution"] = json!({"ddns_limits":["x.test 5"],"cache_entries":128});
     let before = compile(p.clone()).unwrap();
+    p["resolution"]["cache_ttl_limits"] = json!([]);
     p["resolution"]["response_ttl_limits"] = json!([]);
     assert_eq!(compile(p.clone()).unwrap(), before);
-    for invalid in [
-        json!(null),
-        json!("private.test 1"),
-        json!([false]),
-        json!(["private.test 0"]),
-        json!(["private.test 86401"]),
-        json!(["private.test 1s"]),
-        json!(["private.test +1"]),
-        json!(["private.test 01"]),
-        json!(["private.test  1"]),
-        json!(["private.test 1\n"]),
-        json!(["private.test 1", "Private.Test 2"]),
-        json!(["*.test 2"]),
-        json!(["one 1"]),
-    ] {
-        p["resolution"]["response_ttl_limits"] = invalid;
-        assert!(!compile(p.clone()).unwrap_err().contains("private.test"));
+    for field in ["response_ttl_limits", "cache_ttl_limits"] {
+        let mut p = p.clone();
+        for invalid in [
+            json!(null),
+            json!("private.test 1"),
+            json!([false]),
+            json!(["private.test 0"]),
+            json!(["private.test 86401"]),
+            json!(["private.test 1s"]),
+            json!(["private.test +1"]),
+            json!(["private.test 01"]),
+            json!(["private.test  1"]),
+            json!(["private.test 1\n"]),
+            json!(["private.test 1", "Private.Test 2"]),
+            json!(["*.test 2"]),
+            json!(["one 1"]),
+        ] {
+            p["resolution"][field] = invalid;
+            assert!(!compile(p.clone()).unwrap_err().contains("private.test"));
+        }
+        for (n, distinct, ok) in [(256, 32, true), (257, 1, false), (33, 33, false)] {
+            let limits: Vec<_> = (0..n)
+                .map(|i| format!("d{i}.test {}", 1 + i % distinct))
+                .collect();
+            p["resolution"][field] = json!(limits);
+            assert_eq!(compile(p.clone()).is_ok(), ok);
+        }
     }
-    for (n, distinct, ok) in [(256, 32, true), (257, 1, false), (33, 33, false)] {
-        let limits: Vec<_> = (0..n)
-            .map(|i| format!("d{i}.test {}", 1 + i % distinct))
-            .collect();
-        p["resolution"]["response_ttl_limits"] = json!(limits);
-        assert_eq!(compile(p.clone()).is_ok(), ok);
-    }
+}
+
+#[test]
+fn cache_suffix_ttl_compares_eligible_routes_and_keeps_response_caps_separate() {
+    let mut p = policy();
+    p["resolution"] = json!({"cache_ttl_limits":["Media.Test 12","fast.media.test 1","slow.fast.media.test 30","other.test 86400"]});
+    assert!(compile(p.clone())
+        .unwrap_err()
+        .contains("requires an enabled cache"));
+    p["resolution"]["remote_cache_entries"] = json!(128);
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    let check = crate::explain::checks::check;
+    let cases = "www.SLOW.fast.media.test. A remote cache_suffix_ttl=1s cache_ttl=1s ttl=off
+        x.other.test AAAA remote cache_suffix_ttl=86400s cache_ttl=86400s
+        notmedia.test MX remote cache_suffix_ttl=unmatched cache_ttl=off
+        x.cn A local cache=off cache_suffix_ttl=off cache_ttl=off
+        localhost A loopback cache_suffix_ttl=none cache_ttl=none";
+    assert_eq!(check(&model, cases).unwrap()["passed"], 5);
+    let wrong = check(&model, "x.media.test A remote cache_suffix_ttl=2s").unwrap();
+    assert_eq!(wrong["failures"][0]["cache_suffix_ttl"], "12s");
+    assert_eq!(wrong["failures"][0]["expected_cache_suffix_ttl"], "2s");
+    p["resolution"]["cache_ttl_max"] = json!(10);
+    p["resolution"]["response_ttl_limits"] = json!(["media.test 3"]);
+    p["resolution"]["ddns_limits"] = json!(["dyn.media.test 4"]);
+    p["resolution"]["cache_bypass_rules"] = json!(["TXT media.test"]);
+    p["records"] = json!({"redirects":["alias.test fast.media.test"]});
+    p["ordered_rules"] = json!([
+        "local full:disabled.media.test",
+        "group:edge domain:group.media.test"
+    ]);
+    p["upstream_groups"] = json!([{"name":"edge","path":"remote","upstreams":[p["remote"]],"cache_entries":128,"cache_ttl_max":8}]);
+    let model: Policy = serde_json::from_value(p.clone()).unwrap();
+    let cases = "alias.test A remote cache_suffix_ttl=1s cache_ttl=1s ttl=3s
+        group.media.test AAAA group:edge cache_suffix_ttl=12s cache_ttl=8s ttl=3s
+        media.test A remote cache_suffix_ttl=12s cache_ttl=10s ttl=3s
+        dyn.media.test A remote cache=bypass cache_suffix_ttl=off cache_ttl=off ddns=4s
+        media.test TXT remote cache=bypass cache_suffix_ttl=off cache_ttl=off
+        media.test CAA remote cache=bypass cache_suffix_ttl=off cache_ttl=off
+        disabled.media.test A local cache=off cache_suffix_ttl=off cache_ttl=off";
+    assert_eq!(check(&model, cases).unwrap()["passed"], 7);
+    let changed = "media.test A remote cache_suffix_ttl=12s => remote cache_suffix_ttl=off";
+    use crate::explain::checks::{evaluate, Version};
+    assert_eq!(
+        evaluate(&model, changed, Version::Rollback).unwrap()["passed"],
+        1
+    );
+    p["resolution"]["cache_ttl_limits"] = json!([]);
+    let cleared: Policy = serde_json::from_value(p).unwrap();
+    assert_eq!(
+        evaluate(&cleared, changed, Version::Candidate).unwrap()["passed"],
+        1
+    );
 }
 
 #[test]

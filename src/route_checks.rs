@@ -303,6 +303,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut entries = None;
         let mut ddns = None;
         let mut suffix_ttl = None;
+        let mut cache_suffix_ttl = None;
         let mut ttl = None;
         let mut cache_ttl = None;
         for field in fields {
@@ -390,6 +391,11 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                 {
                     entries = Some(v)
                 }
+                Some(("cache_suffix_ttl", v))
+                    if cache_suffix_ttl.is_none() && (v == "unmatched" || valid_cap(v, 86400)) =>
+                {
+                    cache_suffix_ttl = Some(v)
+                }
                 Some(("suffix_ttl", v))
                     if suffix_ttl.is_none() && (v == "unmatched" || valid_cap(v, 86400)) =>
                 {
@@ -471,26 +477,37 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             }
             cache_settings(lookup).ok_or("unsupported compiled policy")?
         };
-        let suffix_cap = match (
+        let suffix_setting = |enabled: bool, field: &str, effective: &str| match (
             path.via,
-            plugins.response.steps.is_empty(),
-            result["lookup"].get("suffix_ttl_max"),
+            enabled,
+            result["lookup"].get(field),
         ) {
-            ("none", _, None) => "none".to_owned(),
-            (_, true, None) => "off".to_owned(),
-            (_, false, Some(Value::Null)) => "unmatched".to_owned(),
-            (_, false, Some(v))
+            ("none", _, None) => Ok("none".to_owned()),
+            ("none", _, _) => Err("unsupported compiled policy"),
+            (_, false, None) => Ok("off".to_owned()),
+            (_, true, Some(Value::Null)) => Ok("unmatched".to_owned()),
+            (_, true, Some(v))
                 if v.as_u64().is_some_and(|n| {
                     (1..=86400).contains(&n)
-                        && result["lookup"]["response_ttl_max"]
+                        && result["lookup"][effective]
                             .as_u64()
-                            .is_some_and(|max| max <= n)
+                            .is_some_and(|max| (1..=n).contains(&max))
                 }) =>
             {
-                format!("{v}s")
+                Ok(format!("{v}s"))
             }
-            _ => return Err("unsupported compiled policy".into()),
+            _ => Err("unsupported compiled policy"),
         };
+        let suffix_cap = suffix_setting(
+            !plugins.response.steps.is_empty(),
+            "suffix_ttl_max",
+            "response_ttl_max",
+        )?;
+        let cache_suffix_cap = suffix_setting(
+            cache_mode == "eligible" && !plugins.storage.steps.is_empty(),
+            "cache_suffix_ttl_max",
+            "cache_ttl_max",
+        )?;
         let scoped = match (cache_mode, result["lookup"].get("cache_bypass_rule_match")) {
             ("none", None) => "none",
             ("off", None) => "off",
@@ -573,6 +590,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             || cache.is_some_and(|v| v != cache_mode)
             || cache_rule.is_some_and(|v| v != scoped)
             || ddns.is_some_and(|v| v != ddns_cap)
+            || cache_suffix_ttl.is_some_and(|v| v != cache_suffix_cap)
             || suffix_ttl.is_some_and(|v| v != suffix_cap)
             || cache_ttl.is_some_and(|v| v != storage)
             || ttl.is_some_and(|v| v != effective_cap)
@@ -646,6 +664,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = cache {
                 failure["expected_cache"] = json!(v);
                 failure["cache"] = json!(cache_mode);
+            }
+            if let Some(v) = cache_suffix_ttl {
+                failure["expected_cache_suffix_ttl"] = json!(v);
+                failure["cache_suffix_ttl"] = json!(cache_suffix_cap);
             }
             if let Some(v) = suffix_ttl {
                 failure["expected_suffix_ttl"] = json!(v);

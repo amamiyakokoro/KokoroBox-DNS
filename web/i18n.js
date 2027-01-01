@@ -2,6 +2,11 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["分網域快取寫入 TTL 上限",["Cache write TTL caps by domain","分域名缓存写入 TTL 上限"]],
+  ["每行填網域後綴和秒數（1–86400）。須啟用快取。只限制可快取的 NOERROR，與群組及全域上限取最小值。到期後下次查詢才會回源。",["Enter one domain suffix and a limit in seconds (1–86400) per line. Requires caching. For eligible NOERROR replies the shortest domain, group or global limit wins. The next query after expiry fetches a fresh answer.","每行填域名后缀和秒数（1–86400）。须启用缓存。仅限制可缓存的 NOERROR，与组及全局上限取最小值。到期后下次查询才会回源。"]],
+  ["網域快取寫入規則未命中",["No domain cache write rule matched","域名缓存写入规则未命中"]],
+  ["網域寫入 TTL 預期 {0}，設定為 {1}",["Expected domain cache write TTL {0}, configured {1}","域名写入 TTL 预期 {0}，设置为 {1}"]],
+  ["用 cache_suffix_ttl=30s 核對網域寫入上限。unmatched 表示未命中，off 表示未設定或不適用，none 表示不轉送。",["Check the domain cache write cap with cache_suffix_ttl=30s. Use unmatched for no match, off for no rule or ineligible queries, and none for no forwarding.","用 cache_suffix_ttl=30s 核对域名写入上限。unmatched 表示未命中，off 表示未设置或不适用，none 表示不转发。"]],
   ["按類型備援",["Retry missing record types","按类型备用"]],
   ["僅當所選類型的 NOERROR 回覆缺少該類型時捨棄本批回答。需要至少兩批，末批保留。查詢可能送往其他上游，影響過濾結果。",["Discard a NOERROR reply only if the selected type is missing. Requires at least two batches. The final batch keeps its reply. Other resolvers may see the query and apply different filters.","仅当所选类型的 NOERROR 响应缺少该类型时丢弃本批响应。需要至少两批，末批保留。查询可能发送至其他上游，影响过滤结果。"]],
   ["按類型備援需要至少兩批上游",["Retrying missing types requires at least two upstream batches","按类型备用需要至少两批上游"]],

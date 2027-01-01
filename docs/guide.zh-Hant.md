@@ -951,7 +951,7 @@ printf '%s\n' 'SERVFAIL' 'NODATA' |
 
 ```sh
 ./target/debug/kokorobox-dns route-check examples/policy.json <<'CASES'
-# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [standby=MODE] [threshold=MS] [cache=MODE] [entries=COUNT] [cache_ttl=CAP] [ddns=CAP] [suffix_ttl=CAP] [ttl=CAP]
+# NAME QTYPE ROUTE [RULE|-] [via=direct|socks5|mixed|none] [transport=SET] [standby=MODE] [threshold=MS] [cache=MODE] [entries=COUNT] [cache_ttl=CAP] [cache_suffix_ttl=CAP] [ddns=CAP] [suffix_ttl=CAP] [ttl=CAP]
 www.example.cn A local - via=direct transport=doh
 example.test AAAA remote via=socks5 cache=off ddns=off
 missing.home.arpa A refused - via=none cache=none ddns=none
@@ -1002,6 +1002,7 @@ CASES
 | `cache=off` | 轉送路徑未啟用快取。依路徑、群組覆寫或全域值判斷，DDNS 上限仍可生效。 |
 | `cache_source=route` | 開發版核對容量來源。`route` 為內建路徑指定，`group` 為具名群組指定，`resolution` 為沿用全域，`none` 為不轉送。 |
 | `entries=128` | 開發版核對編譯後設定的快取筆數。轉送時接受 0–1000000 的十進位整數，不加前導零。略過快取也可核對。 |
+| `cache_suffix_ttl=30s`、`unmatched`、`off` | 核對[分網域快取寫入 TTL 上限](#分網域快取寫入-ttl-上限)。`unmatched` 表示已設定但未命中，`off` 表示未設定、停用或略過快取。 |
 | `cache_ttl=60s` | 開發版核對 NOERROR 回覆進入 MosDNS 快取前的 TTL 上限。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
 | `cache_ttl=off` | 此次轉送沒有寫入上限，包含快取停用、略過或未配置上限。可加 `cache=` 區分。 |
 | `ddns=20s` | 命中 DDNS 規則，指定的 TTL 上限須恰為 20 秒。使用 1 至 3600 的十進位整數加小寫 s，不加前導零。 |
@@ -1010,9 +1011,9 @@ CASES
 | `suffix_ttl=30s`、`unmatched`、`off` | 核對[分網域回覆 TTL 上限](#分網域回覆-ttl-上限)。可指定 1 至 86400 秒、已設定但未命中、未設定。 |
 | `ttl=10s` | 開發版核對轉送回覆適用的上限，取全域、群組、網域和命中 DDNS 規則的最小值。接受 1 至 86400 的整數加小寫 s，不加前導零。 |
 | `ttl=off` | 已選轉送路徑，該名稱沒有一般回覆或 DDNS 上限。寫入上限另以 `cache_ttl=` 核對。 |
-| `cache=none`、`entries=none`、`cache_ttl=none`、`ddns=none`、`suffix_ttl=none`、`ttl=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
+| `cache=none`、`entries=none`、`cache_ttl=none`、`cache_suffix_ttl=none`、`ddns=none`、`suffix_ttl=none`、`ttl=none` | 明確不進入上游查詢，例如固定解析、過濾封鎖或拒絕。 |
 
-沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache`、`expected_entries`、`entries`、`expected_cache_ttl`、`cache_ttl`、`expected_ddns`、`ddns`、`expected_suffix_ttl`、`suffix_ttl` 或 `expected_ttl`、`ttl`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。`ddns_ttl` 為 `null` 代表此查詢不套用 DDNS 上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
+沿用編譯後的順序，先判斷本地處理、重新導向及優先規則，按實際選中的路徑和轉址後名稱檢查。快取判斷在並行及備援之前。同一路徑內不按個別上游重算。失敗列出所指定的 `expected_cache`、`cache`、`expected_entries`、`entries`、`expected_cache_ttl`、`cache_ttl`、`expected_cache_suffix_ttl`、`cache_suffix_ttl`、`expected_ddns`、`ddns`、`expected_suffix_ttl`、`suffix_ttl` 或 `expected_ttl`、`ttl`。單筆 `explain` 的 `lookup` 另列 `cache_enabled`、`cache_eligible`、`ddns_enabled` 和以秒計的 `ddns_ttl`。`ddns_ttl` 為 `null` 代表此查詢不套用 DDNS 上限。缺少必要欄位、衝突或無效設定會拒絕驗收。
 
 設定上限不允許 0 秒。實際 DNS 記錄的 TTL 可以是 0 秒，缺測仍屬未知。這些檢查不送出查詢，無法證明 TLS 握手、實際代理出口、快取讀寫、DDNS 更新或客戶端收到的 TTL。AGH 的前端快取另行驗證。
 
@@ -1045,6 +1046,40 @@ localhost A loopback cache=none cache_ttl=none ttl=none
 - 適用於本地、境外、灰名單、計時回退、具名群組。DDNS、略過清單、停用快取的路徑和本地固定記錄不套用。依 [MosDNS v5.3.4 的快取規則](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/cache/utils.go#L173-L195)，NXDOMAIN 與 SERVFAIL 仍可能分別保存 30 和 5 秒。
 - 寫入前會縮短記錄本身，客戶端看到的 TTL 也可能變短。`explain` 的 `lookup.cache_ttl_max` 顯示此路徑對新 NOERROR 回答的上限，不適用時為 `null`。`ttl=` 和 `lookup.effective_ttl_max` 只描述後續一般回覆與 DDNS 的限制。試算不知道實際回覆碼、儲存結果或剩餘秒數。AGH 和客戶端可另設快取規則。
 - [雙核心回環案例](../tests/agh.py) 比較上游 30 秒記錄只限制回覆為 3 秒，以及同時將寫入限制為 3 秒的差異。以 AGH 到期後的 A／AAAA 內容和實際上游查詢次數辨別來源。
+
+#### 分網域快取寫入 TTL 上限
+
+**0.4.0 之後的開發版**。若某個服務經常變更位址，但仍希望短時間內重用答案，可在「解析策略 → 快取與 DDNS → 分網域快取寫入 TTL 上限」每行填一個後綴、空格和秒數。例如將以下欄位合併到 `examples/policy.json` 的測試副本。
+
+```json
+{
+  "resolution": {
+    "cache_entries": 512,
+    "cache_ttl_max": 120,
+    "cache_ttl_limits": ["media.test 60", "api.media.test 15"],
+    "response_ttl_max": 5,
+    "ddns_limits": ["dyn.media.test 3"]
+  }
+}
+```
+
+若 `api.media.test` 上游回覆 A 的 TTL 為 300 秒，MosDNS 最多快取 15 秒，回給客戶端最多 5 秒。假設 AGH 也只存 5 秒，第 6 秒重查仍可命中 MosDNS。後端到期後的下一次查詢才會回源。需要每次回源時可用[分網域 DDNS 上限](#分網域-ddns-上限)。
+
+- `resolution.cache_ttl_limits` 至多 256 行、32 種不同秒數。接受 1 至 86400 的十進位整數，不加單位或前導零。網域至少兩段，不加尾點，忽略大小寫，不接受重複後綴。留白、空陣列或省略沿用原行為。非空清單需要至少一個已啟用快取的分支。
+- 轉址後按實際查詢名稱比對後綴及子網域。所有命中後綴與全域、群組寫入上限取最小值。僅縮短可快取的 NOERROR 記錄，包含帶 SOA 的 NODATA。零 TTL 不會被延長。NXDOMAIN、SERVFAIL、DDNS、CAA 等高編號類型以及其他略過快取的查詢不套用。
+- 預覽及儲存草稿不會清除現有快取。改變編譯結果後，下一次啟動不會沿用舊快照。AGH 和客戶端仍可能有自己的快取。回退至 0.4.0 時請使用原策略。
+
+在 Web 分流試算、`route-check` 或 `check-change DIR --routes` 核對下列案例。
+
+```text
+api.media.test A remote cache=eligible cache_suffix_ttl=15s cache_ttl=15s ttl=5s
+video.media.test AAAA remote cache_suffix_ttl=60s cache_ttl=60s
+other.test TXT remote cache_suffix_ttl=unmatched cache_ttl=120s
+dyn.media.test A remote cache=bypass cache_suffix_ttl=off cache_ttl=off ddns=3s
+localhost A loopback cache_suffix_ttl=none cache_ttl=none
+```
+
+`explain` 的 `lookup.cache_suffix_ttl_max` 顯示後綴規則的最短秒數，未命中為 `null`，未設定或查詢不適用時省略。`lookup.cache_ttl_max` 是合併後的寫入上限。試算只核對編譯結果，不會查詢上游或推測剩餘時間。[雙核心測試](../tests/agh.py) 以相同下游 TTL 比較後端刷新與快取命中，[快照測試](../tests/persistence.py) 核對規則收緊後的恢復行為。
 
 ### 分網域 DDNS 上限
 
@@ -1100,7 +1135,7 @@ other.example A remote cache=eligible ddns=unmatched ttl=60s
 
 #### 分網域回覆 TTL 上限
 
-**0.4.0 之後的開發版**。若只想讓 AGH 或客戶端較早重查某個服務，同時保留 MosDNS 快取，可在「解析策略 → 快取與 DDNS → 分網域回覆 TTL 上限」每行填一個網域後綴、空格和秒數。若還要求 MosDNS 每次回源，請用[分網域 DDNS 上限](#分網域-ddns-上限)。兩者都不會清除 AGH 已保存的答案。
+**0.4.0 之後的開發版**。若只想讓 AGH 或客戶端較早重查某個服務，同時保留 MosDNS 快取，可在「解析策略 → 快取與 DDNS → 分網域回覆 TTL 上限」每行填一個網域後綴、空格和秒數。若要縮短 MosDNS 保存時間，請用[分網域快取寫入 TTL 上限](#分網域快取寫入-ttl-上限)。若要求每次回源，請用[分網域 DDNS 上限](#分網域-ddns-上限)。這些設定都不會清除 AGH 已保存的答案。
 
 以下片段可加入 [範例策略](../examples/policy.json) 的副本。
 
@@ -1423,6 +1458,7 @@ notv4.test AAAA remote - via=socks5
 | `deny_ips` | 任一上游最終 Answer 區的 A／AAAA 命中時，捨棄整包並回 SERVFAIL，不把該答案存入快取。 |
 | `gray_domains` | 明確同意先向本地查詢 A／AAAA 的後綴。其他類型走境外路徑，前置保護仍適用。 |
 | `local_ips`、`remote_ips` | 適用於灰名單、gray 及 fallback 預設路徑。前者必填，後者可選，重疊時優先向境外重查。接受單一 IP 或網路位址對齊的 IPv4／IPv6 CIDR。IPv4 請直接用點分十進位。 |
+| `cache_ttl_limits` | 開發版選填[分網域快取寫入 TTL 上限](#分網域快取寫入-ttl-上限)，例如 `["api.example 15"]`。 |
 | `cache_ttl_max` | 選填 1 至 86400 秒。[限制後端快取 TTL](#限制後端快取-ttl)，僅適用於可快取的 NOERROR 回覆。 |
 | `local_cache_entries`、`remote_cache_entries`、`gray_cache_entries`、`fallback_cache_entries` | 開發版可分別指定[內建路徑快取筆數](#內建路徑快取筆數)。 |
 | `cache_entries` | 各分支的預設快取筆數，0 或省略為停用，最多 1,000,000 筆／分支。建議正數用 64 的倍數，詳見[群組覆寫及小容量限制](#群組快取筆數)。預設不寫入磁碟，不使用過期答覆。核心也可能快取負面結果。 |

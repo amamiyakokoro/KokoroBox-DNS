@@ -861,6 +861,75 @@ def bypass_checks(root, core, agh, openssl):
     print("PASS suffix bypass, DDNS overlap counted once, NXDOMAIN refresh, AGH still caches", flush=True)
 
 
+def suffix_storage_checks(root, core, agh, openssl):
+    """Verify expiry by changing the upstream answer and counting actual lookups."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    opts = dict(cache_entries=512, cache_ttl_max=18, response_ttl_max=25,
+                cache_ttl_limits=["Media.Test 12", "fast.media.test 2", "slow.fast.media.test 30",
+                                  "gray.test 4", "backup.test 5", "local.example 6"],
+                response_ttl_limits=["front.media.test 2"], ddns_limits=["dyn.fast.media.test 7"],
+                cache_bypass_rules=["TXT fast.media.test"], local_ips=["192.0.2.0/24"],
+                gray_domains=["gray.test"], fallback_always_standby=False, fallback_threshold_ms=2500)
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay:
+        node = dict(server_name="resolver.test",transport="doh",dial_ip=HOST,port=remote.addr[1])
+        group = dict(name="media", path="require_socks5", upstreams=[node],cache_ttl_max=9)
+        with start(root, core, trusted, local, remote, relay, True, "resolver.test", opts,
+                   groups=[group], ordered=["group:media domain:media.test","fallback domain:backup.test"]) as backend, \
+                frontend(root, agh, backend, cache=True) as front:
+            for name, ttl, server in [("desk.local.example",6,local),("x.media.test",9,remote),
+                                      ("x.gray.test",4,local),("notmedia.test",18,local),
+                                      ("retry.gray.test",4,remote),("retry.backup.test",5,remote)]:
+                if name.startswith("retry."):
+                    local.records[name,1] = (0,60,["203.0.113.1"])
+                assert answers(backend,False,name) == [(1,ttl,ip_address(server.ip).packed)], name
+                assert answers(backend,True,name)[0][2] == ip_address(server.ip).packed
+                assert server.questions.count((name,1)) == 1
+            for kind, name, data, ttl in [(1,"dyn",remote.ip,7),(16,"typed","text",25),
+                                           (257,"high",b"\0\x05issueca.test",25)]:
+                key = (name+".fast.media.test",kind)
+                remote.records[key] = (0,60,[data])
+                for tcp in (True,False):
+                    assert answers(backend,tcp,*key)[0][1] == ttl
+                assert remote.questions.count(key) == 2
+            for ttl in (0,1):
+                name = f"short{ttl}.fast.media.test"
+                remote.records[name,1] = (0,ttl,[remote.ip])
+                assert answers(backend,False,name)[0][1] == ttl
+            # Identical frontend TTLs but different lifetimes in the backend.
+            cases = [("slow.fast.media.test",1,remote.ip,"198.51.100.90"),
+                     ("fast.media.test",28,"2001:db8::1","2001:db8::2"),
+                     ("front.media.test",1,remote.ip,"198.51.100.91")]
+            for name, kind, old, new in cases:
+                remote.records[name,kind] = (0,60,[old])
+                assert answers(front,False,name,kind) == [(kind,2,ip_address(old).packed)]
+                remote.records[name,kind] = (0,60,[new])
+                sent = udp_sent()
+                assert answers(front,True,name,kind)[0][2] == ip_address(old).packed and sent == udp_sent()
+            for code in (0,3,2):
+                key = (f"negative{code}.fast.media.test",1)
+                remote.records[key] = (code,60,[])
+                assert not answers(backend,False,*key,rcode=code)
+                remote.records[key] = (0,60,[remote.ip])
+                assert not answers(backend,True,*key,rcode=code)
+            time.sleep(2.3)
+            for name, kind, old, new in cases:
+                refresh = name != "front.media.test"
+                row, = answers(front,True,name,kind)
+                assert row[2] == ip_address(new if refresh else old).packed, (name,row)
+                assert remote.questions.count((name,kind)) == (2 if refresh else 1)
+            for code in (0,3,2):
+                key = (f"negative{code}.fast.media.test",1)
+                rows = answers(backend,True,*key,rcode=code)
+                assert bool(rows) == (code == 0), (code,rows)
+                assert remote.questions.count(key) == (2 if code == 0 else 1)
+    check_connections(local, remote, relay, True)
+    print("PASS suffix storage TTL: AGH expiry, A/AAAA refresh, NODATA vs NXDOMAIN/SERVFAIL, gray, fallback, group and bypass",flush=True)
+
+
 def suffix_response_checks(root, core, agh, openssl):
     """AGH expires first. MosDNS must still answer without re-querying."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1112,6 +1181,8 @@ if __name__ == "__main__":
         rollback(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         typed_filter_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        suffix_storage_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         suffix_response_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

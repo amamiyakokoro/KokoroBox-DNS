@@ -135,7 +135,7 @@ function updateCount() {
 const recordFlags = ["ptr_from_hosts", "ptr_from_local_rr", "disable_hosts"];
 const lists = {
   records: ["hosts", "wildcard_hosts", "local_rr", "ptr", "ptr_nxdomain", "redirects", "private_domains"],
-  resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "ddns_limits", "response_ttl_limits", "cache_bypass_domains", "cache_bypass_rules", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
+  resolution: ["suppress_aaaa_domains", "aaaa_exceptions", "ddns_domains", "ddns_limits", "cache_ttl_limits", "response_ttl_limits", "cache_bypass_domains", "cache_bypass_rules", "deny_ips", "gray_domains", "local_ips", "remote_ips"]
 };
 const bypassTypes = Array.from(el("cache_bypass_types").elements);
 const routeSizes = ["local_cache_entries","remote_cache_entries","gray_cache_entries","fallback_cache_entries"];
@@ -2182,6 +2182,7 @@ function describeRoute(result) {
     const high = lookup.cache_bypass_high_type;
     const scoped = lookup.cache_bypass_rule_match;
     const storage = lookup.cache_ttl_max;
+    const writeSuffix = lookup.cache_suffix_ttl_max;
     const size = lookup.cache_entries;
     const custom = lookup.cache_source === "group";
     const perRoute = lookup.cache_source === "route";
@@ -2198,6 +2199,9 @@ function describeRoute(result) {
         high !== (lookup.cache_enabled && result.qtype > 255 ? true : undefined) ||
         [listed,typed,scoped].some(hit => hit !== undefined && (!lookup.cache_enabled || typeof hit !== "boolean")) ||
         (storage !== null && (!lookup.cache_eligible || !Number.isInteger(storage) || storage < 1 || storage > 86400)) ||
+        (writeSuffix !== undefined && (!lookup.cache_eligible ||
+          (writeSuffix !== null && (!Number.isInteger(writeSuffix) || writeSuffix < 1 ||
+            writeSuffix > 86400 || storage === null || storage > writeSuffix)))) ||
         (suffix != null && (!Number.isInteger(suffix) || suffix < 1 || suffix > 86400 || !hasMax || max > suffix)) ||
         (hasMax && (!Number.isInteger(max) || max < 1 || max > 86400 ||
         lookup.effective_ttl_max !== (capped ? Math.min(cap, max) : max))) ||
@@ -2224,6 +2228,8 @@ function describeRoute(result) {
         const configured = lookup["group_" + key];
         if (configured !== undefined) lines.push(t(label) + " · " + configured);
       }
+      if (writeSuffix !== undefined) lines.push(writeSuffix === null ?
+        t("網域快取寫入規則未命中") : t("分網域快取寫入 TTL 上限") + " ≤ " + writeSuffix + " s");
       if (storage !== null) lines.push(t("NOERROR 快取寫入上限") + " ≤ " + storage + " s");
       if (suffix !== undefined) lines.push(suffix === null ? t("網域回覆 TTL 規則未命中") : t("分網域回覆 TTL 上限") + " ≤ " + suffix + " s");
       if (hasMax) lines.push(t("適用的回覆 TTL 上限") + " ≤ " + lookup.effective_ttl_max + " s");
@@ -2395,6 +2401,7 @@ async function explain(active, batch = false) {
           (r.expected_cache_rule && r.expected_cache_rule !== r.cache_rule ? " · " + t("網域與類型快取規則預期 {0}，設定為 {1}",r.expected_cache_rule,r.cache_rule) : "") +
           (r.expected_cache && r.expected_cache !== r.cache ? " · " + t("快取預期 {0}，設定為 {1}",r.expected_cache,r.cache) : "") +
           (r.expected_cache_ttl && r.expected_cache_ttl !== r.cache_ttl ? " · " + t("快取 TTL 上限預期 {0}，設定為 {1}",r.expected_cache_ttl,r.cache_ttl) : "") +
+          (r.expected_cache_suffix_ttl && r.expected_cache_suffix_ttl !== r.cache_suffix_ttl ? " · " + t("網域寫入 TTL 預期 {0}，設定為 {1}",r.expected_cache_suffix_ttl,r.cache_suffix_ttl) : "") +
           (r.expected_suffix_ttl && r.expected_suffix_ttl !== r.suffix_ttl ? " · " + t("網域回覆 TTL 預期 {0}，設定為 {1}",r.expected_suffix_ttl,r.suffix_ttl) : "") +
           (r.expected_ttl && r.expected_ttl !== r.ttl ? " · " + t("回覆 TTL 上限預期 {0}，設定為 {1}",r.expected_ttl,r.ttl) : "") +
           (r.expected_ddns && r.expected_ddns !== r.ddns ? " · " + t("DDNS 預期 {0}，設定為 {1}",r.expected_ddns,r.ddns) : ""))].join("\n");
@@ -2452,7 +2459,7 @@ const labels = {
   local_cache_entries:"本地快取筆數", remote_cache_entries:"境外快取筆數", gray_cache_entries:"灰名單快取筆數", fallback_cache_entries:"計時回退快取筆數",
   gray_domains:"灰名單網域", local_ips:"灰名單本地 IP", remote_ips:"灰名單境外 IP",
   suppress_upstream_aaaa:"停止向上游查詢 AAAA", suppress_aaaa_domains:"停止 AAAA 的網域", aaaa_exceptions:"AAAA 例外網域",
-  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_limits:"分網域 DDNS 上限", response_ttl_limits:"分網域回覆 TTL 上限", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_rules:"按網域和類型略過快取", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
+  deny_ips:"拒絕 IP", ddns_domains:"動態 DNS 網域", ddns_limits:"分網域 DDNS 上限", cache_ttl_limits:"分網域快取寫入 TTL 上限", response_ttl_limits:"分網域回覆 TTL 上限", cache_bypass_domains:"略過 MosDNS 快取的網域", cache_bypass_rules:"按網域和類型略過快取", cache_bypass_types:"略過 MosDNS 快取的查詢類型", ddns_ttl:"動態 DNS TTL", response_ttl_max:"轉送回覆的 TTL 上限（秒）", cache_ttl_max:"MosDNS 快取 TTL 上限（秒）", cache_entries:"快取筆數", cache_log:"記錄快取分支", upstream_log:"記錄上游轉送"
 };
 let reviewed;
 function resetReview() {

@@ -1369,13 +1369,20 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
         tab.fill("cache_entries", "32")
         tab.click("[data-view=resolution]")
         tab.click("#show_ttl_policy")
+        write_label = {"en":"Cache write TTL caps by domain", "zh-Hans":"分域名缓存写入 TTL 上限",
+                       "zh-Hant":"分網域快取寫入 TTL 上限"}[lang]
+        assert tab.js("""(() => { const x=el('cache_ttl_limits'); x.focus();
+            return document.activeElement===x && x.labels.length===1 &&
+            x.getAttribute('aria-describedby')==='cache_suffix_hint' && !x.value; })()""")
+        assert write_label in tab.js("el('cache_ttl_limits').labels[0].textContent")
+        assert "86400" in tab.text("cache_suffix_hint") and "cache_suffix_ttl=30s" in tab.text("route_cache_suffix")
         assert {"en":"Cache capacity by route","zh-Hant":"按路徑設定快取容量",
                 "zh-Hans":"按路径设置缓存容量"}[lang] in tab.text("route_sizes")
         assert "AGH" in tab.text("route_size_hint") and "cache_source=" in tab.text("route_cache_source")
@@ -1569,6 +1576,31 @@ def check_languages(tab, editor, tmp):
         tab.click("#verify_routes")
         tab.wait("!el('workspace').inert")
         assert "5s" in tab.text("batch_result") and "4s" in tab.text("batch_result")
+        tab.fill("cache_ttl_limits","ordinary.example 6\nchild.ordinary.example 2")
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        text = tab.text("test_result")
+        assert write_label + " ≤ 2 s" in text and storage_label + " ≤ 2 s" in text and cap_label + " ≤ 4 s" in text, text
+        tab.fill("route_cases","child.ordinary.example A remote cache_suffix_ttl=1s cache_ttl=2s ttl=4s")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert "1s" in tab.text("batch_result") and "2s" in tab.text("batch_result") and tab.js("el('batch_result').classList.contains('bad')")
+        tab.fill("route_cases","child.ordinary.example A remote cache_suffix_ttl=2s cache_ttl=2s ttl=4s\ndynamic.example AAAA remote cache_suffix_ttl=off cache_ttl=off")
+        tab.click("#verify_routes")
+        tab.wait("!el('workspace').inert")
+        assert summary + " 2 / 2" in tab.text("batch_result")
+        assert tab.js("""[0,1,86401,'7',true].every(limit => describeRoute({route:'remote',qtype:1,
+            lookup:{upstreams:[],cache_source:'resolution',cache_entries:64,cache_enabled:true,
+            cache_eligible:true,cache_ttl_max:7,ddns_enabled:false,ddns_ttl:null,cache_suffix_ttl_max:limit}
+            }).includes(t("無法判定快取或 DDNS 設定")))""")
+        tab.fill("cache_ttl_limits","private.example 0")
+        tab.js("el('cache_ttl_limits').dispatchEvent(new Event('input',{bubbles:true}))")
+        assert not tab.text("test_result") and not tab.text("batch_result")
+        tab.click("#preview")
+        tab.wait("!el('workspace').inert")
+        assert "cache_ttl_limits[0]" in tab.text("notice") and "private.example" not in tab.text("notice")
+        tab.fill("cache_ttl_limits","")
+        print("PASS suffix storage TTL editor, bounds, mismatch and invalidation",lang,flush=True)
         tab.fill("response_ttl_limits","ordinary.example 0")
         tab.js("el('response_ttl_limits').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result") and not tab.text("batch_result")

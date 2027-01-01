@@ -245,6 +245,19 @@ def exercise(root, core, openssl):
         print(f"PASS cache TTL snapshot: 1s downstream, 4s stored, hit at {warm_at:.3f}s, "
               f"refresh at {cold_at:.3f}s after restart",flush=True)
 
+        # A tighter suffix limit must invalidate the old generation, even
+        # when the same answers would be eligible for caching after restart.
+        data["resolution"]["cache_ttl_limits"] = ["group.test 2"]
+        render()
+        rejected = subprocess.run(inspect,capture_output=True,timeout=10)
+        assert rejected.returncode == 1 and json.loads(rejected.stdout)["state"] == "invalid"
+        server.ip = new
+        with session():
+            check(saved,new,tcp=True)
+        report = json.loads(subprocess.check_output(inspect))
+        assert report["eligible"] == 1 and 0 < report["max_remaining_secs"] <= 2, report
+        print("PASS suffix storage TTL: prior snapshot rejected and new expiry bounded",flush=True)
+
         # A single built-in override can own the entire snapshot.
         saved, fresh = "saved.local.example", "fresh.remote.example"
         data.update(resolution=dict(cache_entries=0,local_cache_entries=128),
