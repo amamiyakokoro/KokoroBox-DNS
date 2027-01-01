@@ -769,7 +769,7 @@ kokorobox-dns query runtime/policy.web/session.json localhost A udp
 kokorobox-dns query runtime/policy.web/session.json localhost AAAA tcp
 ```
 
-支援 A、AAAA、CNAME 和反向名稱 PTR。開發版另支援 TXT、MX、SRV、[NS 與 SOA](#查詢-ns-與-soa-記錄)、[CAA](#查詢-caa-記錄與快取隔離)、[HTTPS 與 SVCB](#查詢-https-與-svcb-記錄)。SRV 顯示優先值、權重、連接埠及目標名稱。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
+支援 A、AAAA、CNAME 和反向名稱 PTR。開發版可[直接輸入 IP 查 PTR](#手動-ptr-與位址反查)，另支援 TXT、MX、SRV、[NS 與 SOA](#查詢-ns-與-soa-記錄)、[CAA](#查詢-caa-記錄與快取隔離)、[HTTPS 與 SVCB](#查詢-https-與-svcb-記錄)。SRV 顯示優先值、權重、連接埠及目標名稱。TXT 保留每段的雙引號邊界，非可列印位元組以反斜線和三位十進位數表示。MX 顯示優先值和郵件主機名。輸出 RCODE、回答數、最多 64 筆回答的名稱與 TTL、回環交換時間（JSON 為微秒）；其他 RR 僅列類型及 TTL。收到 SERVFAIL 或 NXDOMAIN 仍會輸出 JSON，判斷時要讀 `status` 與 `rcode`。空 NOERROR 含權威 SOA 時標為 NODATA，`soa_ttl` 取 SOA TTL 與 MINIMUM 較小者。這個值無法保證核心實際保留多久。
 
 不使用系統解析器或額外代理，無 EDNS，單次時限約兩秒。UDP 截斷時明示 TRUNCATED，請自行用 TCP 重查。傳輸失敗不改走其他路徑。查詢結果不能證明實際勝出的上游、代理出口、快取命中或 DNSSEC 驗證。
 
@@ -1021,7 +1021,7 @@ CASES
 
 - 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
-- `ptr_source=manual|hosts|local_rr|none` 核對靜態反查來源。`ptr_ttl=0s..86400s|none` 核對 PTR 自身的 TTL，須帶秒數單位。`none` 表示未走靜態反查。參閱[從本地位址產生 PTR](#從本地位址產生-ptr)。
+- `ptr_source=manual|hosts|local_rr|none` 核對靜態反查來源。`ptr_ttl=0s..86400s|none` 核對 PTR 自身的 TTL，須帶秒數單位。`none` 表示未走靜態反查。`static_ptr` 可加 `ptr_target=nas.home.arpa` 核對目標。參閱[手動 PTR 與位址反查](#手動-ptr-與位址反查)。
 - `local_count=` 核對 `records.local_rr` 中所查類型的配置筆數。1–4 表示有紀錄，0 表示名稱已匹配但該類型沒有紀錄，`none` 表示未使用這條路徑（含 Hosts）。不計轉址的 CNAME，不核對位址內容。
 - `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索) 或 [HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
@@ -1332,7 +1332,7 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 | `hosts` | `nas.home.arpa 192.0.2.5 2001:db8::5`。精確匹配，僅接受一筆主機名配一個或多個位址。未設定的記錄類型回空答案，不轉發。 |
 | `local_rr` | 開發版支援[自訂 TTL 的 A／AAAA](#本地位址與-ttl)、[TXT 及 MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)、[HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄)。TXT、MX、HTTPS 及 SVCB 可與同名的精確 Hosts 並存。 |
 | `wildcard_hosts` | `*.lab.home.arpa 192.0.2.7 2001:db8::7`。僅限最左側一個完整標籤，固定後綴至少兩段，不能重複，最多 256 筆。 |
-| `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 60 秒。找不到本地記錄時預設回 REFUSED。 |
+| `ptr` | `192.0.2.5 nas.home.arpa`。IPv4／IPv6 位址各自明列，TTL 預設 60 秒。開發版可在行尾加 `ttl=300`。找不到本地記錄時預設回 REFUSED。 |
 | `ptr_nxdomain` | 開發版選填反向區後綴陣列，例如 `["127.in-addr.arpa","ip6.arpa"]`。靜態 PTR 優先，命中此區的其餘 PTR 回 NXDOMAIN。未命中仍拒絕，不向上游轉發。 |
 | `disable_hosts` | 選填布林值，預設 `false`。設為 `true` 暫停固定解析及其衍生 PTR，保留記錄、手動 PTR 和私有區保護。 |
 | `ptr_from_local_rr` | 開發版選填布林值，預設 `false`。從 `local_rr` 的精確 A／AAAA 產生靜態 PTR，沿用位址的 TTL。 |
@@ -1340,11 +1340,47 @@ notfresh.example A remote cache=eligible ddns=off ttl=off
 | `redirects` | `files.home.arpa nas.home.arpa`。單次精確改寫，回覆含 CNAME。來源不可與精確 Hosts 或 `local_rr` 同名。禁止串接與循環。來源或目標涉及私有區時，目標須有啟用的精確紀錄。 |
 | `private_domains` | 額外保護的後綴，如 `office.example`。內建 `local`、`home.arpa`、`in-addr.arpa`、`ip6.arpa`。區內未指定的名稱回 REFUSED。 |
 
+#### 手動 PTR 與位址反查
+
+**0.4.0 之後的開發版**。在 Web「本地紀錄 → 反向解析」每行填一個單播位址和主機名。行尾可選填 `ttl=N`，N 為 0–86400 的十進位整數秒，不加正負號、前導零或單位。省略時沿用 60 秒。0 會原樣回覆。每個 IP 只能明列一次，IPv6 不同寫法仍視為同一位址。手動值只控制反查，優先於兩種自動來源，不改正查 TTL。
+
+```json
+{
+  "records": {
+    "ptr": [
+      "192.0.2.7 nas.home.arpa ttl=0",
+      "2001:db8::7 node.home.arpa ttl=86400",
+      "192.0.2.8 old.home.arpa"
+    ],
+    "ptr_nxdomain": ["2.0.192.in-addr.arpa"]
+  }
+}
+```
+
+在「試算草稿分流」、批次驗收或 CLI `explain`、`route-check` 選 PTR，可直接輸入 IPv4 或 IPv6。程式在本機轉成反向名稱，也接受原有反向名稱。位址不加方括號、區域代號或埠，不接受 IPv4 映射 IPv6。試算不送封包。
+
+```text
+192.0.2.7 PTR static_ptr ptr_target=nas.home.arpa ptr_source=manual ptr_ttl=0s via=none
+2001:db8::7 PTR static_ptr ptr_target=node.home.arpa ptr_ttl=86400s
+8.2.0.192.in-addr.arpa PTR static_ptr ptr_ttl=60s ptr_target=old.home.arpa
+192.0.2.9 PTR nxdomain ptr_ttl=none
+2001:db8::8 PTR refused via=none
+```
+
+`ptr_target` 限預期為 `static_ptr` 的 PTR 案例，可核對手動或衍生的單一主機名，忽略大小寫和一個尾點。目標不符或沒有靜態反查時回報 `ptr_target_mismatch=true`。試算結果不列出目標名稱，輸入和草稿仍含原文。試算只檢查編譯結果，無法證明運行中的服務或 AGH 已採用設定。
+
+「運行狀態 → 實際查詢」及下列指令會向啟動策略的回環監聽埠送出請求，直接顯示回覆名稱和 TTL。輸入的 IP 只用於組合問題，不會連線到該位址。此路徑略過 AGH，另需核對前端的私有反查轉送與快取。
+
+```sh
+kokorobox-dns query runtime/policy.web/session.json 192.0.2.7 PTR udp
+kokorobox-dns query runtime/policy.web/session.json 2001:db8::7 PTR tcp
+```
+
 #### 從本地位址產生 PTR
 
 **0.4.0 之後的開發版**。若希望正查與反查一起維護，在 Web「本地紀錄 → 反向解析」勾選「從本地 A／AAAA 產生 PTR」，或在下節範例的 `records` 內加入 `"ptr_from_local_rr": true`。此開關預設關閉，與 `ptr_from_hosts` 分開控制。
 
-- 每個位址各產生一筆 PTR。手動 `ptr` 優先，固定 60 秒。精確 Hosts 衍生的 PTR 也是 60 秒，`local_rr` 衍生的 PTR 則沿用各自的 0–86400 秒。停用 Hosts 不影響後者。別名、萬用字元、TXT、MX、SRV、HTTPS 和 SVCB 不參與。
+- 每個位址各產生一筆 PTR。手動 `ptr` 優先，預設 60 秒。精確 Hosts 衍生的 PTR 固定 60 秒，`local_rr` 衍生的 PTR 則沿用各自的 0–86400 秒。停用 Hosts 不影響後者。別名、萬用字元、TXT、MX、SRV、HTTPS 和 SVCB 不參與。
 - 若啟用的來源中有多個名稱共用同一 IP，請以 `ptr` 指定反查名稱，否則策略檢查失敗。靜態反查先於 `ptr_nxdomain` 和過濾。即使正查遭封鎖，反查仍可能顯示該名稱。
 - 在下節範例開啟此選項後，可用 `route-check` 或 Web 批次試算核對下列三筆。第一筆有明列反查，第二筆沿用 A 的零秒，第三筆沒有靜態反查。
 

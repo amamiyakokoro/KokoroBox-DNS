@@ -25,6 +25,7 @@
 | 優先順序 | 主要缺口 | 驗收方向 |
 |---|---|---|
 | P0 | 真實代理出口、正式規則與 AGH 並存 | 先平行核對代表性 A／AAAA、負面回覆、反查、尖峰延遲及故障復原。 |
+| P1 | [手動 PTR 與位址反查](docs/guide.zh-Hant.md#手動-ptr-與位址反查)（0.4.0 之後的開發版）每筆可設 0–86400 秒，舊格式沿用 60 秒。 | CLI 與 Web 可輸入 IPv4／IPv6 試算或查詢，批次驗收可核對目標且結果隱去名稱。[雙核心測試](tests/agh.py) 覆蓋 UDP／TCP、手動優先及 AGH 私有反查轉送開關，未驗證現場快取。 |
 | P1 | [查詢 NS 與 SOA 記錄](docs/guide.zh-Hant.md#查詢-ns-與-soa-記錄)（0.4.0 之後的開發版）顯示名稱伺服器與區域序號，分列空答案的 SOA TTL 和 MINIMUM。 | CLI、Web 支援手動查詢，兩套編輯器可設定分流、過濾、略過快取和缺少類型備援。[雙核心測試](tests/agh.py)核對 NS 命中、SOA 更新、UDP／TCP 與加密上游。不驗證委派鏈或區域同步。 |
 | P1 | [分開設定 A 與 AAAA 空位址備援](docs/guide.zh-Hant.md#分開設定-a-與-aaaa-空位址備援)（0.4.0 之後的開發版）可限制具名群組只在一種位址缺失時補查。既有開關保留雙棧預設。 | CLI 與雙 Web 以 `nodata_retry=` 分別驗收。[雙核心測試](tests/agh.py)比對 UDP／TCP、兩個經 SOCKS5 的加密上游、快取及末批空回答。待命、逾時等條件仍可啟動備援。 |
 | P1 | [本地 HTTPS 與 SVCB 服務記錄](docs/guide.zh-Hant.md#本地-https-與-svcb-服務記錄)（0.4.0 之後的開發版）以 MosDNS 回覆 ServiceMode 優先值、目標、ALPN 與連接埠。 | CLI 與雙 Web 可用 `binding=` 核對目標類別。[雙核心回環](tests/agh.py)核對 UDP／TCP、同名 Hosts、缺失類型與過濾。不含 AliasMode、ECH 或服務連通性驗證。 |

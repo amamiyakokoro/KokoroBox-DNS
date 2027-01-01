@@ -166,7 +166,8 @@
         <h2>實際 DNS 查詢</h2>
         <p>查詢運行中服務，可能聯絡上游、寫入快取及日誌。請勿輸入敏感名稱。</p>
         <label for="live_name">查詢名稱</label>
-        <input id="live_name" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
+        <p id="live_ptr_hint">PTR 可直接輸入 IPv4／IPv6 位址或反向名稱。</p>
+        <input id="live_name" aria-describedby="live_ptr_hint" autocomplete="off" spellcheck="false" placeholder="localhost" maxlength="254">
         <div class="fields">
           <div><label for="live_kind">記錄類型</label>
             <select id="live_kind" autocomplete="off" aria-describedby="live_binding_hint live_zone_hint"><option>A</option><option>AAAA</option><option>CNAME</option><option>PTR</option><option>TXT</option><option>MX</option><option>SRV</option><option>HTTPS</option><option>SVCB</option><option>CAA</option><option>NS</option><option>SOA</option></select></div>
@@ -555,7 +556,8 @@
       <div class="fields">
         <div>
           <label for="test_name">查詢名稱</label>
-          <input id="test_name" autocomplete="off" spellcheck="false" placeholder="www.example.org">
+          <p id="test_ptr_hint">PTR 可直接輸入 IPv4／IPv6 位址或反向名稱。</p>
+          <input id="test_name" aria-describedby="test_ptr_hint" autocomplete="off" spellcheck="false" placeholder="www.example.org">
         </div>
         <div>
           <label for="test_qtype">記錄類型</label>
@@ -590,7 +592,7 @@
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
       <p id="route_binding_options">用 binding=owner、target、mixed 或 none 核對本地 HTTPS／SVCB 的目標寫法（自身、指定名稱、兩者都有或無本地回答）。不測試連線。</p>
       <p id="route_srv_options">用 srv=targets、unavailable 或 none 核對本地 SRV 有目標、明確不可用或沒有 SRV 回答。不測試連線。</p>
-      <p id="route_ptr_options">用 ptr_source=manual、hosts、local_rr 或 none 核對反查來源。ptr_ttl=0s 至 86400s 核對反查 TTL，無靜態反查時填 none。</p>
+      <p id="route_ptr_options">用 ptr_source=manual、hosts、local_rr 或 none 核對反查來源。ptr_ttl=0s 至 86400s 核對反查 TTL，無靜態反查時填 none。用 static_ptr 和 ptr_target=nas.home.arpa 核對目標，結果不列出主機名。</p>
       <p id="route_rr_options">用 local_rr=60s 核對本地紀錄 TTL（可為 0s），local_count=2 核對所查類型的筆數（0–4）。缺少該類型填 nodata 和 0，未走 local_rr（含 Hosts）兩項都填 none。</p>
       <p id="route_group_cname">用 group_cname=deny、off 或 none 核對群組 CNAME 拒絕清單已啟用、停用或未選用群組。</p>
       <p id="route_group_ips">用 group_ips=allow、deny、both、off 或 none 核對群組的允許清單、拒絕清單、兩者、兩者皆停用或未選用群組。不含全域拒絕清單。</p>
@@ -641,8 +643,8 @@
       <div class="fields">
         <div>
           <label for="ptr">反向解析 · PTR</label>
-          <p>每行填寫一個 IP 和主機名。未知位址的反查將被拒絕。</p>
-          <textarea autocomplete="off" id="ptr" rows="5" spellcheck="false" placeholder="192.168.1.10 nas.home.arpa"></textarea>
+          <p id="manual_ptr_hint">每行填 IP 和主機名，選填 ttl=300（0–86400 秒，預設 60 秒）。</p>
+          <textarea autocomplete="off" id="ptr" aria-describedby="manual_ptr_hint ptr_shared_hint" rows="5" spellcheck="false" placeholder="192.0.2.7 nas.home.arpa ttl=300&#10;2001:db8::7 nas.home.arpa ttl=0"></textarea>
           <label for="ptr_nxdomain">反查 NXDOMAIN 後綴</label>
           <p>每行一個反向區後綴。靜態 PTR 優先，其他未命中的反查仍回 REFUSED。</p>
           <textarea autocomplete="off" id="ptr_nxdomain" rows="3" spellcheck="false" placeholder="127.in-addr.arpa"></textarea>

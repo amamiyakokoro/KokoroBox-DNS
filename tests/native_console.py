@@ -1416,6 +1416,45 @@ class Native(unittest.TestCase):
             self.assertEqual(f.api("explain-active",q)["route"],"remote")
         self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
 
+    def test_manual_ptr_both_editors(self):
+        f = self.f
+        original = f.source.read_bytes(), f.config.read_bytes()
+        reference = Editor(f.source, f.cli, f.root/"python", None)
+        with f.running():
+            invalid = dict(revision=0, settings=dict(records=dict(ptr=["192.0.2.7 private.test ttl=86401"])))
+            for action in ("/api/preview", "/api/save"):
+                status, _, response = f.request(action, invalid)
+                self.assertEqual(status, 400)
+                self.assertNotIn("private.test", str(response))
+                with self.assertRaises(ValueError):
+                    reference.request(action, invalid)
+            rows = ["192.0.2.7 private.test ttl=0", "2001:db8::7 node.test ttl=86400"]
+            body = dict(revision=0, settings=dict(records=dict(ptr=rows)))
+            for addr, ttl in [("192.0.2.7", 0), ("2001:db8::7", 86400)]:
+                req = dict(body, name=addr, qtype="PTR")
+                report = f.api("explain", req)
+                self.assertEqual(report, reference.request("/api/explain", req))
+                self.assertEqual(report["ptr"], dict(source="manual", ttl=ttl))
+                self.assertNotIn(".test", str(report))
+            req = dict(body, cases="192.0.2.7 PTR static_ptr ptr_target=other.test ptr_ttl=0s\n"
+                       "2001:db8::7 PTR static_ptr ptr_target=node.test ptr_ttl=86400s")
+            batch = f.api("route-check", req)
+            self.assertEqual(batch, reference.request("/api/route-check", req))
+            self.assertEqual(batch["passed"], 1)
+            self.assertIs(batch["failures"][0]["ptr_target_mismatch"], True)
+            self.assertNotIn(".test", str(batch))
+            preview = f.api("preview", body)
+            self.assertEqual(preview, reference.request("/api/preview", body))
+            self.assertNotIn("private.test", str(preview["diff"]))
+            a, b = f.api("save", body), reference.request("/api/save", body)
+            self.assertEqual((f.workspace/a["folder"]/"mosdns.json").read_bytes(),
+                             (reference.workspace/b["folder"]/"mosdns.json").read_bytes())
+            state = f.api("state")
+            self.assertEqual(state, reference.request("/api/state", {}))
+            self.assertEqual(state["settings"]["records"]["ptr"], rows)
+            self.assertEqual(f.api("explain-active", dict(name="192.0.2.7", qtype="PTR"))["route"], "refused")
+        self.assertEqual((f.source.read_bytes(), f.config.read_bytes()), original)
+
     def test_local_rr_ptr_both_editors(self):
         f = self.f
         original = f.source.read_bytes(), f.config.read_bytes()

@@ -2171,7 +2171,7 @@ function describeRoute(result) {
     const {source, ttl} = result.ptr || {};
     const label = new Map([["manual","手動 PTR"],["hosts","從 Hosts 產生 PTR"],["local_rr","從本地 A／AAAA 產生 PTR"]]).get(source);
     if (result.route === "static_ptr" && result.qtype === 12 && label && Number.isInteger(ttl) &&
-        (source === "local_rr" ? ttl >= 0 && ttl <= 86400 : ttl === 60)) {
+        (source === "hosts" ? ttl === 60 : ttl >= 0 && ttl <= 86400)) {
       lines.push(t(label) + " · TTL " + ttl + " s");
     } else lines.push(t("情境資料缺漏或矛盾，無法判定。"));
   }
@@ -2415,6 +2415,7 @@ async function explain(active, batch = false) {
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
           (r.expected_binding && r.expected_binding !== r.binding ? " · " + t("服務目標預期 {0}，設定為 {1}",r.expected_binding,r.binding) : "") +
           (r.expected_srv && r.expected_srv !== r.srv ? " · " + t("SRV 預期 {0}，設定為 {1}",r.expected_srv,r.srv) : "") +
+          (r.ptr_target_mismatch === true ? " · " + t("反查目標不符或沒有靜態反查") : "") +
           (r.expected_ptr_source && r.expected_ptr_source !== r.ptr_source ? " · " + t("反查來源預期 {0}，設定為 {1}",r.expected_ptr_source,r.ptr_source) : "") +
           (r.expected_ptr_ttl && r.expected_ptr_ttl !== r.ptr_ttl ? " · " + t("反查 TTL 預期 {0}，設定為 {1}",r.expected_ptr_ttl,r.ptr_ttl) : "") +
           (r.expected_local_count !== undefined && r.expected_local_count !== r.local_count ? " · " + t("本地筆數預期 {0}，設定為 {1}",r.expected_local_count,r.local_count) : "") +

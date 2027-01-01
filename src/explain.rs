@@ -833,7 +833,6 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
             })
             .as_ref()?
             .get(query)
-            .copied()
     } else {
         None
     };
@@ -888,8 +887,8 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
                 continue;
             }
             "accept" if ptr.is_some() => {
-                let (source, ttl) = ptr?;
-                report["ptr"] = json!({"source":source,"ttl":ttl});
+                let record = ptr?;
+                report["ptr"] = json!({"source":record.source,"ttl":record.ttl});
                 ("static_ptr", "ptr")
             }
             "reject 0" if kind == 28 => {
@@ -1058,17 +1057,10 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
 }
 
 fn parse_query(query: &str, kind: &str) -> Result<(String, u16), &'static str> {
-    let query = query
-        .strip_suffix('.')
-        .unwrap_or(query)
-        .to_ascii_lowercase();
-    if !valid_name(&query) && !crate::records::valid_rr_owner(&query) {
-        return Err("invalid query name");
-    }
     let kind = qtype(kind).ok_or(
         "expected A, AAAA, CNAME, PTR, MX, TXT, SRV, SVCB, HTTPS, CAA, NS, SOA or 1..65535",
     )?;
-    Ok((query, kind))
+    Ok((crate::records::query_name(query, kind)?, kind))
 }
 
 pub const ANSWER_LIMIT: usize = 2048;

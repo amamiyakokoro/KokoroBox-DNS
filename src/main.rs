@@ -98,6 +98,8 @@ Use group_ips=allow|deny|both|off|none to check group answer IP lists.
 Use group_path=direct|remote|require_socks5|none to check the group policy. require_socks5 rejects --proxy off.
 Use local_rr=0s..86400s|nodata|none to check local A/AAAA/TXT/MX/SRV/HTTPS/SVCB record TTLs or missing types.
 Use local_count=0..4|none to count local_rr records for the requested type.
+PTR accepts an IPv4/IPv6 address or a reverse name. Manual entries use IP HOST [ttl=SECONDS].
+Use ptr_target=HOST with static_ptr to check the target without printing either name.
 Use ptr_source=manual|hosts|local_rr|none and ptr_ttl=0s..86400s|none for static PTRs.
 Use binding=owner|target|mixed|none to check local HTTPS/SVCB ServiceMode targets.
 Use srv=targets|unavailable|none to check local SRV data.
@@ -155,6 +157,8 @@ transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + �
 用 group_path=direct|remote|require_socks5|none 核對群組路徑。require_socks5 拒絕 --proxy off。
 用 local_rr=0s..86400s|nodata|none 核對本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB 的 TTL 或缺少的類型。
 用 local_count=0..4|none 核對 local_rr 中所查類型的筆數。
+PTR 可填 IPv4／IPv6 位址或反向名稱。手動格式為 IP HOST [ttl=SECONDS]。
+用 static_ptr 和 ptr_target=HOST 核對目標，結果不列出主機名。
 用 ptr_source=manual|hosts|local_rr|none 及 ptr_ttl=0s..86400s|none 核對靜態反查。
 用 binding=owner|target|mixed|none 核對本地 HTTPS／SVCB 服務目標。
 用 srv=targets|unavailable|none 核對本地 SRV 資料。
@@ -211,6 +215,8 @@ transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + �
 用 group_path=direct|remote|require_socks5|none 核对组路径。require_socks5 拒绝 --proxy off。
 用 local_rr=0s..86400s|nodata|none 核对本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB 的 TTL 或缺少的类型。
 用 local_count=0..4|none 核对 local_rr 中所查类型的条数。
+PTR 可填 IPv4／IPv6 地址或反向名称。手动格式为 IP HOST [ttl=SECONDS]。
+用 static_ptr 和 ptr_target=HOST 核对目标，结果不列出主机名。
 用 ptr_source=manual|hosts|local_rr|none 及 ptr_ttl=0s..86400s|none 核对静态反查。
 用 binding=owner|target|mixed|none 核对本地 HTTPS／SVCB 服务目标。
 用 srv=targets|unavailable|none 核对本地 SRV 数据。

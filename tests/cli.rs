@@ -41,6 +41,7 @@ fn rocky_probe_policy_uses_only_loopback_and_local_answers() {
         ("probe.home.arpa", "A", "static"),
         ("probe.home.arpa", "AAAA", "static"),
         ("17.2.0.192.in-addr.arpa", "PTR", "static_ptr"),
+        ("192.0.2.17", "PTR", "static_ptr"),
         ("ads.example", "A", "blocked"),
         ("missing.home.arpa", "A", "refused"),
     ] {
@@ -417,6 +418,7 @@ fn localized_help_keeps_the_same_syntax() {
             "group_ips=allow|deny|both|off|none",
             "local_rr=0s..86400s|nodata|none",
             "local_count=0..4|none",
+            "ptr_target=HOST",
             "ptr_source=manual|hosts|local_rr|none",
             "ptr_ttl=0s..86400s|none",
             "binding=owner|target|mixed|none",

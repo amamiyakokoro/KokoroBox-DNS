@@ -151,8 +151,11 @@ def local_ptr_checks(root, core, agh, openssl):
     trusted = root / "bundle.pem"
     trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
     addresses = [("192.0.2.21", 0), ("10.0.0.21", 0), ("fd00::21", 86400)]
+    manual = [("192.0.2.22", 0), ("10.0.0.22", 17), ("fd00::22", 86400)]
     records = dict(ptr_from_local_rr=True, local_rr=[
-        f"dual.test {ttl} {'AAAA' if ':' in addr else 'A'} {addr}" for addr, ttl in addresses])
+        f"dual.test {ttl} {'AAAA' if ':' in addr else 'A'} {addr}" for addr, ttl in addresses
+    ] + ["other.test 42 AAAA fd00::22"], ptr_nxdomain=["2.0.192.in-addr.arpa"],
+        ptr=[f"{addr} manual.test ttl={ttl}" for addr, ttl in manual])
     with Upstream(lctx, "dot", "192.0.2.17") as local, \
             Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
             start(root, core, trusted, local, remote, relay, True, "resolver.test", records=records) as backend:
@@ -164,9 +167,18 @@ def local_ptr_checks(root, core, agh, openssl):
                 # PTR replayed immediately with the same ID across UDP/TCP.
                 txid = 2000
                 for tcp in (False, True):
-                    for addr, ttl in addresses:
+                    assert answers(backend, tcp, ip_address("192.0.2.23").reverse_pointer, 12, 3) == []
+                    assert answers(backend, tcp, ip_address("fd00::23").reverse_pointer, 12, 5) == []
+                    for addr, ttl in addresses + manual:
                         owner = ip_address(addr).reverse_pointer
-                        want = [(12, ttl, b"\x04dual\x04test\x00")]
+                        label = b"manual" if (addr, ttl) in manual else b"dual"
+                        want = [(12, ttl, bytes([len(label)]) + label + b"\x04test\x00")]
+                        session = root / "policy.web" / "session.json"
+                        report = json.loads(subprocess.check_output(
+                            [CLI, "query", session, addr, "PTR", "tcp" if tcp else "udp"], timeout=10))
+                        assert report["status"] == "NOERROR" and not report["truncated"], report
+                        assert report["answers"] == [dict(owner=owner+".", type=12, ttl=ttl,
+                                                          value=label.decode()+".test.")], report
                         assert answers(backend, tcp, owner, 12) == want
                         txid += 1
                         before = udp_sent()
@@ -176,7 +188,7 @@ def local_ptr_checks(root, core, agh, openssl):
                         assert sent == (0 if tcp else 2) + (2 if enabled else 0), (enabled, tcp, addr, sent)
             assert not local.peers and not remote.peers and not relay.targets
             print("PASS AGH local PTR UDP/TCP IPv4/IPv6:",
-                  "explicit backend 0/86400" if enabled else "frontend NXDOMAIN", flush=True)
+                  "explicit backend manual + derived 0/17/86400" if enabled else "frontend NXDOMAIN", flush=True)
 
 
 def exercise(root, core, agh, openssl):

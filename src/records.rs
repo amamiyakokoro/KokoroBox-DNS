@@ -25,7 +25,7 @@ fn reverse(ip: IpAddr) -> String {
     match ip {
         IpAddr::V4(ip) => {
             let [a, b, c, d] = ip.octets();
-            format!("{d}.{c}.{b}.{a}.in-addr.arpa.")
+            format!("{d}.{c}.{b}.{a}.in-addr.arpa")
         }
         IpAddr::V6(ip) => {
             let mut result = String::new();
@@ -33,10 +33,28 @@ fn reverse(ip: IpAddr) -> String {
                 result.push(nibble);
                 result.push('.');
             }
-            result.push_str("ip6.arpa.");
+            result.push_str("ip6.arpa");
             result
         }
     }
+}
+
+// Share the exact wire owner between manual PTRs, route tests and live
+// lookups. An address is only a question, never the resolver destination.
+pub(crate) fn query_name(input: &str, kind: u16) -> Result<String, &'static str> {
+    if kind == 12 {
+        if let Ok(ip) = address(input) {
+            return Ok(reverse(ip));
+        }
+    }
+    let domain = input
+        .strip_suffix('.')
+        .unwrap_or(input)
+        .to_ascii_lowercase();
+    if !valid_name(&domain) && !valid_rr_owner(&domain) {
+        return Err("invalid query name");
+    }
+    Ok(domain)
 }
 
 fn under(name: &str, suffix: &str) -> bool {
@@ -317,19 +335,19 @@ pub struct StaticHosts {
     records: Vec<String>,
 }
 
-struct PtrRecord {
-    target: String,
-    ttl: u32,
-    source: &'static str,
+pub(crate) struct PtrRecord {
+    pub target: String,
+    pub ttl: u32,
+    pub source: &'static str,
 }
 
 impl PtrRecord {
     fn rule(&self, ip: IpAddr) -> String {
-        format!("{} {} IN PTR {}.", reverse(ip), self.ttl, self.target)
+        format!("{}. {} IN PTR {}.", reverse(ip), self.ttl, self.target)
     }
 }
 
-pub(crate) type PtrIndex = BTreeMap<String, (&'static str, u32)>;
+pub(crate) type PtrIndex = BTreeMap<String, PtrRecord>;
 
 impl Records {
     // Manual entries take priority over both independent sources. A collision
@@ -337,12 +355,22 @@ impl Records {
     fn plan(&self) -> Result<(StaticHosts, BTreeMap<IpAddr, PtrRecord>), String> {
         let mut records = BTreeMap::new();
         rows(&self.ptr, "ptr", |f| {
-            if f.len() != 2 {
-                return Err("expected IP and hostname");
-            }
+            let invalid = "expected IP hostname and optional ttl=0..86400";
+            let ttl = match f {
+                [_, _] => 60,
+                [_, _, field] => {
+                    let seconds = field.strip_prefix("ttl=").ok_or(invalid)?;
+                    seconds
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|n| *n <= 86400 && n.to_string() == seconds)
+                        .ok_or(invalid)?
+                }
+                _ => return Err(invalid),
+            };
             let ptr = PtrRecord {
                 target: hostname(f[1])?,
-                ttl: 60,
+                ttl,
                 source: "manual",
             };
             if records.insert(address(f[0])?, ptr).is_some() {
@@ -427,8 +455,7 @@ impl Records {
             if line != record.rule(ip) {
                 return None;
             }
-            let (name, _) = line.split_once(". ")?;
-            index.insert(name.to_owned(), (record.source, record.ttl));
+            index.insert(reverse(ip), record);
         }
         Some(index)
     }

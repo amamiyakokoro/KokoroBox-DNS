@@ -1072,6 +1072,32 @@ def check_local_ptr(tab,lang):
     tab.click("#show_reverse")
     tab.click("#ptr_from_local_rr")
     assert not tab.text("batch_result") and not tab.text("test_result")
+    assert tab.js("""['manual','test','live'].every(k=>{
+        const field=el(k==='manual'?'ptr':k+'_name');
+        return field.labels.length===1 && field.getAttribute('aria-describedby').includes(k+'_ptr_hint');
+    })""")
+    assert "ttl=300" in tab.text("manual_ptr_hint") and "ptr_target=" in tab.text("route_ptr_options")
+    tab.fill("ptr","192.0.2.13 manual.test ttl=0\n2001:db8::7 node.test ttl=86400")
+    tab.click("[data-view=routing]")
+    tab.click("#show_route_test")
+    tab.fill("test_name","2001:db8::7")
+    tab.click("#explain")
+    tab.wait("!el('workspace').inert")
+    report=tab.text("test_result")
+    assert "TTL 86400 s" in report and "node.test" not in report,report
+    tab.fill("route_cases","192.0.2.13 PTR static_ptr ptr_target=wrong.test ptr_ttl=0s\n"
+             "2001:db8::7 PTR static_ptr ptr_target=node.test ptr_ttl=86400s")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    mismatch=tab.text("batch_result")
+    expected={"en":"PTR target differs","zh-Hant":"反查目標不符","zh-Hans":"反查目标不符"}[lang]
+    assert expected in mismatch and ".test" not in mismatch,mismatch
+    tab.click("[data-view=records]")
+    tab.click("#show_reverse")
+    tab.fill("ptr","")
+    tab.js("el('ptr').dispatchEvent(new Event('input',{bubbles:true}))")
+    assert not tab.text("batch_result") and not tab.text("test_result")
+    print("PASS manual PTR address, custom TTL, private target check and hints",lang,flush=True)
     tab.click("#show_host_table")
     assert tab.js("el('local_rr').value==='hidden.home.arpa 0 A 192.0.2.13'")
     tab.fill("local_rr","")
@@ -2553,6 +2579,7 @@ def loopback_dns_pair():
 
 def live_lookup(tab, root):
     from native_console import Fixture
+    from ipaddress import ip_address
     from loopback import reply, question, frame, read_frame
     root.mkdir(mode=0o700)
     fixture = Fixture(root)
@@ -2624,6 +2651,19 @@ def live_lookup(tab, root):
             udp.sendto(reply(packet,"192.0.2.123"),peer)
             tab.wait("document.getElementById('live_result').textContent.includes('NOERROR')")
             assert all(x in tab.text("live_result") for x in (str(port),"192.0.2.123","TTL 30"))
+            for addr in ("192.0.2.7","2001:db8::7"):
+                tab.fill("live_name",addr)
+                tab.fill("live_kind","PTR")
+                tab.click("#live_send")
+                packet,peer=udp.recvfrom(512)
+                assert packet[12:] == question(ip_address(addr).reverse_pointer,12)[12:]
+                wire = (packet[:2]+b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00"+packet[12:] +
+                        b"\xc0\x0c\x00\x0c\x00\x01\x00\x00\x00\x00\x00\x0d\x06manual\x04test\x00")
+                udp.sendto(wire,peer)
+                tab.wait("el('live_result').textContent.includes('manual.test.')")
+                assert "TTL 0 s" in tab.text("live_result")
+            tab.fill("live_name","isolated.example")
+            print("PASS live PTR IPv4/IPv6 wire owners and zero TTL",flush=True)
             for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example."),
                                             ("SRV",33,b"\x00\x01\x00\x02\x01\xbb\x03api\x04test\x00","1 2 443 api.test."),
                                             ("NS",2,b"\x02ns\xc0\x0c","ns.isolated.example."),

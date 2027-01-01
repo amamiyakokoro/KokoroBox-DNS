@@ -417,7 +417,10 @@ impl Language {
             "invalid or reserved host name" => ("主機名稱無效或已保留", "主机名无效或已保留"),
             "expected a unicast address" => ("請提供單播位址", "请提供单播地址"),
             "expected one record" => ("每行須填寫一筆記錄", "每行须填写一条记录"),
-            "expected IP and hostname" => ("請填寫 IP 和主機名稱", "请填写 IP 和主机名"),
+            "expected IP hostname and optional ttl=0..86400" => (
+                "請填寫 IP 和主機名稱，選填 ttl=0 至 ttl=86400（整數秒，不加前導零）",
+                "请填写 IP 和主机名，选填 ttl=0 至 ttl=86400（整数秒，不加前导零）",
+            ),
             "duplicate reverse address" => ("反查位址重複", "反查地址重复"),
             "shared address requires an explicit PTR" => (
                 "多個主機共用位址，請在 records.ptr 明列反查名稱",

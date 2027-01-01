@@ -2584,6 +2584,97 @@ fn private_zones_exempt_exact_static_owners_only() {
 }
 
 #[test]
+fn manual_ptr_address_target_and_ttl_follow_compiled_records() {
+    let mut p = policy();
+    p["records"] = json!({
+        "ptr":["192.0.2.7 Preferred.home.arpa ttl=0","2001:db8::a V6.test ttl=86400","192.0.2.8 old.test"],
+        "local_rr":["other.test 22 A 192.0.2.7","alias.test 99 AAAA 2001:db8::a","derived.test 5 A 192.0.2.10"],
+        "ptr_from_local_rr":true,"ptr_from_hosts":true,"hosts":["host.test 192.0.2.9"],
+        "ptr_nxdomain":["2.0.192.in-addr.arpa"]});
+    let cfg = compile(p.clone()).unwrap();
+    p["records"]["ptr"][2] = json!("192.0.2.8 old.test ttl=60");
+    assert_eq!(cfg, compile(p.clone()).unwrap());
+    let model = serde_json::from_value(p).unwrap();
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let result=check("192.0.2.7 PTR static_ptr ptr_target=preferred.HOME.arpa. ptr_ttl=0s ptr_source=manual via=none
+        2001:0db8::A 12 static_ptr ptr_ttl=86400s ptr_target=v6.test
+        8.2.0.192.in-addr.arpa. PTR static_ptr ptr_ttl=60s ptr_target=old.test
+        192.0.2.9 PTR static_ptr ptr_target=host.test ptr_source=hosts
+        192.0.2.10 PTR static_ptr ptr_target=derived.test ptr_source=local_rr
+        192.0.2.11 PTR nxdomain ptr_ttl=none
+        2001:db8::b PTR refused via=none").unwrap();
+    assert_eq!(result["passed"], 7, "{result}");
+    let v6 = format!("a.{}8.b.d.0.1.0.0.2.ip6.arpa.", "0.".repeat(23));
+    let predict = |q: &str| crate::explain::predict(&model, q, "PTR").unwrap();
+    assert_eq!(predict("2001:db8::a"), predict(&v6));
+    let failures = check(
+        "192.0.2.7 PTR static_ptr ptr_target=other.test ptr_ttl=0s ptr_source=manual
+        192.0.2.11 PTR static_ptr ptr_target=missing.test
+        2001:db8::a PTR static_ptr ptr_target=v6.test ptr_ttl=60s",
+    )
+    .unwrap();
+    assert_eq!(failures["passed"], 0);
+    for i in [0, 1] {
+        assert_eq!(failures["failures"][i]["ptr_target_mismatch"], true);
+    }
+    assert!(failures["failures"][2].get("ptr_target_mismatch").is_none());
+    assert_eq!(failures["failures"][2]["ptr_ttl"], "86400s");
+    let reports = json!([result, failures, predict("192.0.2.7")]).to_string();
+    for private in ["home.arpa", ".test", "192.0.2.7"] {
+        assert!(!reports.contains(private), "{reports}");
+    }
+    for case in [
+        "192.0.2.7 PTR static_ptr ptr_target=",
+        "192.0.2.7 PTR static_ptr ptr_target=a..",
+        "192.0.2.7 PTR static_ptr ptr_target=ip6.arpa",
+        "192.0.2.7 PTR static_ptr ptr_target=a ptr_target=b",
+        "192.0.2.7 PTR refused ptr_target=a",
+        "test.example A static_ptr ptr_target=a",
+    ] {
+        assert!(check(case).is_err(), "{case}");
+    }
+}
+
+#[test]
+fn manual_ptr_invalid_ttl_and_address_are_rejected() {
+    let mut p = policy();
+    for invalid in [
+        "ttl=",
+        "ttl=00",
+        "ttl=+1",
+        "ttl=-1",
+        "ttl=1s",
+        "ttl=86401",
+        "ttl=4294967296",
+        "ttl=0 ttl=1",
+        "300",
+    ] {
+        p["records"] = json!({"ptr":[format!("192.0.2.7 name.test {invalid}")]});
+        assert!(compile(p.clone()).is_err(), "{invalid}");
+    }
+    p["records"] = json!({"ptr":["2001:db8::1 first.test ttl=0","2001:0db8::1 second.test"]});
+    assert!(compile(p).is_err());
+    for addr in [
+        "::ffff:192.0.2.1",
+        "[::1]",
+        "fe80::1%lo",
+        "192.0.2.1:53",
+        "255.255.255.255",
+        "0.0.0.0",
+        "::",
+        "ff02::1",
+        "192.0.2.999",
+    ] {
+        assert!(crate::records::query_name(addr, 12).is_err(), "{addr}");
+    }
+    for addr in ["192.0.2.7", "2001:db8::a"] {
+        for kind in [1, 28, 65] {
+            assert!(crate::records::query_name(addr, kind).is_err());
+        }
+    }
+}
+
+#[test]
 fn local_rr_ptr_is_opt_in_and_preserves_forward_ttls_and_manual_priority() {
     let mut p = policy();
     p["records"] = json!({

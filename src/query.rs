@@ -358,25 +358,17 @@ fn parse(q: &[u8], data: &[u8]) -> Option<Value> {
 pub fn lookup(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
     let port = port.ok_or("run required")?;
     let query: Query = serde_json::from_slice(body).map_err(|_| "invalid DNS query")?;
-    let domain = normalize(&query.name)?;
     let kind = match query.qtype.to_ascii_uppercase().as_str() {
         "PTR" => 12,
         token => crate::policy::record_type(token).ok_or("invalid DNS query")?,
     };
+    let domain = crate::records::query_name(&query.name, kind)?;
     let tcp = match query.transport.as_str() {
         "udp" => false,
         "tcp" => true,
         _ => return Err("invalid DNS query"),
     };
     exchange(port, &domain, kind, tcp)
-}
-
-fn normalize(name: &str) -> Result<String, &'static str> {
-    let domain = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
-    if !crate::policy::valid_name(&domain) && !crate::records::valid_rr_owner(&domain) {
-        return Err("invalid query name");
-    }
-    Ok(domain)
 }
 
 fn exchange(port: u16, domain: &str, kind: u16, tcp: bool) -> Result<Value, &'static str> {
@@ -466,7 +458,7 @@ fn summary(reply: &Value, kind: u16) -> Value {
 pub fn diagnose(port: Option<u16>, body: &[u8]) -> Result<Value, &'static str> {
     let port = port.ok_or("run required")?;
     let input: Diagnostic = serde_json::from_slice(body).map_err(|_| "invalid DNS query")?;
-    let domain = normalize(&input.name)?;
+    let domain = crate::records::query_name(&input.name, 1)?;
     let mut families = Vec::new();
     for kind in [1, 28] {
         let probe = |tcp| {

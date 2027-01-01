@@ -292,6 +292,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut local_count = None;
         let mut ptr_source = None;
         let mut ptr_ttl = None;
+        let mut ptr_target = None;
         let mut binding = None;
         let mut srv = None;
         let mut nodata_retry = None;
@@ -331,6 +332,12 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if ptr_source.is_none() =>
                 {
                     ptr_source = Some(v)
+                }
+                Some(("ptr_target", v)) if ptr_target.is_none() && expected == "static_ptr" => {
+                    ptr_target = Some(
+                        crate::records::hostname(v.strip_suffix('.').unwrap_or(v))
+                            .map_err(|_| invalid())?,
+                    );
                 }
                 Some(("ptr_ttl", v))
                     if ptr_ttl.is_none() && (v == "0s" || (v != "off" && valid_cap(v, 86400))) =>
@@ -418,6 +425,9 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             }
         }
         let (name, kind) = parse_query(name, kind).map_err(|_| invalid())?;
+        if ptr_target.is_some() && kind != 12 {
+            return Err(invalid());
+        }
         let result = dispatch(&plugins, &name, kind).ok_or("unsupported compiled policy")?;
         let actual = if result["route"] == "group" {
             format!(
@@ -543,8 +553,10 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             None if actual != "static_ptr" => ("none", "none".to_string()),
             Some(ptr) if actual == "static_ptr" && kind == 12 => {
                 match (ptr["source"].as_str(), ptr["ttl"].as_u64()) {
-                    (Some(s @ ("hosts" | "manual")), Some(60)) => (s, "60s".to_string()),
-                    (Some("local_rr"), Some(n @ 0..=86400)) => ("local_rr", format!("{n}s")),
+                    (Some("hosts"), Some(60)) => ("hosts", "60s".to_string()),
+                    (Some(s @ ("local_rr" | "manual")), Some(n @ 0..=86400)) => {
+                        (s, format!("{n}s"))
+                    }
                     _ => return Err("unsupported compiled policy".into()),
                 }
             }
@@ -591,7 +603,20 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             (33, _, None) | (_, _, Some(_)) => return Err("unsupported compiled policy".into()),
             _ => "none",
         };
+        // Compare the verified compiled target privately. A missing record
+        // is a mismatch, never a successful match against an empty string.
+        let wrong_target = if let Some(wanted) = ptr_target {
+            let index = plugins
+                .ptrs
+                .get()
+                .and_then(Option::as_ref)
+                .ok_or("unsupported compiled policy")?;
+            actual != "static_ptr" || !index.get(&name).is_some_and(|rr| rr.target == wanted)
+        } else {
+            false
+        };
         if actual != expected
+            || wrong_target
             || binding.is_some_and(|v| v != binding_mode)
             || srv.is_some_and(|v| v != srv_mode)
             || local_rr.is_some_and(|v| v != local)
@@ -633,6 +658,9 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);
                 failure["expected_srv"] = json!(v);
+            }
+            if wrong_target {
+                failure["ptr_target_mismatch"] = json!(true);
             }
             if let Some(v) = ptr_source {
                 failure["ptr_source"] = json!(source);
