@@ -1553,6 +1553,8 @@ class Native(unittest.TestCase):
         with f.running():
             for bad in (None, "test", [False], ["home.test 60 TXT a\nb.test 0 MX 0 c.test"],
                         ["home.test 0 TXT yes","home.test 10 TXT no"],
+                        ["home.test 60 MX 5 ."],
+                        ["home.test 60 MX 0 .","home.test 60 MX 5 private-target.test"],
                         ["home.test 60 CAA 1 issue ca.test"],
                         ["home.test 60 CAA 0 issue ;","home.test 60 CAA 128 issue ca.test"],
                         ["home.test 2 HTTPS 0 other.test"], ["_dns.home.arpa 2 SVCB 1 ns.test port=0"],
@@ -1564,6 +1566,7 @@ class Native(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         reference.request(action,invalid)
             rows=["check.home.arpa 0 TXT hidden-data","check.home.arpa 300 MX 5 mail.home.arpa",
+                  "check.home.arpa 300 MX 5 private-target.test","no-mail.home.arpa 0 MX 0 .",
                   "check.home.arpa 86400 CAA 0 issue private-issuer.test",
                   "check.home.arpa 86400 CAA 128 issuewild ;",
                   "check.home.arpa 0 HTTPS 1 . alpn=h2,h3 port=8443",
@@ -1595,6 +1598,22 @@ class Native(unittest.TestCase):
                     batch=f.api("route-check",dict(body,cases=cases))
                     self.assertEqual(batch["passed"],6)
                     self.assertEqual(batch,reference.request("/api/route-check",dict(body,cases=cases)))
+                    for owner, expected in [("check.home.arpa",dict(mode="targets",minimum=5,preferred=2)),
+                                            ("no-mail.home.arpa",dict(mode="null"))]:
+                        mx = dict(body, name=owner, qtype="MX")
+                        report = f.api("explain",mx)
+                        self.assertEqual(report,reference.request("/api/explain",mx))
+                        self.assertEqual(report["local_rr"]["mx"],expected)
+                        self.assertNotIn("private-target",str(report))
+                    req = dict(body,cases="check.home.arpa MX static mx=5:private-target.test,5:mail.home.arpa\n"
+                               "no-mail.home.arpa MX static mx=null local_rr=0s\n"
+                               "check.home.arpa MX static mx=5:wrong.test,5:mail.home.arpa")
+                    batch = f.api("route-check",req)
+                    self.assertEqual(batch,reference.request("/api/route-check",req))
+                    self.assertEqual(batch["passed"],2)
+                    self.assertIs(batch["failures"][0]["mx_mismatch"],True)
+                    self.assertNotIn("private-target",str(batch))
+                    self.assertNotIn("wrong.test",str(batch))
                     caa = dict(body, name="check.home.arpa", qtype="CAA")
                     report = f.api("explain", caa)
                     self.assertEqual(report,reference.request("/api/explain",caa))

@@ -2,6 +2,11 @@
 // The page is authored in Traditional Chinese. Only capture original UI
 // text before unlocking. Never scan field values, DNS answers or drafts.
 const messages = new Map([
+  ["MX 優先值可填 0–65535，數字較小者優先。若網域不收信，只填一筆 MX 0 .，不可混用其他 MX。",["MX preference ranges from 0 to 65535. Lower numbers come first. For a domain that accepts no mail, use MX 0 . as its only MX record.","MX 优先级可填 0–65535，数字较小者优先。若域名不收信，只填一条 MX 0 .，不可混用其他 MX。"]],
+  ["用 mx=null 核對 Null MX，或用 mx=10:mail.test,20:backup.test 核對完整的本地 MX 優先值與主機集合。",["Use mx=null for Null MX or mx=10:mail.test,20:backup.test to check all local MX preferences and hosts.","用 mx=null 核对 Null MX，或用 mx=10:mail.test,20:backup.test 核对完整的本地 MX 优先级和主机集合。"]],
+  ["Null MX（0 .）明示不收信。",["Null MX (0 .) explicitly declares no mail service.","Null MX（0 .）明确表示不收信。"]],
+  ["MX 最低優先值為 {0}，首選共 {1} 筆。未測試郵件服務。",["The lowest MX preference is {0} with {1} preferred records. Mail service is untested.","MX 最低优先级数值为 {0}，首选共 {1} 条。未测试邮件服务。"]],
+  ["本地 MX 集合不符或沒有本地 MX 回答",["Local MX set differs or no local MX answer exists","本地 MX 集合不符或没有本地 MX 回答"]],
   ["例如 office.home.arpa 60 CAA 0 issue ca.test。旗標可填 0 或 128，標籤可填 issue 或 issuewild。空簽發者填單個分號，不加引號。",["For example, enter office.home.arpa 60 CAA 0 issue ca.test. Use flag 0 or 128 and tag issue or issuewild. Enter a single semicolon without quotes for an empty issuer.","例如 office.home.arpa 60 CAA 0 issue ca.test。标志可填 0 或 128，标签可填 issue 或 issuewild。空签发者填单个分号，不加引号。"]],
   ["用 caa=0:issue:ca.test,128:issuewild:; 核對完整本地 CAA 集合。順序不限，結果不列出簽發者。",["Use caa=0:issue:ca.test,128:issuewild:; to check the entire local CAA set in any order. Reports omit issuer names.","用 caa=0:issue:ca.test,128:issuewild:; 核对完整本地 CAA 集合。顺序不限，结果不列出签发者。"]],
   ["CAA 標籤筆數為 issue {0}、issuewild {1}。不判定憑證能否簽發。",["CAA tag counts are issue {0}, issuewild {1}. Certificate issuance is not evaluated.","CAA 标签条数为 issue {0}、issuewild {1}。不判定证书能否签发。"]],

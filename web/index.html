@@ -590,6 +590,7 @@
       <p id="route_suffix_ttl">用 suffix_ttl=30s 核對網域回覆上限。unmatched 表示未命中，off 表示未設定，none 表示不轉送。</p>
       <p id="route_cache_suffix">用 cache_suffix_ttl=30s 核對網域寫入上限。unmatched 表示未命中，off 表示未設定或不適用，none 表示不轉送。</p>
       <p id="route_storage_options">cache_ttl=60s 核對 NOERROR 寫入快取前的上限，off 不套用，none 不轉送。</p>
+      <p id="route_mx_options">用 mx=null 核對 Null MX，或用 mx=10:mail.test,20:backup.test 核對完整的本地 MX 優先值與主機集合。</p>
       <p id="route_caa_options">用 caa=0:issue:ca.test,128:issuewild:; 核對完整本地 CAA 集合。順序不限，結果不列出簽發者。</p>
       <p id="route_binding_options">用 binding=owner、target、mixed 或 none 核對本地 HTTPS／SVCB 的目標寫法（自身、指定名稱、兩者都有或無本地回答）。不測試連線。</p>
       <p id="route_srv_options">用 srv=targets、unavailable 或 none 核對本地 SRV 有目標、明確不可用或沒有 SRV 回答。不測試連線。</p>
@@ -600,7 +601,7 @@
       <p id="route_group_options">用 group_path=require_socks5 核對群組是否強制代理。另可填 remote、direct 或 none（未選用群組）。</p>
       <p id="route_nodata_options">多批群組用 nodata_retry=on 或 off 核對所查類型的空答案備援。其他路徑填 none。</p>
       <p id="route_timer_options">standby=always 表示同步待命，ondemand 表示按需，threshold=250ms 核對門檻。無計時備援時兩者填 none。</p>
-      <textarea id="route_cases" aria-describedby="route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
+      <textarea id="route_cases" aria-describedby="route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options" rows="4" autocomplete="off" spellcheck="false" placeholder="cdn.example A remote 2&#10;nas.home.arpa AAAA static -"></textarea>
       <button type="button" id="verify_routes">驗收草稿</button>
       <button type="button" id="verify_active" hidden>驗收運行中策略</button>
       <output id="batch_result" aria-live="polite"></output>
@@ -637,9 +638,10 @@
       <p id="local_rr_hint">每行填名稱、TTL（0–86400 秒）、TXT 和文字，或 MX、優先值和郵件主機。精確名稱未設定的類型回空答案。停用 Hosts 後這些紀錄仍有效。</p>
       <p id="address_rr_hint">位址每行填名稱、TTL、A 和 IPv4，或 AAAA 和 IPv6。同名同類型最多四筆，TTL 須一致。不可與精確 Hosts 同名。可在「反向解析」開啟自動 PTR。</p>
       <p id="srv_hint">SRV 格式為 _服務._tcp.網域 或 _服務._udp.網域、TTL、SRV、優先值、權重、連接埠（1–65535）和主機名。用 0 0 0 . 明確標示服務不可用。</p>
+      <p id="mx_hint">MX 優先值可填 0–65535，數字較小者優先。若網域不收信，只填一筆 MX 0 .，不可混用其他 MX。</p>
       <p id="caa_hint">例如 office.home.arpa 60 CAA 0 issue ca.test。旗標可填 0 或 128，標籤可填 issue 或 issuewild。空簽發者填單個分號，不加引號。</p>
       <p id="binding_hint">HTTPS／SVCB 服務記錄填優先值（1–65535）及主機名。一般名稱可用 . 代表自身，含底線的名稱須指定主機。可加 alpn=h2,h3 或 port=8443。</p>
-      <textarea autocomplete="off" id="local_rr" aria-describedby="local_rr_hint address_rr_hint srv_hint binding_hint caa_hint" rows="6" spellcheck="false" placeholder="office.home.arpa 30 A 192.0.2.7&#10;office.home.arpa 90 AAAA 2001:db8::7&#10;office.home.arpa 60 TXT v=spf1 -all&#10;office.home.arpa 300 MX 10 mail.home.arpa&#10;_sip._tcp.office.home.arpa 60 SRV 10 5 5060 sip.home.arpa&#10;office.home.arpa 60 HTTPS 1 . alpn=h2,h3 port=8443"></textarea>
+      <textarea autocomplete="off" id="local_rr" aria-describedby="local_rr_hint address_rr_hint srv_hint binding_hint caa_hint mx_hint" rows="6" spellcheck="false" placeholder="office.home.arpa 30 A 192.0.2.7&#10;office.home.arpa 90 AAAA 2001:db8::7&#10;office.home.arpa 60 TXT v=spf1 -all&#10;office.home.arpa 300 MX 10 mail.home.arpa&#10;_sip._tcp.office.home.arpa 60 SRV 10 5 5060 sip.home.arpa&#10;office.home.arpa 60 HTTPS 1 . alpn=h2,h3 port=8443"></textarea>
     </div>
     <div class="subpage" role="tabpanel" tabindex="0" id="reverse" aria-labelledby="show_reverse" hidden>
       <div class="fields">

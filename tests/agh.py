@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from advanced import answers
-from loopback import CLI, HOST, ROOT, managed
+from loopback import CLI, HOST, ROOT, managed, question
 from socks_fixture import Relay
 from tls_upstream import Upstream, make_identity
 from trusted import check_connections, loopback_only, require_isolated, start, udp_counter, udp_sent
@@ -735,6 +735,78 @@ def caa_checks(root, core, agh, openssl):
     print("PASS CAA: managed CLI, AGH UDP/TCP, A cache isolation, bypass counts, TTL, typed filter and DoT/proxied DoH split", flush=True)
 
 
+def mx_checks(root, core, agh, openssl):
+    """Distinguish an explicit Null MX from NOERROR without an MX."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    site = "office.home.arpa"
+    mail = "mail.home.arpa"
+    records = dict(hosts=[f"{site} 192.0.2.1 2001:db8::1"], redirects=["alias.home.arpa office.home.arpa"],
+                   local_rr=[f"{site} 0 MX 0 .", f"{site} 60 TXT companion",
+                             f"{mail} 86400 MX 0 Relay.Test", f"{mail} 86400 MX 65535 backup.test",
+                             "missing.home.arpa 5 TXT local", "hidden.test 60 MX 0 ."])
+    null = b"\0\0\0"
+    backup = b"\0\x0a\x04mail\x04test\0"
+    with Upstream(lctx, "dot", "192.0.2.17") as first, \
+            Upstream(rctx, "doh", "198.51.100.29") as second, \
+            Relay(first.addr, secondary=second.addr) as relay:
+        nodes = [dict(transport=s.transport, server_name=n, dial_ip=HOST, port=s.addr[1])
+                 for s,n in [(first,"local.test"),(second,"resolver.test")]]
+        group = dict(name="mail", path="require_socks5", upstreams=nodes, threshold_ms=2500,
+                     retry_nodata_types=["MX"], retry_rcodes=[])
+        with start(root, core, trusted, first, second, relay, True, "resolver.test",
+                   dict(cache_entries=512, response_ttl_max=30), records=records, groups=[group],
+                   ordered=["group:mail qtype:MX domain:edge.test","remote domain:home.arpa"],
+                   filtering=dict(enabled=True, rules=["||hidden.test^$dnstype=MX"])) as backend, \
+                frontend(root, agh, backend, cache=False) as front:
+            session = root / "policy.web" / "session.json"
+            for tcp in (False, True):
+                for port in (backend, front):
+                    assert answers(port,tcp,site,15) == [(15,0,null)]
+                    assert answers(port,tcp,site,1)[0][2] == ip_address("192.0.2.1").packed
+                    assert answers(port,tcp,site,28)[0][2] == ip_address("2001:db8::1").packed
+                    assert answers(port,tcp,site,16) == [(16,60,b"\x09companion")]
+                    assert not answers(port,tcp,"missing.home.arpa",15)
+                    # MX exchanges can use compression on the wire.
+                    rows = answers(port,tcp,mail,15)
+                    assert sorted((kind,ttl,data[:2]) for kind,ttl,data in rows) == [
+                        (15,86400,b"\0\0"), (15,86400,b"\xff\xff")]
+                assert not answers(backend,tcp,"hidden.test",15,3)
+                assert [r[0] for r in answers(backend,tcp,"alias.home.arpa",15)] == [5,15]
+                # MosDNS returns an empty NOERROR without authority SOA here.
+                # The live query API reserves NODATA for replies with SOA.
+                for owner, values in [(site,["0 ."]), ("missing.home.arpa",[]),
+                                      (mail,["0 relay.test.","65535 backup.test."])]:
+                    result = json.loads(subprocess.check_output([CLI, "query", session, owner, "MX",
+                                       "tcp" if tcp else "udp"],timeout=10))
+                    assert result["status"] == "NOERROR" and result["rcode"] == 0 and not result["truncated"], result
+                    assert result["answer_count"] == len(values) and result["soa_ttl"] is None, result
+                    assert sorted(r["value"] for r in result["answers"]) == values, result
+            assert not first.questions and not second.questions and not relay.targets
+            for tcp in (False, True):
+                for missing in (False, True):
+                    key = (f"mx-{int(tcp)}-{int(missing)}.edge.test",15)
+                    first.records[key] = (0,60,[] if missing else [null])
+                    second.records[key] = (0,60,[backup])
+                    # The encoder may point the "test" label back into the question.
+                    offset = question(*key).index(b"\x04test\0")
+                    compressed = backup[:-6] + struct.pack("!H", 0xc000 | offset)
+                    expected = (backup,compressed) if missing else (null,)
+                    for port in (front,backend):
+                        row, = answers(port,tcp,*key)
+                        assert row[0] == 15 and 0 < row[1] <= 30 and row[2] in expected, row
+                    result = json.loads(subprocess.check_output(
+                        [CLI, "query", session, key[0], "MX", "tcp" if tcp else "udp"],timeout=10))
+                    assert [r["value"] for r in result["answers"]] == (["10 mail.test."] if missing else ["0 ."])
+                    assert first.questions.count(key) == 1 and second.questions.count(key) == int(missing)
+        assert not (relay.errors or first.errors or second.errors)
+        assert set(relay.targets) == {first.addr,second.addr}
+        assert sorted(first.peers + second.peers) == sorted(relay.peers)
+    print("PASS MX: AGH UDP/TCP, local Null MX vs NODATA, Hosts, TTL, filter, alias, SOCKS5 retry and cache",flush=True)
+
+
 def local_caa_checks(root, core, agh, openssl):
     """Compare the raw flags, tag and value through both local DNS layers."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1387,6 +1459,8 @@ if __name__ == "__main__":
         zone_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         caa_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        mx_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         local_caa_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

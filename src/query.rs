@@ -569,6 +569,9 @@ mod tests {
         ] {
             assert!(record(257, invalid).is_none());
         }
+        let null_mx = record(15, &[0; 3]).unwrap();
+        assert_eq!(null_mx["status"], "NOERROR");
+        assert_eq!(null_mx["answers"][0]["value"], "0 .");
         assert_eq!(
             record(15, &[0, 10, 2, b'm', b'x', 192, 12]).unwrap()["answers"][0]["value"],
             "10 mx.office.test."

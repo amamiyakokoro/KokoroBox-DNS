@@ -1022,6 +1022,7 @@ CASES
 - 每行一筆，以空白分隔，接受 UTF-8，忽略空行及整行 `#` 註解。每批 1 至 32 筆，含註解最多 16,384 位元組。名稱與類型沿用 `explain`，路徑是 `local`、`remote`、`gray`、`fallback`、`group:代號`、`static`、`static_ptr`、`loopback`、`blocked`、`empty`、`refused` 或 `nxdomain`。過濾封鎖用 `blocked`，即使實際回覆是 NXDOMAIN。
 - 省略項次時不檢查規則位置。數字要求命中該優先規則（從 1 起算），`-` 要求沒有優先規則命中。例如 `video.test A group:media 3` 會核對群組與位置。簡單後綴和預設路徑都可符合 `-`。
 - `ptr_source=manual|hosts|local_rr|none` 核對靜態反查來源。`ptr_ttl=0s..86400s|none` 核對 PTR 自身的 TTL，須帶秒數單位。`none` 表示未走靜態反查。`static_ptr` 可加 `ptr_target=nas.home.arpa` 核對目標。參閱[手動 PTR 與位址反查](#手動-ptr-與位址反查)。
+- `mx=null` 核對唯一的 Null MX。一般郵件主機用 `mx=10:mail.test,20:backup.test` 核對完整集合，限預期為 `MX static` 的案例。參閱 [Null MX 與郵件主機優先值](#null-mx-與郵件主機優先值)。
 - `local_count=` 核對 `records.local_rr` 中所查類型的配置筆數。1–4 表示有紀錄，0 表示名稱已匹配但該類型沒有紀錄，`none` 表示未使用這條路徑（含 Hosts）。不計轉址的 CNAME，不核對位址內容。
 - `local_rr=` 核對[本地 A／AAAA](#本地位址與-ttl)、[本地 TXT／MX](#本地-txt-及-mx)、[SRV](#本地-srv-服務探索)、[HTTPS 與 SVCB](#本地-https-與-svcb-服務記錄) 或 [CAA](#本地-caa-記錄) 使用的秒數（`0s` 至 `86400s`），或填 `nodata` 核對這條本地路徑缺少所查類型。其他路徑用 `none`。與轉送的 `ttl=` 分開，後者在本地路徑填 `none`。
 - 可加 `via=` 核對編譯後所有可能的上游方式，包括快取未命中、並行節點、按需回退及具名群組後續批次。`direct` 表示全部直連，`socks5` 表示全部經 SOCKS5，`mixed` 表示兩種都可能，`none` 限明確不轉送的本地處理，例如固定解析、過濾或拒絕。在本地直連且境外使用代理時，灰名單 A／AAAA 為 `mixed`，灰名單 TXT 則為 `socks5`。若境外改為直連，兩者都變為 `direct`。
@@ -1522,6 +1523,41 @@ _sip._tcp.home.arpa AAAA static local_rr=nodata srv=none
 
 若已啟動此策略，可在「運行狀態」手動查詢 SRV，或執行 `kokorobox-dns query runtime/policy.web/session.json _sip._tcp.home.arpa SRV tcp`。查詢會顯示實際目標。此功能不做連線探測、自動故障切換、mDNS 廣播或完整 DNS-SD 瀏覽。
 
+#### Null MX 與郵件主機優先值
+
+**0.4.0 之後的開發版**。要保留內網站台的位址，同時明示該名稱不收信，可在 Web「本地紀錄 → 固定解析」為站台加入一筆 `MX 0 .`。保留同名 Hosts 或本地 A／AAAA。只設定 MX 的精確名稱對缺少的其他類型回空答案，不再向上游補查。儲存草稿不會套用至運行中的服務。
+
+```json
+{
+  "records": {
+    "hosts": ["office.home.arpa 192.0.2.9"],
+    "local_rr": [
+      "office.home.arpa 0 MX 0 .",
+      "team.home.arpa 300 MX 10 mail.test",
+      "team.home.arpa 300 MX 10 relay.test",
+      "team.home.arpa 300 MX 100 backup.test",
+      "info.home.arpa 60 TXT local"
+    ]
+  }
+}
+```
+
+- `MX 0 .` 是一筆 Null MX，須為該名稱唯一的 MX。可與同名 TXT 等其他類型共存。`MX 0 mail.test` 則指定了一台一般郵件主機。TTL 仍可設為 0–86400 秒，同名 MX 使用相同 TTL。
+- 在 Web 試算或 CLI `explain` 選 MX。Null MX 會顯示 `local_rr.mx.mode="null"`。一般 MX 顯示 `mode="targets"`、最低優先值 `minimum` 與該值的記錄筆數 `preferred`。上例的 team 有兩筆並列首選，沒有指定兩者的先後，也沒有測試投遞。
+- Web 批次試算與 CLI `route-check` 可用 `mx=null` 或列出全部優先值和主機。名稱省略尾點，排列與大小寫不影響比對。缺少、多出、主機或優先值不符都回報 `mx_mismatch=true`。試算報告不列出郵件主機名，輸入、策略、草稿與實際查詢仍可見原文。
+
+```text
+office.home.arpa MX static mx=null local_count=1 local_rr=0s via=none
+office.home.arpa A static local_rr=none
+team.home.arpa MX static mx=100:backup.test,10:relay.test,10:MAIL.test local_count=3 local_rr=300s
+info.home.arpa MX static local_rr=nodata local_count=0
+unknown.home.arpa MX refused
+```
+
+「運行狀態 → 實際查詢」只在成功、未截斷且唯一答案為所查名稱的 `0 .` 時加上 Null MX 提示。空答案不代表網域明示不收信。試算的 `local_rr=nodata` 表示本地名稱缺少該類型。實測 MosDNS v5.3.4 回覆沒有 SOA 時，查詢 JSON 顯示 `NOERROR` 和 `answer_count=0`。
+
+[雙核心測試](../tests/agh.py) 用獨立回環的 MosDNS 與 AGH v1.0.3（前端快取關閉）核對本地回覆。另以啟用 `retry_nodata_types=["MX"]` 的群組查合成上游，主批回 Null MX 時不因缺記錄而備援，零筆答案時才查第二批。測試沒有連線到郵件主機，也未變更公開 DNS。
+
 #### 本地 TXT 及 MX
 
 **0.4.0 之後的開發版**。在「本地紀錄 → 固定解析 → 本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA」每行輸入一筆，或將下例合併至策略。Web 儲存只產生草稿，必須另外啟用新設定才會改變查詢結果。省略或清空清單可保留原本的解析行為。
@@ -1541,7 +1577,7 @@ _sip._tcp.home.arpa AAAA static local_rr=nodata srv=none
 
 - 欄位間使用單一空格。名稱至少兩段，省略結尾的點。TXT 名稱可在標籤開頭加底線。TTL 為 0–86400 秒，同名同類型須一致，最多四筆，內容不可重複。
 - `TXT` 後填 1–255 位元組的可列印 ASCII，不加引號，不能含雙引號、反斜線或首尾空白。保留內部空格和大小寫。請勿填入機密，策略、核心設定、草稿和實際查詢都能讀到資料。
-- `MX` 後填 0–65535 的優先值和完整郵件主機名。數字較小者優先。主機位址可另用 Hosts 設定。這些本地紀錄不會發布至公用 DNS，也不支援完整區域檔語法。
+- 一般 `MX` 後填 0–65535 的優先值和完整郵件主機名。數字較小者優先。不收信的名稱可配置 [Null MX](#null-mx-與郵件主機優先值)。主機位址可另用 Hosts 設定。這些本地紀錄不會發布至公用 DNS，也不支援完整區域檔語法。
 - 採用 MosDNS v5.3.4 的 [arbitrary](https://github.com/IrineSistiana/mosdns/blob/b7323188bab1ea742538aeccb31b692bc4967d1b/plugin/executable/arbitrary/arbitrary.go) 回答。私有區保護、原名和轉址目標的過濾仍優先。精確名稱可同時有 Hosts、TXT 和 MX。缺少的類型回空答案，不用萬用字元或上游補查。PTR 仍由反查規則處理。停用 Hosts 不停用 TXT／MX。
 - 本地回答不套用轉送快取或 TTL 上限。AGH 仍可攔截或快取。AGH v1.0.3 在本次測試設定中對攔截的 A 回 NXDOMAIN，對攔截的 TXT、MX 回 NODATA。因此從前端收到空答案時，請同時核對 AGH 過濾規則。試算的 `local_rr.count` 與 `local_rr.ttl` 只涵蓋目標類型，不含轉址的 CNAME。MosDNS 轉址後若目標遭封鎖，NXDOMAIN 回覆也可能含原名的 CNAME，不能只看回答筆數判斷成功。空答案預測為 `nodata`，實際查詢若沒有 SOA，會顯示 NOERROR 和零筆回答。大回覆可能截斷，請用 TCP 再查。
 

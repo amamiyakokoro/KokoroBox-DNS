@@ -228,6 +228,31 @@ pub(crate) fn binding_mode(owner: &str, value: &str) -> Option<&'static str> {
     })
 }
 
+pub(crate) const NULL_MX: &str = "0 .";
+const INVALID_MX: &str = "expected MX preference 0..65535 and hostname or 0 .";
+
+pub(crate) fn mx_data(value: &str, compiled: bool) -> Result<String, &'static str> {
+    if value == NULL_MX {
+        return Ok(NULL_MX.to_owned());
+    }
+    let (priority, target) = value.split_once(' ').ok_or(INVALID_MX)?;
+    let target = if compiled {
+        target.strip_suffix('.').ok_or(INVALID_MX)?
+    } else {
+        target
+    };
+    if !priority.bytes().all(|b| b.is_ascii_digit()) || !target.contains('.') {
+        return Err(INVALID_MX);
+    }
+    let priority = priority.parse::<u16>().map_err(|_| INVALID_MX)?;
+    let target = hostname(target)?;
+    Ok(format!("{priority} {target}."))
+}
+
+pub(crate) fn mx_compatible(values: &BTreeSet<String>, row: &str) -> bool {
+    values.is_empty() || (row != NULL_MX && !values.contains(NULL_MX))
+}
+
 const INVALID_CAA: &str = "expected CAA 0 or 128, issue or issuewild, and issuer domain or ;";
 const CAA_CONFLICT: &str = "duplicate or conflicting CAA issuer for the same tag";
 
@@ -327,15 +352,7 @@ fn local_record(
             "CAA",
             caa_data(value, false).ok_or(INVALID_CAA)?,
         )),
-        "MX" if !owner.contains('_') => {
-            let (priority, target) = value.split_once(' ').ok_or(INVALID_RR)?;
-            if !priority.bytes().all(|b| b.is_ascii_digit()) || !target.contains('.') {
-                return Err(INVALID_RR);
-            }
-            let priority = priority.parse::<u16>().map_err(|_| INVALID_RR)?;
-            let target = hostname(target)?;
-            Ok((owner, ttl, "MX", format!("{priority} {target}.")))
-        }
+        "MX" if !owner.contains('_') => Ok((owner, ttl, "MX", mx_data(value, false)?)),
         _ => Err(INVALID_RR),
     }
 }
@@ -360,6 +377,9 @@ fn local_records(
             && (value == UNAVAILABLE || values.contains(UNAVAILABLE))
         {
             return Err(error("unavailable SRV must be the only SRV for this name"));
+        }
+        if kind == "MX" && !mx_compatible(values, &value) {
+            return Err(error("null MX must be the only MX for this name"));
         }
         if kind == "CAA" && !caa_compatible(values, &value) {
             return Err(error(CAA_CONFLICT));

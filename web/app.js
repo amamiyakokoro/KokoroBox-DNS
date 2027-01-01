@@ -1206,7 +1206,7 @@ async function cacheNext(mode) {
 el("skip_snapshot").onclick = () => cacheNext("cold");
 el("keep_snapshot").onclick = () => cacheNext("save");
 const recordTypes = {1:"A", 2:"NS", 5:"CNAME", 6:"SOA", 12:"PTR", 15:"MX", 16:"TXT", 28:"AAAA", 33:"SRV", 64:"SVCB", 65:"HTTPS", 257:"CAA"};
-function describeAnswer(result) {
+function describeAnswer(result, queryName = "") {
   const lines = [result.transport.toUpperCase() + " · 127.0.0.1:" + result.listen_port +
     " · " + result.status + " (" + result.rcode + ") · " + (result.elapsed_us / 1000).toFixed(2) + " ms"];
   if (result.truncated) lines.push(t("回覆遭截斷，請改用 TCP 重試。"));
@@ -1215,7 +1215,12 @@ function describeAnswer(result) {
       lines.push([r.owner, recordTypes[r.type] || "TYPE" + r.type, r.value ?? "…", "TTL " + r.ttl + " s"].join("  "));
     }
     if (result.answer_count > result.answers.length) lines.push(t("只顯示前 64 筆回答。"));
-    else if ([2,6,64,65,257].includes(result.qtype) && result.rcode === 0 &&
+    else if (result.qtype === 15 && result.status === "NOERROR" && result.rcode === 0 &&
+             result.truncated === false && result.answer_count === 1 && result.answers.length === 1 &&
+             result.answers[0].type === 15 && result.answers[0].value === "0 ." &&
+             queryName && result.answers[0].owner?.toLowerCase() === queryName.toLowerCase().replace(/\.$/,"") + ".") {
+      lines.push(t("Null MX（0 .）明示不收信。"));
+    } else if ([2,6,15,64,65,257].includes(result.qtype) && result.rcode === 0 &&
              !result.answers.some(r => r.type === result.qtype)) {
       lines.push(t("回覆未包含所查的 {0} 記錄。",recordTypes[result.qtype]));
     }
@@ -1433,7 +1438,7 @@ async function sendLive(diagnose) {
     const name = el("live_name").value.trim();
     const result = diagnose ? await api("diagnose", {name}) :
       await api("query", {name, qtype:el("live_kind").value, transport:el("live_transport").value});
-    if (session === generation) output.textContent = diagnose ? describeDiagnostic(result) : describeAnswer(result);
+    if (session === generation) output.textContent = diagnose ? describeDiagnostic(result) : describeAnswer(result, name);
   } catch (e) {
     if (session === generation) {
       output.classList.toggle("bad", true);
@@ -2185,12 +2190,22 @@ function describeRoute(result) {
     const invalidCaa = hasCaa ? !caa ||
       ![caa.issue, caa.issuewild].every(n => Number.isInteger(n) && n >= 0) ||
       caa.issue + caa.issuewild !== rr.count : caa !== undefined;
-    if (invalidCaa || (hasBinding ? (!targets.has(rr.binding) || (rr.binding === "mixed" && rr.count < 2)) : rr?.binding !== undefined)) {
+    const hasMx = result.qtype === 15 && rr?.count > 0;
+    const mx = rr?.mx;
+    const nullMx = mx?.mode === "null" && rr.count === 1 &&
+      mx.minimum === undefined && mx.preferred === undefined;
+    const mailHosts = mx?.mode === "targets" && Number.isInteger(mx.minimum) &&
+      mx.minimum >= 0 && mx.minimum <= 65535 && Number.isInteger(mx.preferred) &&
+      mx.preferred > 0 && mx.preferred <= rr.count && (mx.minimum < 65535 || mx.preferred === rr.count);
+    const invalidMx = hasMx ? !nullMx && !mailHosts : mx !== undefined;
+    if (invalidMx || invalidCaa || (hasBinding ? (!targets.has(rr.binding) || (rr.binding === "mixed" && rr.count < 2)) : rr?.binding !== undefined)) {
       lines.push(t("情境資料缺漏或矛盾，無法判定。"));
     } else if (rr?.count === 0 && rr.ttl === null) lines.push(t("本地未設定此類型，回覆 NODATA"));
     else if (Number.isInteger(rr?.count) && rr.count >= 1 && rr.count <= 4 &&
              Number.isInteger(rr.ttl) && rr.ttl >= 0 && rr.ttl <= 86400) {
       lines.push(t("本地紀錄 {0} 筆，TTL {1} 秒",rr.count,rr.ttl));
+      if (hasMx) lines.push(nullMx ? t("Null MX（0 .）明示不收信。") :
+        t("MX 最低優先值為 {0}，首選共 {1} 筆。未測試郵件服務。",mx.minimum,mx.preferred));
       if (hasBinding) lines.push(t(targets.get(rr.binding)));
       if (hasCaa) lines.push(t("CAA 標籤筆數為 issue {0}、issuewild {1}。不判定憑證能否簽發。",caa.issue,caa.issuewild));
       if (result.qtype === 33) {
@@ -2419,6 +2434,7 @@ async function explain(active, batch = false) {
       output.classList.toggle("bad", result.failures.length > 0);
       output.textContent = [title + " · " + t("通過 {0} / {1}",result.passed,result.total),
         ...result.failures.map(r => t("第 {0} 行預測為 {1}，規則 {2}",r.line,r.route,r.rule ?? "-") +
+          (r.mx_mismatch === true ? " · " + t("本地 MX 集合不符或沒有本地 MX 回答") : "") +
           (r.caa_mismatch === true ? " · " + t("本地 CAA 集合不符或沒有本地 CAA 回答") : "") +
           (r.expected_binding && r.expected_binding !== r.binding ? " · " + t("服務目標預期 {0}，設定為 {1}",r.expected_binding,r.binding) : "") +
           (r.expected_srv && r.expected_srv !== r.srv ? " · " + t("SRV 預期 {0}，設定為 {1}",r.expected_srv,r.srv) : "") +

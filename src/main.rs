@@ -101,6 +101,7 @@ Use local_count=0..4|none to count local_rr records for the requested type.
 PTR accepts an IPv4/IPv6 address or a reverse name. Manual entries use IP HOST [ttl=SECONDS].
 Use ptr_target=HOST with static_ptr to check the target without printing either name.
 Use ptr_source=manual|hosts|local_rr|none and ptr_ttl=0s..86400s|none for static PTRs.
+Use mx=null for a single MX 0 . or mx=10:mail.test,20:backup.test to verify the entire local MX set.
 Use caa=0:issue:ca.test,128:issuewild:; to compare the full local CAA set without printing issuers.
 Use binding=owner|target|mixed|none to check local HTTPS/SVCB ServiceMode targets.
 Use srv=targets|unavailable|none to check local SRV data.
@@ -161,6 +162,7 @@ transport=SET 核對設定的完整協定集合（doh、doh3、dot、doq 以 + �
 PTR 可填 IPv4／IPv6 位址或反向名稱。手動格式為 IP HOST [ttl=SECONDS]。
 用 static_ptr 和 ptr_target=HOST 核對目標，結果不列出主機名。
 用 ptr_source=manual|hosts|local_rr|none 及 ptr_ttl=0s..86400s|none 核對靜態反查。
+用 mx=null 核對唯一的 MX 0 .，或用 mx=10:mail.test,20:backup.test 核對完整本地 MX 集合。
 用 caa=0:issue:ca.test,128:issuewild:; 核對完整本地 CAA 集合，報告隱去簽發者。
 用 binding=owner|target|mixed|none 核對本地 HTTPS／SVCB 服務目標。
 用 srv=targets|unavailable|none 核對本地 SRV 資料。
@@ -220,6 +222,7 @@ transport=SET 核对配置的完整协议集合（doh、doh3、dot、doq 以 + �
 PTR 可填 IPv4／IPv6 地址或反向名称。手动格式为 IP HOST [ttl=SECONDS]。
 用 static_ptr 和 ptr_target=HOST 核对目标，结果不列出主机名。
 用 ptr_source=manual|hosts|local_rr|none 及 ptr_ttl=0s..86400s|none 核对静态反查。
+用 mx=null 核对唯一的 MX 0 .，或用 mx=10:mail.test,20:backup.test 核对完整本地 MX 集合。
 用 caa=0:issue:ca.test,128:issuewild:; 核对完整本地 CAA 集合，报告隐去签发者。
 用 binding=owner|target|mixed|none 核对本地 HTTPS／SVCB 服务目标。
 用 srv=targets|unavailable|none 核对本地 SRV 数据。

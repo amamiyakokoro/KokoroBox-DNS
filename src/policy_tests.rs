@@ -660,6 +660,103 @@ fn local_bindings_reject_unsupported_parameters_and_conflicts() {
 }
 
 #[test]
+fn local_mx_distinguishes_null_missing_and_preference_ties() {
+    let mut p = policy();
+    p["records"] = json!({"hosts":["site.home.arpa 192.0.2.7","host.test 192.0.2.9"],
+        "local_rr":["site.home.arpa 0 MX 0 .","site.home.arpa 30 TXT companion",
+        "mail.test 86400 MX 100 spare.test","mail.test 86400 MX 20 First.Test",
+        "mail.test 86400 MX 20 second.test","mail.test 86400 MX 65535 last.test",
+        "miss.test 60 TXT local","zero.test 60 MX 00 mx.test","hidden.test 1 MX 0 ."],
+        "redirects":["alias.home.arpa site.home.arpa"]});
+    p["filter"] = json!({"enabled":true,"rules":["||hidden.test^$dnstype=MX"]});
+    p["ordered_rules"] = json!(["remote qtype:MX domain:home.arpa"]);
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "local_rr")["args"]["rules"][0],
+        "site.home.arpa. 0 IN MX 0 ."
+    );
+    let model = serde_json::from_value(p).unwrap();
+    let rr = |name: &str| crate::explain::predict(&model, name, "MX").unwrap()["local_rr"].clone();
+    assert_eq!(
+        rr("site.home.arpa"),
+        json!({"count":1,"ttl":0,"mx":{"mode":"null"}})
+    );
+    assert_eq!(
+        rr("mail.test"),
+        json!({"count":4,"ttl":86400,"mx":{"mode":"targets","minimum":20,"preferred":2}})
+    );
+    assert_eq!(
+        rr("zero.test")["mx"],
+        json!({"mode":"targets","minimum":0,"preferred":1})
+    );
+    assert_eq!(rr("miss.test"), json!({"count":0,"ttl":null}));
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let result=check("site.home.arpa MX static mx=null local_rr=0s local_count=1 via=none
+        alias.home.arpa 15 static mx=null
+        site.home.arpa A static local_rr=none
+        site.home.arpa TXT static local_rr=30s
+        mail.test MX static mx=65535:last.test,20:second.test,100:SPARE.test,20:first.test local_count=4 local_rr=86400s
+        zero.test MX static mx=0:mx.test
+        hidden.test MX blocked
+        miss.test MX static local_rr=nodata local_count=0").unwrap();
+    assert_eq!(result["passed"], 8, "{result}");
+    let bad = check(
+        "mail.test MX static mx=65535:last.test,20:second.test,101:spare.test,20:first.test
+        mail.test MX static mx=65535:last.test,20:second.test,100:spare.test,20:wrong.test
+        mail.test MX static mx=20:second.test
+        site.home.arpa MX static mx=0:mx.test
+        zero.test MX static mx=null
+        hidden.test MX static mx=null
+        miss.test MX static mx=null
+        host.test MX static mx=null
+        unknown.test MX static mx=null",
+    )
+    .unwrap();
+    assert_eq!(bad["passed"], 0);
+    assert!(bad["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f["mx_mismatch"] == true));
+    assert!(!json!([result, bad, rr("mail.test")])
+        .to_string()
+        .contains(".test"));
+    for case in [
+        "MX static mx=",
+        "MX static mx=0:.",
+        "MX static mx=null,10:mx.test",
+        "MX static mx=null mx=null",
+        "MX static mx=1:a.test,01:A.test",
+        "MX static mx=65536:a.test",
+        "MX static mx=-1:x.test",
+        "MX static mx=10:host",
+        "MX static mx=10:a.test,",
+        "MX static mx=0:a.test,1:b.test,2:c.test,3:d.test,4:e.test",
+        "MX remote mx=null",
+        "A static mx=null",
+        "MX static mx=null caa=0:issue:;",
+    ] {
+        assert!(check(&format!("site.home.arpa {case}")).is_err(), "{case}");
+    }
+}
+
+#[test]
+fn local_mx_null_is_exclusive_in_both_orders() {
+    let mut p = policy();
+    for rows in [
+        json!(["x.test 1 MX 1 ."]),
+        json!(["x.test 1 MX 00 ."]),
+        json!(["x.test 1 MX 0 .."]),
+        json!(["x.test 1 MX 0 .", "x.test 1 MX 0 ."]),
+        json!(["X.test 1 MX 0 .", "x.test 1 MX 0 mx.test"]),
+        json!(["x.test 1 MX 10 mx.test", "x.test 1 MX 0 ."]),
+    ] {
+        p["records"] = json!({"local_rr":rows});
+        assert!(compile(p.clone()).is_err(), "{rows}");
+    }
+}
+
+#[test]
 fn local_rr_is_optional_typed_and_terminal() {
     let mut p = policy();
     let ordinary = compile(p.clone()).unwrap();

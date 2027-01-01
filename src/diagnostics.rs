@@ -243,6 +243,14 @@ impl Language {
                 "SRV 名稱須以 _服務._tcp 或 _服務._udp 開頭，資料為優先值、權重、連接埠及主機名，或 0 0 0 .",
                 "SRV 名称须以 _服务._tcp 或 _服务._udp 开头，数据为优先级、权重、端口及主机名，或 0 0 0 .",
             ),
+            "expected MX preference 0..65535 and hostname or 0 ." => (
+                "MX 請填優先值（0–65535）和郵件主機名，或填 0 . 表示不收信",
+                "MX 请填优先级（0–65535）和邮件主机名，或填 0 . 表示不收信",
+            ),
+            "null MX must be the only MX for this name" => (
+                "Null MX 必須是該名稱唯一的 MX 記錄",
+                "Null MX 必须是该名称唯一的 MX 记录",
+            ),
             "unavailable SRV must be the only SRV for this name" => (
                 "已標示服務不可用，不能再加同名 SRV",
                 "已标明服务不可用，不能再加同名 SRV",

@@ -823,12 +823,12 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
     dispatch_collect(p, query, kind, &mut BTreeSet::new())
 }
 
-// Keep literal CAA rows out of JSON, including failed batch checks.
+// Keep literal MX and CAA rows out of JSON, including failed batch checks.
 fn dispatch_collect(
     p: &Plugins,
     query: &str,
     kind: u16,
-    caa: &mut BTreeSet<String>,
+    exact_rows: &mut BTreeSet<String>,
 ) -> Option<Value> {
     let mut name = query;
     let mut ptr = None;
@@ -973,12 +973,22 @@ fn dispatch_collect(
                         }
                     }
                     if code == kind {
-                        if kind == 257 {
-                            let row = crate::records::caa_data(value, true)?;
+                        if matches!(kind, 15 | 257) {
+                            let (row, compatible) = if kind == 15 {
+                                (
+                                    crate::records::mx_data(value, true).ok()?,
+                                    crate::records::mx_compatible(exact_rows, value),
+                                )
+                            } else {
+                                (
+                                    crate::records::caa_data(value, true)?,
+                                    crate::records::caa_compatible(exact_rows, value),
+                                )
+                            };
                             if row != value
                                 || name.contains('_')
-                                || !crate::records::caa_compatible(caa, &row)
-                                || !caa.insert(row)
+                                || !compatible
+                                || !exact_rows.insert(row)
                             {
                                 return None;
                             }
@@ -1016,8 +1026,25 @@ fn dispatch_collect(
                     return None;
                 }
                 report["local_rr"] = json!({"count":count,"ttl":ttl});
-                if !caa.is_empty() {
-                    let wild = caa.iter().filter(|row| row.contains(" issuewild ")).count();
+                if kind == 15 && count > 0 {
+                    report["local_rr"]["mx"] = if exact_rows.contains(crate::records::NULL_MX) {
+                        json!({"mode":"null"})
+                    } else {
+                        // Compare numerically. Lexical order would put 100 before 20.
+                        let prefs = exact_rows
+                            .iter()
+                            .map(|row| row.split_once(' ')?.0.parse::<u16>().ok())
+                            .collect::<Option<Vec<_>>>()?;
+                        let minimum = prefs.iter().min()?;
+                        let preferred = prefs.iter().filter(|n| *n == minimum).count();
+                        json!({"mode":"targets","minimum":minimum,"preferred":preferred})
+                    };
+                }
+                if kind == 257 && count > 0 {
+                    let wild = exact_rows
+                        .iter()
+                        .filter(|row| row.contains(" issuewild "))
+                        .count();
                     report["local_rr"]["caa"] = json!({"issue":count-wild,"issuewild":wild});
                 }
                 if let Some(mode) = binding {
@@ -1711,6 +1738,29 @@ mod tests {
                 .compile()
                 .unwrap_err();
             assert!(err.contains("group cache_ttl_max requires"), "{err}");
+        }
+    }
+
+    #[test]
+    fn invalid_compiled_mx_is_not_evidence_of_an_exchange_or_null_mx() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["records"] = json!({"local_rr":["edge.test 1 MX 0 ."]});
+        let model: Policy = serde_json::from_value(p).unwrap();
+        let cfg = model.compile().unwrap();
+        let empty_mx = "edge.test. 1 IN MX 0 .";
+        let normal = "edge.test. 1 IN MX 1 mail.test.";
+        for rules in [
+            json!(["edge.test. 1 IN MX 1 ."]),
+            json!(["edge.test. 1 IN MX 0 mail.test"]),
+            json!([empty_mx, empty_mx]),
+            json!([normal, normal]),
+            json!([empty_mx, normal]),
+            json!([normal, empty_mx]),
+        ] {
+            let args = json!({"rules":rules});
+            let mut plugins = Plugins::load(&cfg, &model).unwrap();
+            plugins.tags.insert("local_rr", &args);
+            assert!(dispatch(&plugins, "edge.test", 15).is_none());
         }
     }
 

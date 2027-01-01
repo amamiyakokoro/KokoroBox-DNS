@@ -1109,7 +1109,7 @@ def check_local_rr(tab,lang):
         const box = el('local_rr');
         box.focus();
         return document.activeElement===box && box.labels.length===1 &&
-            box.getAttribute('aria-describedby')==='local_rr_hint address_rr_hint srv_hint binding_hint caa_hint';
+            box.getAttribute('aria-describedby')==='local_rr_hint address_rr_hint srv_hint binding_hint caa_hint mx_hint';
     })()""")
     label = {"en":"Local A / AAAA / TXT / MX / SRV / HTTPS / SVCB / CAA","zh-Hans":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA","zh-Hant":"本地 A／AAAA／TXT／MX／SRV／HTTPS／SVCB／CAA"}[lang]
     assert all(k in tab.text("address_rr_hint") for k in ("IPv4","IPv6","PTR"))
@@ -1137,11 +1137,18 @@ def check_local_rr(tab,lang):
     tab.wait("!el('workspace').inert")
     assert "_tcp" in tab.text("notice") and "private.test" not in tab.text("notice"), tab.text("notice")
     assert "86400" in tab.text("local_rr_hint") and "local_rr=60s" in tab.text("route_rr_options")
+    assert "MX 0 ." in tab.text("mx_hint") and "mx=null" in tab.text("route_mx_options")
+    tab.fill("local_rr","hidden.home.arpa 60 MX 0 .\nhidden.home.arpa 60 MX 20 private.test")
+    tab.click("#preview")
+    tab.wait("!el('workspace').inert")
+    assert "records.local_rr[1]" in tab.text("notice") and "private.test" not in tab.text("notice"),tab.text("notice")
     tab.fill("local_rr","mail.home.arpa 65536 MX 65536 private.test")
     tab.click("#preview")
     tab.wait("!el('workspace').inert")
     assert "records.local_rr[0]" in tab.text("notice") and "private.test" not in tab.text("notice")
     tab.fill("local_rr","mail.home.arpa 0 TXT hidden-text\nmail.home.arpa 20 MX 10 mail.test\n"
+             "mail.home.arpa 20 MX 10 private.test\nmail.home.arpa 20 MX 100 backup.test\n"
+             "no-mail.home.arpa 0 MX 0 .\n"
              "edge.home.arpa 0 A 192.0.2.33\nedge.home.arpa 0 A 192.0.2.34\n"
              "edge.home.arpa 86400 AAAA 2001:db8::33\n"
              "edge.home.arpa 0 CAA 0 issue private.test\nedge.home.arpa 0 CAA 128 issuewild ;\n"
@@ -1204,6 +1211,27 @@ def check_local_rr(tab,lang):
         tab.wait("!el('workspace').inert")
         text = tab.text("test_result")
         assert label in text and phrase in text and "hidden-text" not in text, text
+    tab.fill("test_qtype","MX")
+    for name, expected in [("mail.home.arpa",("10","2",{"en":"untested","zh-Hans":"未测试邮件","zh-Hant":"未測試郵件"}[lang])),
+                           ("no-mail.home.arpa",("Null MX","TTL 0 "))]:
+        tab.fill("test_name",name)
+        tab.click("#explain")
+        tab.wait("!el('workspace').inert")
+        result=tab.text("test_result")
+        assert all(token in result for token in expected) and ".test" not in result,result
+    assert tab.js("""[undefined,null,{}, {mode:'null'}, {mode:'targets',minimum:0,preferred:0},
+          {mode:'targets',minimum:65535,preferred:1},{mode:'targets',minimum:'1',preferred:1}].every(mx =>
+        describeRoute({route:'static',reason:'local_rr',qtype:15,local_rr:{count:2,ttl:0,mx}})
+        .includes(t('情境資料缺漏或矛盾，無法判定。')))""")
+    tab.fill("route_cases","no-mail.home.arpa MX static mx=null\n"
+             "mail.home.arpa MX static mx=10:private.test,100:backup.test,10:mail.test\n"
+             "mail.home.arpa MX static mx=10:private.test,100:backup.test,11:wrong.test")
+    tab.click("#verify_routes")
+    tab.wait("!el('workspace').inert")
+    result=tab.text("batch_result")
+    assert "2 / 3" in result and ".test" not in result,result
+    assert {"en":"MX set differs","zh-Hant":"MX 集合不符","zh-Hans":"MX 集合不符"}[lang] in result,result
+    print("PASS local MX priority, Null MX, conflict rejection and private set mismatch",lang,flush=True)
     tab.fill("test_qtype","SRV")
     for proto,phrase in [("tcp", {"en":"untested","zh-Hant":"尚未測試連線","zh-Hans":"尚未测试连接"}),
                          ("udp", {"en":"unavailable","zh-Hant":"明確標示服務不可用","zh-Hans":"明确标明服务不可用"})]:
@@ -1463,7 +1491,7 @@ def check_languages(tab, editor, tmp):
         protocol = {"en":"Expected upstream protocols doh, configured none","zh-Hans":"上游协议预期 doh，配置为 none",
                     "zh-Hant":"上游協定預期 doh，設定為 none"}
         assert protocol[lang] in tab.text("batch_result")
-        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options' && "
+        assert tab.js("el('route_cases').getAttribute('aria-describedby') === 'route_options route_cache_source route_cache_options route_cache_rule route_suffix_ttl route_cache_suffix route_storage_options route_nodata_options route_timer_options route_group_options route_group_cname route_group_ips route_rr_options route_ptr_options route_srv_options route_binding_options route_caa_options route_mx_options' && "
                       "el('batch_result').getAttribute('aria-live') === 'polite'")
         tab.js("document.getElementById('hosts').dispatchEvent(new Event('input',{bubbles:true}))")
         assert not tab.text("test_result")
@@ -2688,6 +2716,7 @@ def live_lookup(tab, root):
             tab.fill("live_name","isolated.example")
             print("PASS live PTR IPv4/IPv6 wire owners and zero TTL",flush=True)
             for kind,code,rdata,shown in [("TXT",16,b"\x05<b>x!",'<b>x!'), ("MX",15,b"\x00\x0a\xc0\x0c","10 isolated.example."),
+                                            ("MX",15,b"\x00\x00\x00","Null MX"),
                                             ("SRV",33,b"\x00\x01\x00\x02\x01\xbb\x03api\x04test\x00","1 2 443 api.test."),
                                             ("NS",2,b"\x02ns\xc0\x0c","ns.isolated.example."),
                                             ("SOA",6,b"\x02ns\xc0\x0c\x03<b>\xc0\x0c"+b"\xff"*4+b"\x00"*16,
@@ -2705,6 +2734,17 @@ def live_lookup(tab, root):
                 tab.wait("el('live_result').textContent.includes('TTL 0 s')")
                 assert shown in tab.text("live_result") and kind in tab.text("live_result")
                 assert tab.js("!el('live_result').children.length")
+            assert tab.js("""(() => {
+                const row={type:15,value:'0 .',owner:'x.test.',ttl:0};
+                const answer={transport:'udp',status:'NOERROR',rcode:0,qtype:15,truncated:false,answer_count:1,answers:[row]};
+                return describeAnswer(answer,'X.TEST.').includes('Null MX') &&
+                  !describeAnswer(answer,'other.test').includes('Null MX') &&
+                  !describeAnswer(answer).includes('Null MX') &&
+                  [{truncated:true},{status:'SERVFAIL',rcode:2},{answer_count:2},
+                        {answer_count:2,answers:[row,{...row,value:'0 mail.test.'}]},
+                        {answer_count:0,answers:[]},{answers:[{...row,value:'0 mail.test.'}]}]
+                  .every(overrides=>!describeAnswer({...answer,...overrides},'x.test').includes('Null MX'));
+            })()""")
             tab.fill("live_kind","SOA")
             tab.click("#live_send")
             packet,peer = udp.recvfrom(512)
