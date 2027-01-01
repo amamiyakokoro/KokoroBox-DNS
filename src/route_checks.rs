@@ -306,6 +306,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         let mut ptr_ttl = None;
         let mut ptr_target = None;
         let mut binding = None;
+        let mut ns = None;
         let mut mx = None;
         let mut caa = None;
         let mut srv = None;
@@ -334,6 +335,16 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
                     if cache_rule.is_none() =>
                 {
                     cache_rule = Some(v)
+                }
+                Some(("ns", v)) if ns.is_none() && expected == "static" => {
+                    let mut rows = BTreeSet::new();
+                    for target in v.split(',') {
+                        let row = crate::records::ns_data(target).ok_or_else(invalid)?;
+                        if rows.len() >= 4 || !rows.insert(row) {
+                            return Err(invalid());
+                        }
+                    }
+                    ns = Some(rows);
                 }
                 Some(("mx", v)) if mx.is_none() && expected == "static" => {
                     let mut rows = BTreeSet::new();
@@ -480,12 +491,16 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         if ptr_target.is_some() && kind != 12 {
             return Err(invalid());
         }
-        if (caa.is_some() && kind != 257) || (mx.is_some() && kind != 15) {
+        if (ns.is_some() && kind != 2)
+            || (caa.is_some() && kind != 257)
+            || (mx.is_some() && kind != 15)
+        {
             return Err(invalid());
         }
         let mut exact_rows = BTreeSet::new();
         let result = dispatch_collect(&plugins, &name, kind, &mut exact_rows)
             .ok_or("unsupported compiled policy")?;
+        let wrong_ns = ns.is_some_and(|wanted| wanted != exact_rows);
         let wrong_caa = caa.is_some_and(|wanted| wanted != exact_rows);
         let wrong_mx = mx.is_some_and(|wanted| wanted != exact_rows);
         let actual = if result["route"] == "group" {
@@ -683,6 +698,7 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
         };
         if actual != expected
             || wrong_target
+            || wrong_ns
             || wrong_mx
             || wrong_caa
             || binding.is_some_and(|v| v != binding_mode)
@@ -731,6 +747,9 @@ pub fn evaluate(policy: &Policy, text: &str, version: Version) -> Result<Value, 
             if let Some(v) = srv {
                 failure["srv"] = json!(srv_mode);
                 failure["expected_srv"] = json!(v);
+            }
+            if wrong_ns {
+                failure["ns_mismatch"] = json!(true);
             }
             if wrong_mx {
                 failure["mx_mismatch"] = json!(true);

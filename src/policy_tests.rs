@@ -818,6 +818,99 @@ fn local_rr_is_optional_typed_and_terminal() {
 }
 
 #[test]
+fn local_ns_is_exact_and_checks_the_entire_target_set_privately() {
+    let mut p = policy();
+    p["records"] = json!({
+        "hosts":["office.home.arpa 192.0.2.4"],
+        "local_rr":["Office.home.arpa 0 NS Private-NS.test","office.home.arpa 0 NS ns2.test",
+          "a.test 1 NS mail.test","a.test 86400 TXT visible","hidden.test 86400 NS ns.test"],
+        "redirects":["alias.home.arpa office.home.arpa"]});
+    p["filter"] = json!({"enabled":true,"rules":["||hidden.test^$dnstype=NS"]});
+    p["ordered_rules"] = json!(["remote qtype:NS domain:a.test"]);
+    let cfg = compile(p.clone()).unwrap();
+    assert_eq!(
+        plugin(&cfg, "local_rr")["args"]["rules"][0],
+        "office.home.arpa. 0 IN NS private-ns.test."
+    );
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let check = |s: &str| crate::explain::checks::check(&model, s);
+    let r = check("office.home.arpa NS static ns=NS2.TEST,private-ns.test local_rr=0s local_count=2 cache=none
+        alias.home.arpa 2 static ns=ns2.test,private-ns.test
+        office.home.arpa A static local_rr=none
+        a.test NS static ns=mail.test local_rr=1s
+        a.test TXT static local_rr=86400s
+        a.test SOA static local_rr=nodata local_count=0
+        child.a.test NS remote
+        child.office.home.arpa NS refused
+        hidden.test NS blocked").unwrap();
+    assert_eq!(r["passed"], 9, "{r}");
+    let report = crate::explain::predict(&model, "office.home.arpa", "NS").unwrap();
+    assert_eq!(report["local_rr"], json!({"ttl":0,"count":2}));
+    assert!(!report.to_string().contains("private-ns"));
+    for case in [
+        "office.home.arpa NS static ns=private-ns.test",
+        "office.home.arpa NS static ns=wrong.test,private-ns.test",
+        "a.test NS static ns=mail.test,extra.test",
+        "child.a.test NS static ns=mail.test",
+        "hidden.test NS static ns=ns.test",
+    ] {
+        let mismatch = check(case).unwrap();
+        assert_eq!(mismatch["failures"][0]["ns_mismatch"], true, "{mismatch}");
+        assert!(!["private-ns", "wrong.test", "extra.test"]
+            .iter()
+            .any(|s| mismatch.to_string().contains(s)));
+    }
+    for case in [
+        "A static ns=ns.test",
+        "NS remote ns=ns.test",
+        "NS static ns=",
+        "NS static ns=ns.test,",
+        "NS static ns=ns.test,NS.test",
+        "NS static ns=x.test ns=y.test",
+        "NS static ns=a.test,b.test,c.test,d.test,e.test",
+        "NS static ns=192.0.2.1",
+    ] {
+        assert!(check(&format!("a.test {case}")).is_err(), "{case}");
+    }
+    p["records"]["disable_hosts"] = json!(true);
+    let model = serde_json::from_value(p).unwrap();
+    let r = crate::explain::checks::check(
+        &model,
+        "office.home.arpa NS static ns=private-ns.test,ns2.test
+        office.home.arpa A static local_rr=nodata",
+    )
+    .unwrap();
+    assert_eq!(r["passed"], 2);
+}
+
+#[test]
+fn local_ns_enforces_limits_and_rejects_configured_alias_targets() {
+    let mut p = policy();
+    p["records"] = json!({"local_rr":["x.test 86400 NS a.test","x.test 86400 NS b.test",
+        "x.test 86400 NS c.test","x.test 86400 NS d.test"]});
+    let model = serde_json::from_value(p.clone()).unwrap();
+    let r = crate::explain::checks::check(
+        &model,
+        "x.test NS static ns=d.test,c.test,b.test,a.test local_rr=86400s local_count=4",
+    )
+    .unwrap();
+    assert_eq!(r["passed"], 1);
+    p["records"]["local_rr"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("x.test 86400 NS e.test"));
+    assert!(compile(p.clone()).is_err());
+    for conflict in ["X.test 1 NS A.test", "x.test 0 NS b.test"] {
+        p["records"] = json!({"local_rr":["x.test 1 NS a.test",conflict]});
+        assert!(compile(p.clone()).is_err());
+    }
+    p["records"] =
+        json!({"local_rr":["x.test 1 NS secret.test"],"redirects":["SECRET.test other.test"]});
+    let err = compile(p).unwrap_err();
+    assert!(err.contains("records.local_rr[0]: NS target cannot") && !err.contains("secret"));
+}
+
+#[test]
 fn local_rr_rejects_zone_syntax_duplicates_and_out_of_bounds() {
     let mut p = policy();
     for row in [
@@ -838,7 +931,16 @@ fn local_rr_rejects_zone_syntax_duplicates_and_out_of_bounds() {
         "a.test 1 MX 1 mx.test.",
         "a.test 1 MX +1 mx.test",
         "a.test 1 MX 1 mail.test extra",
-        "a.test 1 NS mail.test",
+        "a.test 1 NS mail.test.",
+        "a.test 1 NS 192.0.2.1",
+        "a.test 1 NS localhost",
+        "a.test 1 NS a.localhost",
+        "a.test 1 NS foo",
+        "a.test 1 NS _ns.test",
+        "a.test 1 NS .",
+        "a.test 1 NS ns.test extra",
+        "_a.test 1 NS ns.test",
+        "a.test 1 SOA ns.test",
         "*._test.home 60 TXT wildcard",
         "_mail.test 1 MX 10 mx.test",
         "a_b.test 1 TXT bad",

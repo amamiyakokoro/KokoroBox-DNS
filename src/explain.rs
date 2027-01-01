@@ -832,7 +832,7 @@ fn dispatch(p: &Plugins, query: &str, kind: u16) -> Option<Value> {
     dispatch_collect(p, query, kind, &mut BTreeSet::new())
 }
 
-// Keep literal MX and CAA rows out of JSON, including failed batch checks.
+// Keep literal NS, MX and CAA rows out of JSON, including failed batch checks.
 fn dispatch_collect(
     p: &Plugins,
     query: &str,
@@ -964,6 +964,7 @@ fn dispatch_collect(
                         "A" => 1,
                         "AAAA" => 28,
                         "TXT" => 16,
+                        "NS" => 2,
                         "MX" => 15,
                         "SRV" => 33,
                         "SVCB" => 64,
@@ -982,8 +983,10 @@ fn dispatch_collect(
                         }
                     }
                     if code == kind {
-                        if matches!(kind, 15 | 257) {
-                            let (row, compatible) = if kind == 15 {
+                        if matches!(kind, 2 | 15 | 257) {
+                            let (row, compatible) = if kind == 2 {
+                                (crate::records::ns_data(value.strip_suffix('.')?)?, true)
+                            } else if kind == 15 {
                                 (
                                     crate::records::mx_data(value, true).ok()?,
                                     crate::records::mx_compatible(exact_rows, value),
@@ -1778,6 +1781,27 @@ mod tests {
                 .compile()
                 .unwrap_err();
             assert!(err.contains("group cache_ttl_max requires"), "{err}");
+        }
+    }
+
+    #[test]
+    fn local_ns_requires_canonical_compiled_targets() {
+        let mut p: Value = serde_json::from_str(include_str!("../examples/policy.json")).unwrap();
+        p["records"] = json!({"local_rr":["x.test 1 NS ns.test"]});
+        let model: Policy = serde_json::from_value(p).unwrap();
+        let cfg = model.compile().unwrap();
+        let row = "x.test. 1 IN NS ns.test.";
+        for rules in [
+            json!(["x.test. 1 IN NS ns.test"]),
+            json!(["x.test. 1 IN NS 192.0.2.1."]),
+            json!(["x.test. 1 IN NS ns.test. extra"]),
+            json!([row, row]),
+            json!([row, "x.test. 0 IN NS other.test."]),
+        ] {
+            let args = json!({"rules":rules});
+            let mut plugins = Plugins::load(&cfg, &model).unwrap();
+            plugins.tags.insert("local_rr", &args);
+            assert!(dispatch(&plugins, "x.test", 2).is_none());
         }
     }
 

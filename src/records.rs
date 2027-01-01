@@ -128,7 +128,7 @@ pub(crate) fn service_owner(name: &str) -> bool {
         && valid_rr_owner(name)
 }
 
-const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB or CAA data";
+const INVALID_RR: &str = "expected name TTL and A, AAAA, TXT, MX, SRV, HTTPS, SVCB, CAA or NS data";
 const INVALID_SRV: &str =
     "expected _service._tcp or _service._udp, priority weight port host or 0 0 0 .";
 pub(crate) const UNAVAILABLE: &str = "0 0 0 .";
@@ -226,6 +226,22 @@ pub(crate) fn binding_mode(owner: &str, value: &str) -> Option<&'static str> {
     } else {
         "target"
     })
+}
+
+const INVALID_NS: &str = "expected NS target hostname without a trailing dot";
+
+pub(crate) fn ns_data(value: &str) -> Option<String> {
+    if !value.contains('.') {
+        return None;
+    }
+    Some(format!("{}.", hostname(value).ok()?))
+}
+
+#[derive(Default)]
+struct NameServers {
+    owners: BTreeSet<String>,
+    // Remember the source row for diagnostics if a redirect makes this an alias.
+    targets: BTreeMap<String, usize>,
 }
 
 pub(crate) const NULL_MX: &str = "0 .";
@@ -352,6 +368,7 @@ fn local_record(
             "CAA",
             caa_data(value, false).ok_or(INVALID_CAA)?,
         )),
+        "NS" if !owner.contains('_') => Ok((owner, ttl, "NS", ns_data(value).ok_or(INVALID_NS)?)),
         "MX" if !owner.contains('_') => Ok((owner, ttl, "MX", mx_data(value, false)?)),
         _ => Err(INVALID_RR),
     }
@@ -361,6 +378,7 @@ fn local_records(
     lines: &[String],
     bindings: &mut BTreeSet<String>,
     caa_names: &mut BTreeSet<String>,
+    ns: &mut NameServers,
     mut on_address: impl FnMut(IpAddr, &str, u32) -> Result<(), &'static str>,
 ) -> Result<(BTreeSet<String>, Vec<String>), String> {
     let mut names = BTreeSet::new();
@@ -395,6 +413,10 @@ fn local_records(
         if kind == "CAA" {
             caa_names.insert(owner.clone());
         }
+        if kind == "NS" {
+            ns.owners.insert(owner.clone());
+            ns.targets.insert(value.trim_end_matches('.').to_owned(), i);
+        }
         records.push(format!("{owner}. {ttl} IN {kind} {value}"));
         names.insert(owner);
     }
@@ -407,6 +429,7 @@ pub struct StaticHosts {
     rr_names: BTreeSet<String>,
     bindings: BTreeSet<String>,
     caa_names: BTreeSet<String>,
+    ns: NameServers,
     records: Vec<String>,
 }
 
@@ -485,10 +508,12 @@ impl Records {
         })?;
         let mut bindings = BTreeSet::new();
         let mut caa_names = BTreeSet::new();
+        let mut ns = NameServers::default();
         let (rr_names, forward) = local_records(
             &self.local_rr,
             &mut bindings,
             &mut caa_names,
+            &mut ns,
             |ip, name, ttl| {
                 // Avoid ambiguous ownership even while Hosts is disabled.
                 if names.contains(name) {
@@ -511,6 +536,7 @@ impl Records {
                 rr_names,
                 bindings,
                 caa_names,
+                ns,
                 records: forward,
             },
             records,
@@ -592,6 +618,7 @@ impl Records {
             rr_names,
             bindings,
             caa_names,
+            ns,
             records,
         } = hosts;
         let exact = |name: &str| names.contains(name) || rr_names.contains(name);
@@ -617,6 +644,13 @@ impl Records {
             }
             Ok(())
         })?;
+        for (target, i) in ns.targets {
+            if redirects.contains_key(&target) {
+                return Err(format!(
+                    "records.local_rr[{i}]: NS target cannot be a redirect source"
+                ));
+            }
+        }
         // Keep private zones ahead of filtering. Permit only declared owners
         // and redirects ending at an exact host.
         let mut overrides: Vec<_> = names
@@ -695,6 +729,7 @@ impl Records {
             for (owners, tag, types) in [
                 (&bindings, "binding_hosts", "qtype 64 65"),
                 (&caa_names, "caa_hosts", "qtype 257"),
+                (&ns.owners, "ns_hosts", "qtype 2"),
             ] {
                 let shared: Vec<_> = owners
                     .intersection(&names)

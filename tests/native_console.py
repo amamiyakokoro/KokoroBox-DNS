@@ -1555,6 +1555,8 @@ class Native(unittest.TestCase):
                         ["home.test 0 TXT yes","home.test 10 TXT no"],
                         ["home.test 60 MX 5 ."],
                         ["home.test 60 MX 0 .","home.test 60 MX 5 private-target.test"],
+                        ["home.test 60 NS 192.0.2.2"],
+                        ["home.test 0 NS ns.test","HOME.test 0 NS NS.test"],
                         ["home.test 60 CAA 1 issue ca.test"],
                         ["home.test 60 CAA 0 issue ;","home.test 60 CAA 128 issue ca.test"],
                         ["home.test 2 HTTPS 0 other.test"], ["_dns.home.arpa 2 SVCB 1 ns.test port=0"],
@@ -1567,6 +1569,7 @@ class Native(unittest.TestCase):
                         reference.request(action,invalid)
             rows=["check.home.arpa 0 TXT hidden-data","check.home.arpa 300 MX 5 mail.home.arpa",
                   "check.home.arpa 300 MX 5 private-target.test","no-mail.home.arpa 0 MX 0 .",
+                  "check.home.arpa 0 NS private-ns.test","check.home.arpa 0 NS other.test",
                   "check.home.arpa 86400 CAA 0 issue private-issuer.test",
                   "check.home.arpa 86400 CAA 128 issuewild ;",
                   "check.home.arpa 0 HTTPS 1 . alpn=h2,h3 port=8443",
@@ -1614,6 +1617,18 @@ class Native(unittest.TestCase):
                     self.assertIs(batch["failures"][0]["mx_mismatch"],True)
                     self.assertNotIn("private-target",str(batch))
                     self.assertNotIn("wrong.test",str(batch))
+                    ns = dict(body, name="check.home.arpa", qtype="NS")
+                    report = f.api("explain",ns)
+                    self.assertEqual(report,reference.request("/api/explain",ns))
+                    self.assertEqual(report["local_rr"],dict(count=2,ttl=0))
+                    req = dict(body,cases="check.home.arpa NS static ns=other.test,private-ns.test local_rr=0s\n"
+                               "check.home.arpa NS static ns=private-ns.test,wrong.test")
+                    batch = f.api("route-check",req)
+                    self.assertEqual(batch,reference.request("/api/route-check",req))
+                    self.assertEqual(batch["passed"],1)
+                    self.assertIs(batch["failures"][0]["ns_mismatch"],True)
+                    self.assertNotIn("private-ns",str([report,batch]))
+                    self.assertNotIn("wrong.test",str(batch))
                     caa = dict(body, name="check.home.arpa", qtype="CAA")
                     report = f.api("explain", caa)
                     self.assertEqual(report,reference.request("/api/explain",caa))
@@ -1633,6 +1648,7 @@ class Native(unittest.TestCase):
                 self.assertIn(dict(field="records.local_rr",added=len(items),removed=len(rows)-len(items)),preview["diff"]["changes"])
                 self.assertNotIn("hidden-data",json.dumps([plan,preview["diff"]]))
                 self.assertNotIn("private-issuer",json.dumps(preview["diff"]))
+                self.assertNotIn("private-ns",json.dumps(preview["diff"]))
                 a,b = f.api("save",body),reference.request("/api/save",body)
                 left = f.workspace/a["folder"]
                 self.assertEqual((left/"mosdns.json").read_bytes(),(reference.workspace/b["folder"]/"mosdns.json").read_bytes())

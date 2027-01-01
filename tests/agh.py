@@ -634,6 +634,52 @@ def route_cache_checks(root, core, agh, openssl):
     print("PASS route cache: local, remote, gray, fallback, DDNS, TTL, counts and independent AGH hits",flush=True)
 
 
+def local_ns_checks(root, core, agh, openssl):
+    """Exact NS answers must not delegate children or follow the targets."""
+    lctx, lca = make_identity(root, openssl, "local.test")
+    rctx, rca = make_identity(root, openssl)
+    trusted = root / "bundle.pem"
+    trusted.write_bytes(lca.read_bytes() + rca.read_bytes())
+    owner = "office.home.arpa"
+    records = dict(hosts=[f"{owner} 192.0.2.8"], redirects=["alias.home.arpa office.home.arpa"],
+                   local_rr=[f"{owner} 0 NS One.test", f"{owner} 0 NS two.example",
+                             "site.test 86400 NS two.example", "site.test 5 TXT ok",
+                             "hidden.test 60 NS ns.test"])
+    # Distinct suffixes avoid name compression in the two literal targets.
+    targets = [(2,0,b"\x03one\x04test\0"), (2,0,b"\x03two\x07example\0")]
+    with Upstream(lctx, "dot", "192.0.2.17") as local, \
+            Upstream(rctx, "doh", "198.51.100.29") as remote, Relay(remote.addr) as relay, \
+            start(root, core, trusted, local, remote, relay, True, "resolver.test",
+                  dict(cache_entries=512,response_ttl_max=7), records=records,
+                  ordered=["remote qtype:NS domain:site.test","remote domain:home.arpa"],
+                  filtering=dict(enabled=True,rules=["||hidden.test^$dnstype=NS"])) as backend, \
+            frontend(root, agh, backend, cache=False) as front:
+        session = root / "policy.web" / "session.json"
+        for tcp in (False,True):
+            for port in (backend,front):
+                actual = answers(port,tcp,owner,2)
+                assert sorted(actual) == targets, actual
+                assert answers(port,tcp,owner,1)[0][2] == ip_address("192.0.2.8").packed
+                assert answers(port,tcp,"site.test",2) == [(2,86400,targets[1][2])]
+                assert answers(port,tcp,"site.test",16) == [(16,5,b"\x02ok")]
+                assert not answers(port,tcp,"site.test",6)
+            assert not answers(backend,tcp,"hidden.test",2,3)
+            assert not answers(backend,tcp,"child.office.home.arpa",2,5)
+            assert [r[0] for r in answers(backend,tcp,"alias.home.arpa",2)] == [5,2,2]
+            result = json.loads(subprocess.check_output([CLI,"query",session,owner,"NS",
+                                "tcp" if tcp else "udp"],timeout=10))
+            assert result["status"] == "NOERROR" and not result["truncated"],result
+            assert sorted(row["value"] for row in result["answers"]) == ["one.test.","two.example."]
+        assert not local.questions and not remote.questions and not relay.targets
+        # Descendants keep their route and the forwarding TTL cap.
+        key = "child.site.test",2
+        remote.records[key] = (0,60,[targets[1][2]])
+        assert answers(front,False,*key) == [(2,7,targets[1][2])]
+        assert answers(backend,True,*key)[0][2] == targets[1][2]
+        assert not local.questions and remote.questions == [key] and relay.targets
+    print("PASS local NS: exact set, UDP/TCP, AGH, Hosts, redirect, filter, TTL and child SOCKS5 route", flush=True)
+
+
 def zone_checks(root, core, agh, openssl):
     """Compare actual upstream requests with managed query output and the AGH path."""
     lctx, lca = make_identity(root, openssl, "local.test")
@@ -1512,6 +1558,8 @@ if __name__ == "__main__":
         typed_retry_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         route_cache_checks(Path(tmp), args.core, args.agh, args.openssl)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        local_ns_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         zone_checks(Path(tmp), args.core, args.agh, args.openssl)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
